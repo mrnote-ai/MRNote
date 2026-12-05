@@ -4,11 +4,11 @@
   "private": true,
   "type": "module",
   "license": "AGPL-3.0-only",
-  "description": "The MR Office spreadsheet editor.",
-  "homepage": "https://mroffice.ai",
+  "description": "MRNote's spreadsheet editor.",
+  "homepage": "https://mr-note.com",
   "repository": {
     "type": "git",
-    "url": "https://github.com/XinaTian/MROffice.git",
+    "url": "https://github.com/mrnote-ai/MRNote.git",
     "directory": "packages/sheets"
   },
   "exports": {

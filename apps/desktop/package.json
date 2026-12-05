@@ -4,7 +4,7 @@
   "version": "0.1.0",
   "private": true,
   "license": "AGPL-3.0-only",
-  "description": "MR Office Editors: the MR Office desktop app's shell, open source. With the free MR Office component it opens and saves Word, Excel, PowerPoint and PDF files; without it, the open-source editors.",
+  "description": "The shell of the MRNote desktop app, open source. With the free component it opens and saves Word, Excel, PowerPoint and PDF files; without it, the open-source editors.",
   "main": "dist/entry.js",
   "scripts": {
     "build": "tsc -p tsconfig.json",
