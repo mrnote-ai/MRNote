@@ -49,7 +49,7 @@
 
 ## MRNote とは
 
-[MRNote](https://mr-note.com) は、実際の仕事に必要な要素を一つにまとめた、オープンソースのエディターで作られたオールインワン AI ワークスペースです。ノートと Wiki、無限キャンバス、データベース、カレンダー、そして本物の Word、Excel、PowerPoint ファイルとして開いて保存できる文書、スプレッドシート、プレゼンテーション、PDF。Notion、Miro、Microsoft Office の代わりを一か所で担います。**MR Office は MRNote の一部になりました**。エディター、デスクトップアプリ、開発者プラットフォームはここで引き続き提供され、mroffice.ai は mr-note.com に移ります。このリポジトリでは、MRNote のエディターとワークスペースのフロントエンドのソースコードを公開しています。
+[MRNote](https://mr-note.com) は、実際の仕事に必要な要素を一つにまとめた、オープンソースのエディターで作られたオールインワン AI ワークスペースです。ノートと Wiki、無限キャンバス、データベース、カレンダー、そして本物の Word、Excel、PowerPoint ファイルとして開いて保存できる文書、スプレッドシート、プレゼンテーション、PDF。Notion、Miro、Microsoft Office の代わりを一か所で担います。MRNote の前身は [MR Office](https://github.com/XinaTian/MROffice) で、そのオープンソースのエディターは GitHub で 5,000 以上のスターを集めています。**MR Office は MRNote の一部になりました**。エディター、デスクトップアプリ、開発者プラットフォームはここで引き続き提供され、mroffice.ai は mr-note.com に移ります。このリポジトリでは、MRNote のエディターとワークスペースのフロントエンドのソースコードを公開しています。
 
 ## 機能
 

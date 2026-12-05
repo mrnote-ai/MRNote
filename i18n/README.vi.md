@@ -49,7 +49,7 @@
 
 ## MRNote là gì
 
-[MRNote](https://mr-note.com) là không gian làm việc AI tất cả trong một, xây dựng trên các trình soạn thảo mã nguồn mở, dành cho những thành phần của công việc thực tế: ghi chú và wiki, canvas không viền, cơ sở dữ liệu, lịch, cùng tài liệu, bảng tính, bản trình chiếu và PDF được mở và lưu dưới dạng tệp Word, Excel và PowerPoint thật. Đây là lựa chọn thay thế cho Notion, Miro và Microsoft Office ở một nơi. **MR Office giờ là một phần của MRNote**: các trình soạn thảo, ứng dụng máy tính và nền tảng nhà phát triển tiếp tục tại đây, và mroffice.ai chuyển sang mr-note.com. Kho mã này công bố mã nguồn của các trình soạn thảo MRNote và giao diện của không gian làm việc.
+[MRNote](https://mr-note.com) là không gian làm việc AI tất cả trong một, xây dựng trên các trình soạn thảo mã nguồn mở, dành cho những thành phần của công việc thực tế: ghi chú và wiki, canvas không viền, cơ sở dữ liệu, lịch, cùng tài liệu, bảng tính, bản trình chiếu và PDF được mở và lưu dưới dạng tệp Word, Excel và PowerPoint thật. Đây là lựa chọn thay thế cho Notion, Miro và Microsoft Office ở một nơi. MRNote phát triển từ [MR Office](https://github.com/XinaTian/MROffice), với các trình soạn thảo mã nguồn mở đạt hơn 5.000 sao trên GitHub. **MR Office giờ là một phần của MRNote**: các trình soạn thảo, ứng dụng máy tính và nền tảng nhà phát triển tiếp tục tại đây, và mroffice.ai chuyển sang mr-note.com. Kho mã này công bố mã nguồn của các trình soạn thảo MRNote và giao diện của không gian làm việc.
 
 ## Tính năng
 

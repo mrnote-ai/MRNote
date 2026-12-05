@@ -49,7 +49,7 @@
 
 ## MRNote 是什么
 
-[MRNote](https://mr-note.com/zh) 是基于开源编辑器构建的一体化 AI 工作空间，把真实工作要用的东西放在一起：笔记与知识库、无边界画布、数据库、日历，以及能按真正的 Word、Excel、PowerPoint 文件打开和保存的文档、表格、演示和 PDF。它在一个地方替代 Notion、Miro 和 Microsoft Office。**MR Office 现在是 MRNote 的一部分**：它的编辑器、桌面版和开发者平台都在这里继续，mroffice.ai 迁移到 mr-note.com。本仓库公开 MRNote 编辑器和工作区前端的源代码。
+[MRNote](https://mr-note.com/zh) 是基于开源编辑器构建的一体化 AI 工作空间，把真实工作要用的东西放在一起：笔记与知识库、无边界画布、数据库、日历，以及能按真正的 Word、Excel、PowerPoint 文件打开和保存的文档、表格、演示和 PDF。它在一个地方替代 Notion、Miro 和 Microsoft Office。MRNote 的前身是 [MR Office](https://github.com/XinaTian/MROffice)，其开源编辑器在 GitHub 上已有 5,000+ 星。**MR Office 现在是 MRNote 的一部分**：它的编辑器、桌面版和开发者平台都在这里继续，mroffice.ai 迁移到 mr-note.com。本仓库公开 MRNote 编辑器和工作区前端的源代码。
 
 ## 功能
 

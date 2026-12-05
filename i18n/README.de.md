@@ -49,7 +49,7 @@
 
 ## Was ist MRNote
 
-[MRNote](https://mr-note.com) ist ein All-in-one-KI-Arbeitsbereich auf Basis quelloffener Editoren für die Bausteine echter Arbeit: Notizen und Wikis, eine grenzenlose Leinwand, Datenbanken, ein Kalender sowie Dokumente, Tabellen, Präsentationen und PDFs, die sich als echte Word-, Excel- und PowerPoint-Dateien öffnen und speichern lassen. Es ist eine Alternative zu Notion, Miro und Microsoft Office an einem Ort. **MR Office ist jetzt Teil von MRNote**: Die Editoren, die Desktop-App und die Entwicklerplattform gehen hier weiter, und mroffice.ai zieht nach mr-note.com um. Dieses Repository veröffentlicht den Quellcode der MRNote-Editoren und des Frontends des Arbeitsbereichs.
+[MRNote](https://mr-note.com) ist ein All-in-one-KI-Arbeitsbereich auf Basis quelloffener Editoren für die Bausteine echter Arbeit: Notizen und Wikis, eine grenzenlose Leinwand, Datenbanken, ein Kalender sowie Dokumente, Tabellen, Präsentationen und PDFs, die sich als echte Word-, Excel- und PowerPoint-Dateien öffnen und speichern lassen. Es ist eine Alternative zu Notion, Miro und Microsoft Office an einem Ort. MRNote ist aus [MR Office](https://github.com/XinaTian/MROffice) hervorgegangen, dessen Open-Source-Editoren auf GitHub über 5.000 Sterne haben. **MR Office ist jetzt Teil von MRNote**: Die Editoren, die Desktop-App und die Entwicklerplattform gehen hier weiter, und mroffice.ai zieht nach mr-note.com um. Dieses Repository veröffentlicht den Quellcode der MRNote-Editoren und des Frontends des Arbeitsbereichs.
 
 ## Funktionen
 

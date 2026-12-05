@@ -49,7 +49,7 @@
 
 ## Apa itu MRNote
 
-[MRNote](https://mr-note.com) adalah ruang kerja AI serba ada yang dibangun di atas editor sumber terbuka, untuk unsur-unsur pekerjaan nyata: catatan dan wiki, kanvas tanpa batas, basis data, kalender, serta dokumen, spreadsheet, presentasi, dan PDF yang dibuka dan disimpan sebagai file Word, Excel, dan PowerPoint yang sesungguhnya. MRNote adalah alternatif untuk Notion, Miro, dan Microsoft Office di satu tempat. **MR Office kini menjadi bagian dari MRNote**: editornya, aplikasi desktopnya, dan platform pengembangnya berlanjut di sini, dan mroffice.ai pindah ke mr-note.com. Repositori ini menerbitkan kode sumber editor MRNote dan antarmuka ruang kerjanya.
+[MRNote](https://mr-note.com) adalah ruang kerja AI serba ada yang dibangun di atas editor sumber terbuka, untuk unsur-unsur pekerjaan nyata: catatan dan wiki, kanvas tanpa batas, basis data, kalender, serta dokumen, spreadsheet, presentasi, dan PDF yang dibuka dan disimpan sebagai file Word, Excel, dan PowerPoint yang sesungguhnya. MRNote adalah alternatif untuk Notion, Miro, dan Microsoft Office di satu tempat. MRNote lahir dari [MR Office](https://github.com/XinaTian/MROffice), yang editor sumber terbukanya memiliki lebih dari 5.000 bintang di GitHub. **MR Office kini menjadi bagian dari MRNote**: editornya, aplikasi desktopnya, dan platform pengembangnya berlanjut di sini, dan mroffice.ai pindah ke mr-note.com. Repositori ini menerbitkan kode sumber editor MRNote dan antarmuka ruang kerjanya.
 
 ## Fitur
 

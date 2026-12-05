@@ -49,7 +49,7 @@
 
 ## MRNote란
 
-[MRNote](https://mr-note.com)는 실제 업무에 필요한 요소를 한데 모은, 오픈 소스 편집기로 만든 올인원 AI 워크스페이스입니다. 노트와 위키, 무한 캔버스, 데이터베이스, 캘린더, 그리고 실제 Word, Excel, PowerPoint 파일로 열고 저장하는 문서, 스프레드시트, 프레젠테이션, PDF를 담습니다. Notion, Miro, Microsoft Office를 한곳에서 대신합니다. **MR Office는 이제 MRNote의 일부입니다.** 편집기, 데스크톱 앱, 개발자 플랫폼은 여기서 계속되며 mroffice.ai는 mr-note.com으로 옮겨갑니다. 이 저장소는 MRNote 편집기와 워크스페이스 프런트엔드의 소스 코드를 공개합니다.
+[MRNote](https://mr-note.com)는 실제 업무에 필요한 요소를 한데 모은, 오픈 소스 편집기로 만든 올인원 AI 워크스페이스입니다. 노트와 위키, 무한 캔버스, 데이터베이스, 캘린더, 그리고 실제 Word, Excel, PowerPoint 파일로 열고 저장하는 문서, 스프레드시트, 프레젠테이션, PDF를 담습니다. Notion, Miro, Microsoft Office를 한곳에서 대신합니다. MRNote의 전신은 [MR Office](https://github.com/XinaTian/MROffice)이며, 그 오픈 소스 편집기는 GitHub에서 스타 5,000개 이상을 받았습니다. **MR Office는 이제 MRNote의 일부입니다.** 편집기, 데스크톱 앱, 개발자 플랫폼은 여기서 계속되며 mroffice.ai는 mr-note.com으로 옮겨갑니다. 이 저장소는 MRNote 편집기와 워크스페이스 프런트엔드의 소스 코드를 공개합니다.
 
 ## 기능
 

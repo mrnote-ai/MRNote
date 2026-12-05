@@ -49,7 +49,7 @@
 
 ## Mikä MRNote on
 
-[MRNote](https://mr-note.com) on avoimen lähdekoodin editorien varaan rakennettu kaikki yhdessä -tekoälytyötila todellisen työn rakennuspalikoille: muistiinpanot ja wikit, reunaton piirtoalusta, tietokannat, kalenteri sekä asiakirjat, laskentataulukot, esitykset ja PDF-tiedostot, jotka avautuvat ja tallentuvat aitoina Word-, Excel- ja PowerPoint-tiedostoina. Se on vaihtoehto Notionille, Mirolle ja Microsoft Officelle yhdessä paikassa. **MR Office on nyt osa MRNotea**: sen editorit, työpöytäsovellus ja kehittäjäalusta jatkuvat täällä, ja mroffice.ai siirtyy osoitteeseen mr-note.com. Tämä repositorio julkaisee MRNoten editorien ja työtilan käyttöliittymän lähdekoodin.
+[MRNote](https://mr-note.com) on avoimen lähdekoodin editorien varaan rakennettu kaikki yhdessä -tekoälytyötila todellisen työn rakennuspalikoille: muistiinpanot ja wikit, reunaton piirtoalusta, tietokannat, kalenteri sekä asiakirjat, laskentataulukot, esitykset ja PDF-tiedostot, jotka avautuvat ja tallentuvat aitoina Word-, Excel- ja PowerPoint-tiedostoina. Se on vaihtoehto Notionille, Mirolle ja Microsoft Officelle yhdessä paikassa. MRNote syntyi [MR Officesta](https://github.com/XinaTian/MROffice), jonka avoimen lähdekoodin editoreilla on GitHubissa yli 5 000 tähteä. **MR Office on nyt osa MRNotea**: sen editorit, työpöytäsovellus ja kehittäjäalusta jatkuvat täällä, ja mroffice.ai siirtyy osoitteeseen mr-note.com. Tämä repositorio julkaisee MRNoten editorien ja työtilan käyttöliittymän lähdekoodin.
 
 ## Ominaisuudet
 
