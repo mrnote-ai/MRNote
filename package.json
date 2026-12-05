@@ -2,7 +2,7 @@
   "name": "mrnote-editors",
   "private": true,
   "license": "AGPL-3.0-only",
-  "description": "The open-source editors of MR Office (https://mroffice.ai): documents, spreadsheets, presentations, PDF and code, in the browser.",
+  "description": "The open-source parts of MRNote (https://mr-note.com), the AI workspace for notes, a canvas, databases and real Word, Excel, PowerPoint and PDF files: its editors for documents, spreadsheets, presentations, PDF and code, the workspace front-end, the desktop shell and the MCP server.",
   "workspaces": [
     "packages/*",
     "apps/playground"
