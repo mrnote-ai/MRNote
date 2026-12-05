@@ -77,7 +77,7 @@
 
 - Integra los editores en tu aplicación web, o deja que Claude, ChatGPT, Cursor y Codex editen archivos de Office mediante el servidor MCP. Consulta más abajo.
 
-**[Prueba MRNote gratis →](https://mr-note.com/es)** · [Planes y precios](https://mr-note.com/es-419/pricing)
+**[Prueba MRNote gratis →](https://mr-note.com/es-419)** · [Planes y precios](https://mr-note.com/es-419/pricing)
 
 ## Deja que tu agente de IA edite archivos de Office (MCP)
 
@@ -113,7 +113,7 @@ Todo lo necesario está en **[Desarrolladores](https://mr-note.com/es-419/develo
 
 ## Ejecutar los editores
 
-**▶ [Prueba en línea, sin instalar](https://mr-note.com/es)**
+**▶ [Prueba en línea, sin instalar](https://mr-note.com/es-419)**
 
 ```bash
 npm install
