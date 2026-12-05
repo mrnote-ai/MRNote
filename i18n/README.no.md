@@ -109,7 +109,7 @@ Alt for utviklere finnes på **[Utviklere](https://mr-note.com/no/developers)** 
 | Skrivebordsskallet | `apps/desktop` | Electron-skallet for MRNotes skrivebordsapp |
 | MCP-serveren | `apps/mcp` | For KI-apper |
 
-**Hva som er åpen kildekode, og hva som hostes.** Redigeringsprogrammene, den felles kjernen, MCP-serveren, skrivebordsskallet og kildekoden til arbeidsområdets frontend ligger her under AGPL-3.0. Kontoer, lagring, sanntidssamarbeid, KI-en og agentene kjører på MRNote-tjenesten, som er gratis å bruke på [mr-note.com](https://mr-note.com). Åpning og lagring av Word-, Excel- og PowerPoint-filer, formelfunksjoner og lagring av PDF-endringer følger med den gratis komponenten i skrivebordsappen og med den hostede tjenesten.
+**Åpen kildekode.** Redigeringsprogrammene og den felles kjernen, arbeidsområdets frontend (sidepanel, bibliotek, lerret og tavle, databaser, kalender og AI-panelene), skrivebordsskallet og MCP-serveren ligger her under AGPL-3.0. Prøv hele arbeidsområdet gratis på [mr-note.com](https://mr-note.com).
 
 ## Kjør redigeringsprogrammene
 

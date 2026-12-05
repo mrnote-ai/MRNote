@@ -109,7 +109,7 @@ codex mcp add mroffice -- npx -y mroffice-mcp
 | 桌面外壳 | `apps/desktop` | MRNote 桌面版的 Electron 外壳 |
 | MCP 服务器 | `apps/mcp` | 供 AI 应用使用 |
 
-**哪些开源，哪些托管。** 编辑器、它们共用的核心、MCP 服务器、桌面外壳和工作区前端的源代码都在这里，以 AGPL-3.0 开源。账号、存储、实时协作、AI 及其智能体运行在 MRNote 服务上，可在 [mr-note.com](https://mr-note.com) 免费使用。打开和保存 Word、Excel、PowerPoint 文件、公式函数以及把 PDF 修改存回文件，由桌面版里的免费组件和托管服务提供。
+**开源内容。** 编辑器及其共用核心、工作区前端（侧栏、文件库、画布与白板、数据库、日历和 AI 面板）、桌面外壳和 MCP 服务器都在这里，以 AGPL-3.0 开源。在 [mr-note.com](https://mr-note.com) 免费体验完整的工作空间。
 
 ## 运行编辑器
 

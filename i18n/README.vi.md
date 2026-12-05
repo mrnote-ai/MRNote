@@ -109,7 +109,7 @@ Mọi thứ dành cho nhà phát triển có tại **[Nhà phát triển](https:
 | Vỏ ứng dụng máy tính | `apps/desktop` | Vỏ Electron của ứng dụng máy tính MRNote |
 | Máy chủ MCP | `apps/mcp` | Dành cho ứng dụng AI |
 
-**Phần nào là mã nguồn mở và phần nào chạy dưới dạng dịch vụ.** Các trình soạn thảo, phần lõi chung, máy chủ MCP, vỏ ứng dụng máy tính và mã nguồn giao diện không gian làm việc nằm ở đây theo AGPL-3.0. Tài khoản, lưu trữ, cộng tác thời gian thực, AI và các tác tử của nó chạy trên dịch vụ MRNote, dùng miễn phí tại [mr-note.com](https://mr-note.com). Mở và lưu tệp Word, Excel, PowerPoint, hàm trong công thức và lưu chỉnh sửa PDF đi kèm thành phần miễn phí trong ứng dụng máy tính và dịch vụ trực tuyến.
+**Mã nguồn mở.** Các trình soạn thảo và lõi dùng chung, giao diện không gian làm việc (thanh bên, thư viện, canvas và bảng trắng, cơ sở dữ liệu, lịch và các bảng AI), lớp vỏ máy tính và máy chủ MCP đều ở đây theo AGPL-3.0. Dùng thử miễn phí toàn bộ không gian làm việc tại [mr-note.com](https://mr-note.com).
 
 ## Chạy các trình soạn thảo
 

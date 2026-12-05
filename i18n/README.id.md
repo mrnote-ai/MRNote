@@ -109,7 +109,7 @@ Semua untuk pengembang ada di **[Pengembang](https://mr-note.com/id/developers)*
 | Cangkang desktop | `apps/desktop` | Cangkang Electron aplikasi desktop MRNote |
 | Server MCP | `apps/mcp` | Untuk aplikasi AI |
 
-**Apa yang sumber terbuka dan apa yang dihosting.** Editor, inti bersamanya, server MCP, cangkang desktop, dan kode sumber antarmuka ruang kerja ada di sini di bawah AGPL-3.0. Akun, penyimpanan, kolaborasi waktu nyata, AI, dan agennya berjalan di layanan MRNote, yang gratis digunakan di [mr-note.com](https://mr-note.com). Membuka dan menyimpan file Word, Excel, dan PowerPoint, fungsi rumus, serta menyimpan suntingan PDF tersedia lewat komponen gratis di aplikasi desktop dan lewat layanan yang dihosting.
+**Sumber terbuka.** Editor dan inti bersamanya, antarmuka ruang kerja (bilah samping, pustaka, kanvas dan papan tulis, basis data, kalender, dan panel AI), cangkang desktop, serta server MCP ada di sini di bawah AGPL-3.0. Coba seluruh ruang kerja secara gratis di [mr-note.com](https://mr-note.com).
 
 ## Menjalankan editor
 

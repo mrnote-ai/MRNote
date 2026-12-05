@@ -109,7 +109,7 @@ Todo lo necesario está en **[Desarrolladores](https://mr-note.com/es-419/develo
 | El shell de escritorio | `apps/desktop` | Shell de Electron de la aplicación de escritorio de MRNote |
 | El servidor MCP | `apps/mcp` | Para apps de IA |
 
-**Qué es de código abierto y qué está alojado.** Los editores, su núcleo común, el servidor MCP, el shell de escritorio y el código fuente de la interfaz del espacio de trabajo están aquí bajo AGPL-3.0. Las cuentas, el almacenamiento, la colaboración en tiempo real, la IA y sus agentes funcionan en el servicio MRNote, que se puede usar gratis en [mr-note.com](https://mr-note.com). Abrir y guardar archivos de Word, Excel y PowerPoint, las funciones de las fórmulas y guardar las ediciones de PDF llegan con el componente gratuito de la aplicación de escritorio y con el servicio alojado.
+**Código abierto.** Los editores y su núcleo común, la interfaz del espacio de trabajo (barra lateral, biblioteca, lienzo y pizarra, bases de datos, calendario y los paneles de IA), el contenedor de escritorio y el servidor MCP están aquí bajo AGPL-3.0. Prueba gratis el espacio de trabajo completo en [mr-note.com](https://mr-note.com).
 
 ## Ejecutar los editores
 

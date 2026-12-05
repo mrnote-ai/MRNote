@@ -109,7 +109,7 @@ Tout ce qu’il faut est sur **[Développeurs](https://mr-note.com/fr/developers
 | Le shell de bureau | `apps/desktop` | Shell Electron de l’application de bureau MRNote |
 | Le serveur MCP | `apps/mcp` | Pour les apps d’IA |
 
-**Ce qui est open source et ce qui est hébergé.** Les éditeurs, leur noyau commun, le serveur MCP, le shell de bureau et le code source de l’interface de l’espace de travail sont ici sous AGPL-3.0. Les comptes, le stockage, la collaboration en temps réel, l’IA et ses agents fonctionnent sur le service MRNote, utilisable gratuitement sur [mr-note.com](https://mr-note.com). L’ouverture et l’enregistrement des fichiers Word, Excel et PowerPoint, les fonctions des formules et l’enregistrement des modifications PDF viennent avec le composant gratuit de l’application de bureau et avec le service hébergé.
+**Open source.** Les éditeurs et leur noyau commun, l’interface de l’espace de travail (barre latérale, bibliothèque, canevas et tableau blanc, bases de données, calendrier et panneaux d’IA), l’enveloppe de bureau et le serveur MCP sont tous ici sous AGPL-3.0. Essayez l’espace de travail complet gratuitement sur [mr-note.com](https://mr-note.com).
 
 ## Lancer les éditeurs
 

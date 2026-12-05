@@ -109,7 +109,7 @@ codex mcp add mroffice -- npx -y mroffice-mcp
 | 데스크톱 셸 | `apps/desktop` | MRNote 데스크톱 앱의 Electron 셸 |
 | MCP 서버 | `apps/mcp` | AI 앱용 |
 
-**오픈 소스인 것과 호스팅되는 것.** 편집기, 공통 코어, MCP 서버, 데스크톱 셸, 워크스페이스 프런트엔드의 소스는 AGPL-3.0으로 여기에 있습니다. 계정, 스토리지, 실시간 공동 작업, AI와 에이전트는 MRNote 서비스에서 실행되며 [mr-note.com](https://mr-note.com)에서 무료로 쓸 수 있습니다. Word·Excel·PowerPoint 파일 열기와 저장, 수식 함수, PDF 수정 내용 저장은 데스크톱 앱의 무료 컴포넌트와 호스팅 서비스에서 제공됩니다.
+**오픈 소스.** 편집기와 공통 코어, 워크스페이스 프런트엔드(사이드바, 라이브러리, 캔버스와 화이트보드, 데이터베이스, 캘린더, AI 패널), 데스크톱 셸, MCP 서버가 모두 AGPL-3.0으로 여기에 있습니다. [mr-note.com](https://mr-note.com)에서 전체 워크스페이스를 무료로 사용해 보세요.
 
 ## 편집기 실행하기
 

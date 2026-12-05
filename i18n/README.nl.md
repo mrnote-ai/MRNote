@@ -109,7 +109,7 @@ Alles voor ontwikkelaars staat op **[Ontwikkelaars](https://mr-note.com/nl/devel
 | De desktopshell | `apps/desktop` | Electron-shell van de MRNote-desktop-app |
 | De MCP-server | `apps/mcp` | Voor AI-apps |
 
-**Wat open source is en wat gehost wordt.** De editors, hun gedeelde kern, de MCP-server, de desktopshell en de broncode van de front-end van de werkruimte staan hier onder AGPL-3.0. Accounts, opslag, realtime samenwerking, de AI en zijn agents draaien op de MRNote-dienst, die gratis te gebruiken is op [mr-note.com](https://mr-note.com). Word-, Excel- en PowerPoint-bestanden openen en opslaan, functies in formules en pdf-bewerkingen opslaan komen met het gratis component in de desktop-app en met de gehoste dienst.
+**Open source.** De editors en hun gedeelde kern, de front-end van de werkruimte (zijbalk, bibliotheek, canvas en whiteboard, databases, agenda en de AI-panelen), de desktopshell en de MCP-server staan hier allemaal onder AGPL-3.0. Probeer de hele werkruimte gratis op [mr-note.com](https://mr-note.com).
 
 ## De editors draaien
 

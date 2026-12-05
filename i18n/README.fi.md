@@ -109,7 +109,7 @@ Kaikki kehittäjille on sivulla **[Kehittäjät](https://mr-note.com/fi/develope
 | Työpöytäkuori | `apps/desktop` | MRNoten työpöytäsovelluksen Electron-kuori |
 | MCP-palvelin | `apps/mcp` | Tekoälysovelluksille |
 
-**Mikä on avointa lähdekoodia ja mikä toimii palveluna.** Editorit, niiden yhteinen ydin, MCP-palvelin, työpöytäkuori ja työtilan käyttöliittymän lähdekoodi ovat täällä AGPL-3.0-lisenssillä. Tilit, tallennustila, reaaliaikainen yhteistyö, tekoäly ja sen agentit toimivat MRNote-palvelussa, jota voi käyttää maksutta osoitteessa [mr-note.com](https://mr-note.com). Word-, Excel- ja PowerPoint-tiedostojen avaaminen ja tallentaminen, kaavojen funktiot ja PDF-muutosten tallentaminen tulevat työpöytäsovelluksen ilmaisen komponentin ja isännöidyn palvelun mukana.
+**Avoin lähdekoodi.** Editorit ja niiden yhteinen ydin, työtilan käyttöliittymä (sivupalkki, kirjasto, kangas ja valkotaulu, tietokannat, kalenteri ja tekoälypaneelit), työpöytäsovelluksen kuori ja MCP-palvelin ovat täällä AGPL-3.0-lisenssillä. Kokeile koko työtilaa maksutta osoitteessa [mr-note.com](https://mr-note.com).
 
 ## Editorien käyttö
 

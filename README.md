@@ -109,7 +109,7 @@ Everything for developers is at **[Developers](https://mr-note.com/en/developers
 | The desktop shell | `apps/desktop` | Electron shell of the MRNote desktop app |
 | The MCP server | `apps/mcp` | For AI apps |
 
-**What is open source and what is hosted.** The editors, their shared core, the MCP server, the desktop shell and the workspace front-end's source are here under AGPL-3.0. Accounts, storage, real-time collaboration, the AI and its agents run on the MRNote service, which is free to use at [mr-note.com](https://mr-note.com). Opening and saving Word, Excel and PowerPoint files, formula functions and saving PDF edits come with the free component in the desktop app and with the hosted service.
+**Open source.** The editors and their shared core, the workspace front-end (sidebar, library, canvas and whiteboard, databases, calendar and the AI panels), the desktop shell and the MCP server are all here under AGPL-3.0. Try the whole workspace free at [mr-note.com](https://mr-note.com).
 
 ## Run the editors
 

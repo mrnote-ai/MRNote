@@ -109,7 +109,7 @@ Alles für Entwickler finden Sie unter **[Entwickler](https://mr-note.com/de/dev
 | Die Desktop-Shell | `apps/desktop` | Electron-Shell der MRNote-Desktop-App |
 | Der MCP-Server | `apps/mcp` | Für KI-Apps |
 
-**Was quelloffen ist und was gehostet wird.** Die Editoren, ihr gemeinsamer Kern, der MCP-Server, die Desktop-Shell und der Quellcode des Frontends des Arbeitsbereichs liegen hier unter AGPL-3.0. Konten, Speicher, Echtzeit-Zusammenarbeit, die KI und ihre Agenten laufen auf dem MRNote-Dienst, der unter [mr-note.com](https://mr-note.com) kostenlos nutzbar ist. Das Öffnen und Speichern von Word-, Excel- und PowerPoint-Dateien, Formelfunktionen und das Speichern von PDF-Änderungen kommen mit der kostenlosen Komponente der Desktop-App und mit dem gehosteten Dienst.
+**Open Source.** Die Editoren und ihr gemeinsamer Kern, das Frontend des Arbeitsbereichs (Seitenleiste, Bibliothek, Canvas und Whiteboard, Datenbanken, Kalender und die KI-Bereiche), die Desktop-Hülle und der MCP-Server liegen hier unter AGPL-3.0. Den ganzen Arbeitsbereich kostenlos ausprobieren: [mr-note.com](https://mr-note.com).
 
 ## Die Editoren ausführen
 
