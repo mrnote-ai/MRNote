@@ -4,11 +4,30 @@
 
 <h3 align="center">Menulis, menggambar, merencanakan, dan mengedit file Office, semuanya di satu tempat</h3>
 
-<p align="center">Alternatif sumber terbuka yang siap pakai untuk Notion, Miro, dan Microsoft Office.<br>Satu ruang kerja AI untuk catatan, kanvas, basis data, serta file Word, Excel, PowerPoint, dan PDF yang sesungguhnya.</p>
+<p align="center">Alternatif siap pakai untuk Notion, Miro, dan Microsoft Office, dibangun di atas editor sumber terbuka.<br>Satu ruang kerja AI untuk catatan, kanvas, basis data, serta file Word, Excel, PowerPoint, dan PDF yang sesungguhnya.</p>
 
 <p align="center"><a href="https://mr-note.com/id"><b>▶ Coba online</b></a> · <a href="https://mr-note.com/id/office/download"><b>⬇ Unduh</b></a> · <a href="https://mr-note.com">🌐 mr-note.com</a><br><a href="https://mr-note.com/id/developers">🧑‍💻 Pengembang</a> · <a href="https://mr-note.com/id/developers/embed">🧩 Sematkan</a> · <a href="https://mr-note.com/id/developers/mcp">🤖 MCP untuk aplikasi AI</a> · <a href="https://www.npmjs.com/package/mroffice-embed">📦 SDK npm</a></p>
 
 <p align="center"><a href="../LICENSE"><img alt="AGPL-3.0" src="https://img.shields.io/badge/license-AGPL--3.0-blue"></a></p>
+
+<p align="center"><a href="https://mr-note.com/id"><img src="../docs/screenshots/canvas.webp" alt="Kanvas MRNote: catatan tempel, foto, diagram, bagan organisasi, dan diagram alir yang dihubungkan panah, dengan presentasi, spreadsheet, dan dokumen yang terbuka sebagai jendela di kanvas yang sama" width="100%"></a></p>
+
+<p align="center"><em>Satu kanvas: catatan, diagram, serta file Word, Excel, dan PowerPoint yang sesungguhnya, berdampingan.</em></p>
+
+<p align="center"><a href="../docs/media/mrnote-tour.mp4"><b>▶ Tonton tur 35 detik</b></a><br><sub>Direkam pada produk yang sedang berjalan: file terbuka sebagai tab, tab-tab itu menjadi kanvas, dan orang kedua mengetik di dokumen yang sama.</sub></p>
+
+<table>
+<tr>
+<td align="center" width="50%"><a href="https://mr-note.com/id"><img src="../docs/screenshots/canvas-notes.webp" alt="Catatan tempel, foto, dan panah di kanvas" width="100%"></a><br><b>Catatan dan gambar</b></td>
+<td align="center" width="50%"><a href="https://mr-note.com/id"><img src="../docs/screenshots/canvas-deck.webp" alt="Presentasi PowerPoint yang terbuka sebagai jendela di kanvas" width="100%"></a><br><b>File sebagai jendela</b></td>
+</tr>
+<tr>
+<td align="center" width="50%"><a href="https://mr-note.com/id"><img src="../docs/screenshots/canvas-sheet.webp" alt="Spreadsheet di kanvas dengan kolaborator yang sedang menyunting sel" width="100%"></a><br><b>Disunting bersama secara langsung</b></td>
+<td align="center" width="50%"><a href="https://mr-note.com/id"><img src="../docs/screenshots/canvas-diagram.webp" alt="Bagan organisasi yang digambar di kanvas" width="100%"></a><br><b>Diagram dan SmartArt</b></td>
+</tr>
+</table>
+
+<h3 align="center">Editor</h3>
 
 <p align="center"><a href="https://mr-note.com/id"><img src="../docs/media/mr-office-demo.webp" alt="MRNote: buku catatan, editor perkantoran, kanvas, basis data, dan kalender, dengan AI yang bekerja di dalam file Anda" width="100%"></a></p>
 
@@ -30,7 +49,7 @@
 
 ## Apa itu MRNote
 
-[MRNote](https://mr-note.com) adalah ruang kerja AI serba ada dan bersumber terbuka untuk unsur-unsur pekerjaan nyata: catatan dan wiki, kanvas tanpa batas, basis data, kalender, serta dokumen, spreadsheet, presentasi, dan PDF yang dibuka dan disimpan sebagai file Word, Excel, dan PowerPoint yang sesungguhnya. MRNote adalah alternatif untuk Notion, Miro, dan Microsoft Office di satu tempat. **MR Office kini menjadi bagian dari MRNote**: editornya, aplikasi desktopnya, dan platform pengembangnya berlanjut di sini, dan mroffice.ai pindah ke mr-note.com. Repositori ini menerbitkan kode sumber editor MRNote dan antarmuka ruang kerjanya.
+[MRNote](https://mr-note.com) adalah ruang kerja AI serba ada yang dibangun di atas editor sumber terbuka, untuk unsur-unsur pekerjaan nyata: catatan dan wiki, kanvas tanpa batas, basis data, kalender, serta dokumen, spreadsheet, presentasi, dan PDF yang dibuka dan disimpan sebagai file Word, Excel, dan PowerPoint yang sesungguhnya. MRNote adalah alternatif untuk Notion, Miro, dan Microsoft Office di satu tempat. **MR Office kini menjadi bagian dari MRNote**: editornya, aplikasi desktopnya, dan platform pengembangnya berlanjut di sini, dan mroffice.ai pindah ke mr-note.com. Repositori ini menerbitkan kode sumber editor MRNote dan antarmuka ruang kerjanya.
 
 ## Fitur
 
@@ -89,6 +108,8 @@ Semua untuk pengembang ada di **[Pengembang](https://mr-note.com/id/developers)*
 | Antarmuka ruang kerja | `workspace/web` | Kode sumber antarmuka ruang kerja: bilah sisi, pustaka, kanvas, basis data, kalender, dan panel AI. |
 | Cangkang desktop | `apps/desktop` | Cangkang Electron aplikasi desktop MRNote |
 | Server MCP | `apps/mcp` | Untuk aplikasi AI |
+
+**Apa yang sumber terbuka dan apa yang dihosting.** Editor, inti bersamanya, server MCP, cangkang desktop, dan kode sumber antarmuka ruang kerja ada di sini di bawah AGPL-3.0. Akun, penyimpanan, kolaborasi waktu nyata, AI, dan agennya berjalan di layanan MRNote, yang gratis digunakan di [mr-note.com](https://mr-note.com). Membuka dan menyimpan file Word, Excel, dan PowerPoint, fungsi rumus, serta menyimpan suntingan PDF tersedia lewat komponen gratis di aplikasi desktop dan lewat layanan yang dihosting.
 
 ## Menjalankan editor
 

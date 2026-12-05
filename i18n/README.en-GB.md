@@ -4,11 +4,30 @@
 
 <h3 align="center">Write, Draw, Plan and Edit Office Files All at Once</h3>
 
-<p align="center">An open-source, ready-to-use alternative for Notion, Miro &amp; Microsoft Office.<br>One AI workspace for notes, a canvas, databases and real Word, Excel, PowerPoint and PDF files.</p>
+<p align="center">A ready-to-use alternative to Notion, Miro &amp; Microsoft Office, built on open-source editors.<br>One AI workspace for notes, a canvas, databases and real Word, Excel, PowerPoint and PDF files.</p>
 
 <p align="center"><a href="https://mr-note.com/en-GB"><b>▶ Try online</b></a> · <a href="https://mr-note.com/en-GB/office/download"><b>⬇ Download</b></a> · <a href="https://mr-note.com">🌐 mr-note.com</a><br><a href="https://mr-note.com/en-GB/developers">🧑‍💻 Developers</a> · <a href="https://mr-note.com/en-GB/developers/embed">🧩 Embed</a> · <a href="https://mr-note.com/en-GB/developers/mcp">🤖 MCP for AI apps</a> · <a href="https://www.npmjs.com/package/mroffice-embed">📦 npm SDK</a></p>
 
 <p align="center"><a href="../LICENSE"><img alt="AGPL-3.0" src="https://img.shields.io/badge/license-AGPL--3.0-blue"></a></p>
+
+<p align="center"><a href="https://mr-note.com/en-GB"><img src="../docs/screenshots/canvas.webp" alt="An MRNote canvas: sticky notes, photos, diagrams, an org chart and flowcharts joined by arrows, with a slide deck, a spreadsheet and a document open as windows on the same board" width="100%"></a></p>
+
+<p align="center"><em>One canvas: notes, diagrams and real Word, Excel and PowerPoint files side by side.</em></p>
+
+<p align="center"><a href="../docs/media/mrnote-tour.mp4"><b>▶ Watch the 35-second tour</b></a><br><sub>Recorded on the running product: files open as tabs, the tabs become a canvas, and a second person types into the same document.</sub></p>
+
+<table>
+<tr>
+<td align="center" width="50%"><a href="https://mr-note.com/en-GB"><img src="../docs/screenshots/canvas-notes.webp" alt="Sticky notes, photos and arrows on the canvas" width="100%"></a><br><b>Notes and pictures</b></td>
+<td align="center" width="50%"><a href="https://mr-note.com/en-GB"><img src="../docs/screenshots/canvas-deck.webp" alt="A PowerPoint deck open as a window on the canvas" width="100%"></a><br><b>Files as windows</b></td>
+</tr>
+<tr>
+<td align="center" width="50%"><a href="https://mr-note.com/en-GB"><img src="../docs/screenshots/canvas-sheet.webp" alt="A spreadsheet on the canvas with a collaborator editing a cell" width="100%"></a><br><b>Edited together, live</b></td>
+<td align="center" width="50%"><a href="https://mr-note.com/en-GB"><img src="../docs/screenshots/canvas-diagram.webp" alt="An org chart drawn on the canvas" width="100%"></a><br><b>Diagrams and SmartArt</b></td>
+</tr>
+</table>
+
+<h3 align="center">The editors</h3>
 
 <p align="center"><a href="https://mr-note.com/en-GB"><img src="../docs/media/mr-office-demo.webp" alt="MRNote: notebooks, office editors, a canvas, databases and a calendar, with an AI that works inside your files" width="100%"></a></p>
 
@@ -30,7 +49,7 @@
 
 ## What is MRNote
 
-[MRNote](https://mr-note.com) is an open-source, all-in-one AI workspace for the building blocks of real work: notes and wikis, an edgeless canvas, databases, a calendar, and documents, spreadsheets, presentations and PDFs that open and save as real Word, Excel and PowerPoint files. It is an alternative to Notion, Miro and Microsoft Office in one place. **MR Office is now part of MRNote**: its editors, its desktop app and its developer platform continue here, and mroffice.ai moves to mr-note.com. This repository publishes the source of MRNote's editors and of its workspace front-end.
+[MRNote](https://mr-note.com) is an all-in-one AI workspace, built on open-source editors, for the building blocks of real work: notes and wikis, an edgeless canvas, databases, a calendar, and documents, spreadsheets, presentations and PDFs that open and save as real Word, Excel and PowerPoint files. It is an alternative to Notion, Miro and Microsoft Office in one place. **MR Office is now part of MRNote**: its editors, its desktop app and its developer platform continue here, and mroffice.ai moves to mr-note.com. This repository publishes the source of MRNote's editors and of its workspace front-end.
 
 ## Features
 
@@ -89,6 +108,8 @@ Everything for developers is at **[Developers](https://mr-note.com/en-GB/develop
 | The workspace front-end | `workspace/web` | The workspace front-end's source: sidebar, library, canvas, databases, calendar and the AI panels. |
 | The desktop shell | `apps/desktop` | Electron shell of the MRNote desktop app |
 | The MCP server | `apps/mcp` | For AI apps |
+
+**What is open source and what is hosted.** The editors, their shared core, the MCP server, the desktop shell and the workspace front-end's source are here under AGPL-3.0. Accounts, storage, real-time collaboration, the AI and its agents run on the MRNote service, which is free to use at [mr-note.com](https://mr-note.com). Opening and saving Word, Excel and PowerPoint files, formula functions and saving PDF edits come with the free component in the desktop app and with the hosted service.
 
 ## Run the editors
 

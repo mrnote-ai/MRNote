@@ -4,11 +4,30 @@
 
 <h3 align="center">Viết, vẽ, lập kế hoạch và chỉnh sửa tệp Office, tất cả ở một nơi</h3>
 
-<p align="center">Một lựa chọn mã nguồn mở, dùng được ngay, thay thế cho Notion, Miro và Microsoft Office.<br>Một không gian làm việc AI cho ghi chú, canvas, cơ sở dữ liệu và các tệp Word, Excel, PowerPoint, PDF thật.</p>
+<p align="center">Một lựa chọn dùng được ngay, thay thế cho Notion, Miro và Microsoft Office, xây dựng trên các trình soạn thảo mã nguồn mở.<br>Một không gian làm việc AI cho ghi chú, canvas, cơ sở dữ liệu và các tệp Word, Excel, PowerPoint, PDF thật.</p>
 
 <p align="center"><a href="https://mr-note.com/vi"><b>▶ Dùng thử trực tuyến</b></a> · <a href="https://mr-note.com/vi/office/download"><b>⬇ Tải xuống</b></a> · <a href="https://mr-note.com">🌐 mr-note.com</a><br><a href="https://mr-note.com/vi/developers">🧑‍💻 Nhà phát triển</a> · <a href="https://mr-note.com/vi/developers/embed">🧩 Nhúng</a> · <a href="https://mr-note.com/vi/developers/mcp">🤖 MCP cho ứng dụng AI</a> · <a href="https://www.npmjs.com/package/mroffice-embed">📦 SDK npm</a></p>
 
 <p align="center"><a href="../LICENSE"><img alt="AGPL-3.0" src="https://img.shields.io/badge/license-AGPL--3.0-blue"></a></p>
+
+<p align="center"><a href="https://mr-note.com/vi"><img src="../docs/screenshots/canvas.webp" alt="Một canvas MRNote: ghi chú dán, ảnh, sơ đồ, sơ đồ tổ chức và lưu đồ nối bằng mũi tên, cùng một bản trình chiếu, một bảng tính và một tài liệu mở dưới dạng cửa sổ trên cùng một canvas" width="100%"></a></p>
+
+<p align="center"><em>Một canvas: ghi chú, sơ đồ và các tệp Word, Excel, PowerPoint thật nằm cạnh nhau.</em></p>
+
+<p align="center"><a href="../docs/media/mrnote-tour.mp4"><b>▶ Xem chuyến tham quan 35 giây</b></a><br><sub>Quay trên sản phẩm đang chạy: các tệp mở thành thẻ, các thẻ trở thành canvas, và người thứ hai gõ vào cùng một tài liệu.</sub></p>
+
+<table>
+<tr>
+<td align="center" width="50%"><a href="https://mr-note.com/vi"><img src="../docs/screenshots/canvas-notes.webp" alt="Ghi chú dán, ảnh và mũi tên trên canvas" width="100%"></a><br><b>Ghi chú và hình ảnh</b></td>
+<td align="center" width="50%"><a href="https://mr-note.com/vi"><img src="../docs/screenshots/canvas-deck.webp" alt="Một bản trình chiếu PowerPoint mở dưới dạng cửa sổ trên canvas" width="100%"></a><br><b>Tệp dưới dạng cửa sổ</b></td>
+</tr>
+<tr>
+<td align="center" width="50%"><a href="https://mr-note.com/vi"><img src="../docs/screenshots/canvas-sheet.webp" alt="Một bảng tính trên canvas với một cộng tác viên đang sửa một ô" width="100%"></a><br><b>Cùng chỉnh sửa, trực tiếp</b></td>
+<td align="center" width="50%"><a href="https://mr-note.com/vi"><img src="../docs/screenshots/canvas-diagram.webp" alt="Một sơ đồ tổ chức vẽ trên canvas" width="100%"></a><br><b>Sơ đồ và SmartArt</b></td>
+</tr>
+</table>
+
+<h3 align="center">Các trình soạn thảo</h3>
 
 <p align="center"><a href="https://mr-note.com/vi"><img src="../docs/media/mr-office-demo.webp" alt="MRNote: sổ ghi chép, trình soạn thảo văn phòng, bảng vẽ, cơ sở dữ liệu và lịch, với AI làm việc trong tệp của bạn" width="100%"></a></p>
 
@@ -30,7 +49,7 @@
 
 ## MRNote là gì
 
-[MRNote](https://mr-note.com) là không gian làm việc AI tất cả trong một, mã nguồn mở, dành cho những thành phần của công việc thực tế: ghi chú và wiki, canvas không viền, cơ sở dữ liệu, lịch, cùng tài liệu, bảng tính, bản trình chiếu và PDF được mở và lưu dưới dạng tệp Word, Excel và PowerPoint thật. Đây là lựa chọn thay thế cho Notion, Miro và Microsoft Office ở một nơi. **MR Office giờ là một phần của MRNote**: các trình soạn thảo, ứng dụng máy tính và nền tảng nhà phát triển tiếp tục tại đây, và mroffice.ai chuyển sang mr-note.com. Kho mã này công bố mã nguồn của các trình soạn thảo MRNote và giao diện của không gian làm việc.
+[MRNote](https://mr-note.com) là không gian làm việc AI tất cả trong một, xây dựng trên các trình soạn thảo mã nguồn mở, dành cho những thành phần của công việc thực tế: ghi chú và wiki, canvas không viền, cơ sở dữ liệu, lịch, cùng tài liệu, bảng tính, bản trình chiếu và PDF được mở và lưu dưới dạng tệp Word, Excel và PowerPoint thật. Đây là lựa chọn thay thế cho Notion, Miro và Microsoft Office ở một nơi. **MR Office giờ là một phần của MRNote**: các trình soạn thảo, ứng dụng máy tính và nền tảng nhà phát triển tiếp tục tại đây, và mroffice.ai chuyển sang mr-note.com. Kho mã này công bố mã nguồn của các trình soạn thảo MRNote và giao diện của không gian làm việc.
 
 ## Tính năng
 
@@ -89,6 +108,8 @@ Mọi thứ dành cho nhà phát triển có tại **[Nhà phát triển](https:
 | Giao diện không gian làm việc | `workspace/web` | Mã nguồn giao diện không gian làm việc: thanh bên, thư viện, bảng vẽ, cơ sở dữ liệu, lịch và các bảng AI. |
 | Vỏ ứng dụng máy tính | `apps/desktop` | Vỏ Electron của ứng dụng máy tính MRNote |
 | Máy chủ MCP | `apps/mcp` | Dành cho ứng dụng AI |
+
+**Phần nào là mã nguồn mở và phần nào chạy dưới dạng dịch vụ.** Các trình soạn thảo, phần lõi chung, máy chủ MCP, vỏ ứng dụng máy tính và mã nguồn giao diện không gian làm việc nằm ở đây theo AGPL-3.0. Tài khoản, lưu trữ, cộng tác thời gian thực, AI và các tác tử của nó chạy trên dịch vụ MRNote, dùng miễn phí tại [mr-note.com](https://mr-note.com). Mở và lưu tệp Word, Excel, PowerPoint, hàm trong công thức và lưu chỉnh sửa PDF đi kèm thành phần miễn phí trong ứng dụng máy tính và dịch vụ trực tuyến.
 
 ## Chạy các trình soạn thảo
 

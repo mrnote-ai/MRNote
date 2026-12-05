@@ -4,11 +4,30 @@
 
 <h3 align="center">書く、描く、計画する、Office ファイルを編集する。すべてを一か所で</h3>
 
-<p align="center">Notion、Miro、Microsoft Office に代わる、オープンソースですぐに使える選択肢。<br>ノート、キャンバス、データベース、そして本物の Word、Excel、PowerPoint、PDF ファイルのための AI ワークスペース。</p>
+<p align="center">Notion、Miro、Microsoft Office に代わる、すぐに使える選択肢。オープンソースのエディターで作られています。<br>ノート、キャンバス、データベース、そして本物の Word、Excel、PowerPoint、PDF ファイルのための AI ワークスペース。</p>
 
 <p align="center"><a href="https://mr-note.com/ja"><b>▶ オンラインで試す</b></a> · <a href="https://mr-note.com/ja/office/download"><b>⬇ ダウンロード</b></a> · <a href="https://mr-note.com">🌐 mr-note.com</a><br><a href="https://mr-note.com/ja/developers">🧑‍💻 開発者向け</a> · <a href="https://mr-note.com/ja/developers/embed">🧩 埋め込み</a> · <a href="https://mr-note.com/ja/developers/mcp">🤖 AI アプリ向け MCP</a> · <a href="https://www.npmjs.com/package/mroffice-embed">📦 npm SDK</a></p>
 
 <p align="center"><a href="../LICENSE"><img alt="AGPL-3.0" src="https://img.shields.io/badge/license-AGPL--3.0-blue"></a></p>
+
+<p align="center"><a href="https://mr-note.com/ja"><img src="../docs/screenshots/canvas.webp" alt="MRNote のキャンバス：付箋、写真、図、組織図、矢印でつながったフローチャート。同じボード上にスライド、スプレッドシート、文書がウィンドウとして開いています" width="100%"></a></p>
+
+<p align="center"><em>一つのキャンバスに、ノート、図、本物の Word、Excel、PowerPoint ファイルが並びます。</em></p>
+
+<p align="center"><a href="../docs/media/mrnote-tour.mp4"><b>▶ 35 秒のツアーを見る</b></a><br><sub>実際に動いている製品で録画：ファイルがタブで開き、タブがキャンバスになり、二人目が同じ文書に入力します。</sub></p>
+
+<table>
+<tr>
+<td align="center" width="50%"><a href="https://mr-note.com/ja"><img src="../docs/screenshots/canvas-notes.webp" alt="キャンバス上の付箋、写真、矢印" width="100%"></a><br><b>ノートと画像</b></td>
+<td align="center" width="50%"><a href="https://mr-note.com/ja"><img src="../docs/screenshots/canvas-deck.webp" alt="キャンバス上でウィンドウとして開いた PowerPoint のスライド" width="100%"></a><br><b>ファイルをウィンドウで</b></td>
+</tr>
+<tr>
+<td align="center" width="50%"><a href="https://mr-note.com/ja"><img src="../docs/screenshots/canvas-sheet.webp" alt="共同編集者がセルを編集しているキャンバス上のスプレッドシート" width="100%"></a><br><b>リアルタイムで共同編集</b></td>
+<td align="center" width="50%"><a href="https://mr-note.com/ja"><img src="../docs/screenshots/canvas-diagram.webp" alt="キャンバスに描いた組織図" width="100%"></a><br><b>図と SmartArt</b></td>
+</tr>
+</table>
+
+<h3 align="center">エディター</h3>
 
 <p align="center"><a href="https://mr-note.com/ja"><img src="../docs/media/mr-office-demo.webp" alt="MRNote：ノートブック、オフィスエディター、キャンバス、データベース、カレンダー。AI がファイルの中で作業します" width="100%"></a></p>
 
@@ -30,7 +49,7 @@
 
 ## MRNote とは
 
-[MRNote](https://mr-note.com) は、実際の仕事に必要な要素を一つにまとめたオープンソースのオールインワン AI ワークスペースです。ノートと Wiki、無限キャンバス、データベース、カレンダー、そして本物の Word、Excel、PowerPoint ファイルとして開いて保存できる文書、スプレッドシート、プレゼンテーション、PDF。Notion、Miro、Microsoft Office の代わりを一か所で担います。**MR Office は MRNote の一部になりました**。エディター、デスクトップアプリ、開発者プラットフォームはここで引き続き提供され、mroffice.ai は mr-note.com に移ります。このリポジトリでは、MRNote のエディターとワークスペースのフロントエンドのソースコードを公開しています。
+[MRNote](https://mr-note.com) は、実際の仕事に必要な要素を一つにまとめた、オープンソースのエディターで作られたオールインワン AI ワークスペースです。ノートと Wiki、無限キャンバス、データベース、カレンダー、そして本物の Word、Excel、PowerPoint ファイルとして開いて保存できる文書、スプレッドシート、プレゼンテーション、PDF。Notion、Miro、Microsoft Office の代わりを一か所で担います。**MR Office は MRNote の一部になりました**。エディター、デスクトップアプリ、開発者プラットフォームはここで引き続き提供され、mroffice.ai は mr-note.com に移ります。このリポジトリでは、MRNote のエディターとワークスペースのフロントエンドのソースコードを公開しています。
 
 ## 機能
 
@@ -89,6 +108,8 @@ codex mcp add mroffice -- npx -y mroffice-mcp
 | ワークスペースのフロントエンド | `workspace/web` | ワークスペースのフロントエンドのソース：サイドバー、ライブラリ、キャンバス、データベース、カレンダー、AI パネル。 |
 | デスクトップシェル | `apps/desktop` | MRNote デスクトップアプリの Electron シェル |
 | MCP サーバー | `apps/mcp` | AI アプリ向け |
+
+**オープンソースの部分とホスト型の部分。** エディター、その共通コア、MCP サーバー、デスクトップシェル、ワークスペースのフロントエンドのソースは、AGPL-3.0 でここにあります。アカウント、ストレージ、リアルタイム共同編集、AI とそのエージェントは MRNote のサービス上で動き、[mr-note.com](https://mr-note.com) で無料で使えます。Word、Excel、PowerPoint ファイルを開いて保存する機能、数式の関数、PDF の編集をファイルに保存する機能は、デスクトップアプリの無料コンポーネントとホスト型サービスで提供されます。
 
 ## エディターを動かす
 

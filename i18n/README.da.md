@@ -4,11 +4,30 @@
 
 <h3 align="center">Skriv, tegn, planlæg og rediger Office-filer, det hele ét sted</h3>
 
-<p align="center">Et open source-alternativ til Notion, Miro og Microsoft Office, klar til brug.<br>Ét AI-arbejdsområde til noter, et lærred, databaser og rigtige Word-, Excel-, PowerPoint- og PDF-filer.</p>
+<p align="center">Et alternativ til Notion, Miro og Microsoft Office, klar til brug og bygget på editorer med åben kildekode.<br>Ét AI-arbejdsområde til noter, et lærred, databaser og rigtige Word-, Excel-, PowerPoint- og PDF-filer.</p>
 
 <p align="center"><a href="https://mr-note.com/da"><b>▶ Prøv online</b></a> · <a href="https://mr-note.com/da/office/download"><b>⬇ Download</b></a> · <a href="https://mr-note.com">🌐 mr-note.com</a><br><a href="https://mr-note.com/da/developers">🧑‍💻 Udviklere</a> · <a href="https://mr-note.com/da/developers/embed">🧩 Indlejring</a> · <a href="https://mr-note.com/da/developers/mcp">🤖 MCP til AI-apps</a> · <a href="https://www.npmjs.com/package/mroffice-embed">📦 npm-SDK</a></p>
 
 <p align="center"><a href="../LICENSE"><img alt="AGPL-3.0" src="https://img.shields.io/badge/license-AGPL--3.0-blue"></a></p>
+
+<p align="center"><a href="https://mr-note.com/da"><img src="../docs/screenshots/canvas.webp" alt="Et MRNote-lærred: sedler, fotos, diagrammer, et organisationsdiagram og rutediagrammer forbundet med pile, med en præsentation, et regneark og et dokument åbne som vinduer på samme lærred" width="100%"></a></p>
+
+<p align="center"><em>Ét lærred: noter, diagrammer og rigtige Word-, Excel- og PowerPoint-filer side om side.</em></p>
+
+<p align="center"><a href="../docs/media/mrnote-tour.mp4"><b>▶ Se den 35 sekunder lange rundvisning</b></a><br><sub>Optaget i det kørende produkt: filer åbnes som faner, fanerne bliver til et lærred, og en anden person skriver i det samme dokument.</sub></p>
+
+<table>
+<tr>
+<td align="center" width="50%"><a href="https://mr-note.com/da"><img src="../docs/screenshots/canvas-notes.webp" alt="Sedler, fotos og pile på lærredet" width="100%"></a><br><b>Noter og billeder</b></td>
+<td align="center" width="50%"><a href="https://mr-note.com/da"><img src="../docs/screenshots/canvas-deck.webp" alt="En PowerPoint-præsentation åben som vindue på lærredet" width="100%"></a><br><b>Filer som vinduer</b></td>
+</tr>
+<tr>
+<td align="center" width="50%"><a href="https://mr-note.com/da"><img src="../docs/screenshots/canvas-sheet.webp" alt="Et regneark på lærredet, hvor en anden person redigerer en celle" width="100%"></a><br><b>Redigeret sammen, live</b></td>
+<td align="center" width="50%"><a href="https://mr-note.com/da"><img src="../docs/screenshots/canvas-diagram.webp" alt="Et organisationsdiagram tegnet på lærredet" width="100%"></a><br><b>Diagrammer og SmartArt</b></td>
+</tr>
+</table>
+
+<h3 align="center">Editorerne</h3>
 
 <p align="center"><a href="https://mr-note.com/da"><img src="../docs/media/mr-office-demo.webp" alt="MRNote: notesbøger, kontoreditorer, lærred, databaser og kalender, med en AI, der arbejder i dine filer" width="100%"></a></p>
 
@@ -30,7 +49,7 @@
 
 ## Hvad er MRNote
 
-[MRNote](https://mr-note.com) er et alt-i-ét AI-arbejdsområde med åben kildekode til byggestenene i rigtigt arbejde: noter og wikier, et kantløst lærred, databaser, en kalender samt dokumenter, regneark, præsentationer og PDF-filer, der åbnes og gemmes som rigtige Word-, Excel- og PowerPoint-filer. Det er et alternativ til Notion, Miro og Microsoft Office ét sted. **MR Office er nu en del af MRNote**: editorerne, skrivebordsappen og udviklerplatformen fortsætter her, og mroffice.ai flytter til mr-note.com. Dette repository udgiver kildekoden til MRNotes editorer og arbejdsområdets frontend.
+[MRNote](https://mr-note.com) er et alt-i-ét AI-arbejdsområde, bygget på editorer med åben kildekode, til byggestenene i rigtigt arbejde: noter og wikier, et kantløst lærred, databaser, en kalender samt dokumenter, regneark, præsentationer og PDF-filer, der åbnes og gemmes som rigtige Word-, Excel- og PowerPoint-filer. Det er et alternativ til Notion, Miro og Microsoft Office ét sted. **MR Office er nu en del af MRNote**: editorerne, skrivebordsappen og udviklerplatformen fortsætter her, og mroffice.ai flytter til mr-note.com. Dette repository udgiver kildekoden til MRNotes editorer og arbejdsområdets frontend.
 
 ## Funktioner
 
@@ -89,6 +108,8 @@ Alt til udviklere findes på **[Udviklere](https://mr-note.com/da/developers)** 
 | Arbejdsområdets frontend | `workspace/web` | Kildekoden til arbejdsområdets frontend: sidepanel, bibliotek, lærred, databaser, kalender og AI-panelerne. |
 | Skrivebordsskallen | `apps/desktop` | Electron-skallen til MRNotes skrivebordsapp |
 | MCP-serveren | `apps/mcp` | Til AI-apps |
+
+**Hvad der er åben kildekode, og hvad der hostes.** Editorerne, deres fælles kerne, MCP-serveren, skrivebordsskallen og kildekoden til arbejdsområdets frontend ligger her under AGPL-3.0. Konti, lagring, samarbejde i realtid, AI’en og dens agenter kører på MRNote-tjenesten, som er gratis at bruge på [mr-note.com](https://mr-note.com). Åbning og lagring af Word-, Excel- og PowerPoint-filer, formelfunktioner og lagring af PDF-ændringer følger med den gratis komponent i skrivebordsappen og med den hostede tjeneste.
 
 ## Kør editorerne
 

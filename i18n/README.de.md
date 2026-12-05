@@ -4,11 +4,30 @@
 
 <h3 align="center">Schreiben, zeichnen, planen und Office-Dateien bearbeiten – alles an einem Ort</h3>
 
-<p align="center">Eine quelloffene, sofort einsatzbereite Alternative zu Notion, Miro &amp; Microsoft Office.<br>Ein KI-Arbeitsbereich für Notizen, eine Leinwand, Datenbanken und echte Word-, Excel-, PowerPoint- und PDF-Dateien.</p>
+<p align="center">Eine sofort einsatzbereite Alternative zu Notion, Miro &amp; Microsoft Office, aufgebaut auf quelloffenen Editoren.<br>Ein KI-Arbeitsbereich für Notizen, eine Leinwand, Datenbanken und echte Word-, Excel-, PowerPoint- und PDF-Dateien.</p>
 
 <p align="center"><a href="https://mr-note.com/de"><b>▶ Online ausprobieren</b></a> · <a href="https://mr-note.com/de/office/download"><b>⬇ Herunterladen</b></a> · <a href="https://mr-note.com">🌐 mr-note.com</a><br><a href="https://mr-note.com/de/developers">🧑‍💻 Entwickler</a> · <a href="https://mr-note.com/de/developers/embed">🧩 Einbetten</a> · <a href="https://mr-note.com/de/developers/mcp">🤖 MCP für KI-Apps</a> · <a href="https://www.npmjs.com/package/mroffice-embed">📦 npm-SDK</a></p>
 
 <p align="center"><a href="../LICENSE"><img alt="AGPL-3.0" src="https://img.shields.io/badge/license-AGPL--3.0-blue"></a></p>
+
+<p align="center"><a href="https://mr-note.com/de"><img src="../docs/screenshots/canvas.webp" alt="Eine MRNote-Leinwand: Haftnotizen, Fotos, Diagramme, ein Organigramm und mit Pfeilen verbundene Flussdiagramme, dazu eine Präsentation, eine Tabelle und ein Dokument, als Fenster auf derselben Fläche geöffnet" width="100%"></a></p>
+
+<p align="center"><em>Eine Leinwand: Notizen, Diagramme und echte Word-, Excel- und PowerPoint-Dateien nebeneinander.</em></p>
+
+<p align="center"><a href="../docs/media/mrnote-tour.mp4"><b>▶ Die 35-Sekunden-Tour ansehen</b></a><br><sub>Aufgenommen im laufenden Produkt: Dateien öffnen sich als Tabs, die Tabs werden zur Leinwand, und eine zweite Person tippt in dasselbe Dokument.</sub></p>
+
+<table>
+<tr>
+<td align="center" width="50%"><a href="https://mr-note.com/de"><img src="../docs/screenshots/canvas-notes.webp" alt="Haftnotizen, Fotos und Pfeile auf der Leinwand" width="100%"></a><br><b>Notizen und Bilder</b></td>
+<td align="center" width="50%"><a href="https://mr-note.com/de"><img src="../docs/screenshots/canvas-deck.webp" alt="Eine PowerPoint-Präsentation als Fenster auf der Leinwand" width="100%"></a><br><b>Dateien als Fenster</b></td>
+</tr>
+<tr>
+<td align="center" width="50%"><a href="https://mr-note.com/de"><img src="../docs/screenshots/canvas-sheet.webp" alt="Eine Tabelle auf der Leinwand, in der eine weitere Person gerade eine Zelle bearbeitet" width="100%"></a><br><b>Gemeinsam bearbeitet, live</b></td>
+<td align="center" width="50%"><a href="https://mr-note.com/de"><img src="../docs/screenshots/canvas-diagram.webp" alt="Ein auf der Leinwand gezeichnetes Organigramm" width="100%"></a><br><b>Diagramme und SmartArt</b></td>
+</tr>
+</table>
+
+<h3 align="center">Die Editoren</h3>
 
 <p align="center"><a href="https://mr-note.com/de"><img src="../docs/media/mr-office-demo.webp" alt="MRNote: Notizbücher, Office-Editoren, Canvas, Datenbanken und Kalender, mit einer KI, die in Ihren Dateien arbeitet" width="100%"></a></p>
 
@@ -30,7 +49,7 @@
 
 ## Was ist MRNote
 
-[MRNote](https://mr-note.com) ist ein quelloffener All-in-one-KI-Arbeitsbereich für die Bausteine echter Arbeit: Notizen und Wikis, eine grenzenlose Leinwand, Datenbanken, ein Kalender sowie Dokumente, Tabellen, Präsentationen und PDFs, die sich als echte Word-, Excel- und PowerPoint-Dateien öffnen und speichern lassen. Es ist eine Alternative zu Notion, Miro und Microsoft Office an einem Ort. **MR Office ist jetzt Teil von MRNote**: Die Editoren, die Desktop-App und die Entwicklerplattform gehen hier weiter, und mroffice.ai zieht nach mr-note.com um. Dieses Repository veröffentlicht den Quellcode der MRNote-Editoren und des Frontends des Arbeitsbereichs.
+[MRNote](https://mr-note.com) ist ein All-in-one-KI-Arbeitsbereich auf Basis quelloffener Editoren für die Bausteine echter Arbeit: Notizen und Wikis, eine grenzenlose Leinwand, Datenbanken, ein Kalender sowie Dokumente, Tabellen, Präsentationen und PDFs, die sich als echte Word-, Excel- und PowerPoint-Dateien öffnen und speichern lassen. Es ist eine Alternative zu Notion, Miro und Microsoft Office an einem Ort. **MR Office ist jetzt Teil von MRNote**: Die Editoren, die Desktop-App und die Entwicklerplattform gehen hier weiter, und mroffice.ai zieht nach mr-note.com um. Dieses Repository veröffentlicht den Quellcode der MRNote-Editoren und des Frontends des Arbeitsbereichs.
 
 ## Funktionen
 
@@ -89,6 +108,8 @@ Alles für Entwickler finden Sie unter **[Entwickler](https://mr-note.com/de/dev
 | Das Frontend des Arbeitsbereichs | `workspace/web` | Quellcode des Frontends des Arbeitsbereichs: Seitenleiste, Bibliothek, Canvas, Datenbanken, Kalender und KI-Bereiche. |
 | Die Desktop-Shell | `apps/desktop` | Electron-Shell der MRNote-Desktop-App |
 | Der MCP-Server | `apps/mcp` | Für KI-Apps |
+
+**Was quelloffen ist und was gehostet wird.** Die Editoren, ihr gemeinsamer Kern, der MCP-Server, die Desktop-Shell und der Quellcode des Frontends des Arbeitsbereichs liegen hier unter AGPL-3.0. Konten, Speicher, Echtzeit-Zusammenarbeit, die KI und ihre Agenten laufen auf dem MRNote-Dienst, der unter [mr-note.com](https://mr-note.com) kostenlos nutzbar ist. Das Öffnen und Speichern von Word-, Excel- und PowerPoint-Dateien, Formelfunktionen und das Speichern von PDF-Änderungen kommen mit der kostenlosen Komponente der Desktop-App und mit dem gehosteten Dienst.
 
 ## Die Editoren ausführen
 

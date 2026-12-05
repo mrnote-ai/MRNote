@@ -4,11 +4,30 @@
 
 <h3 align="center">Schrijven, tekenen, plannen en Office-bestanden bewerken, alles op één plek</h3>
 
-<p align="center">Een open-source, direct bruikbaar alternatief voor Notion, Miro &amp; Microsoft Office.<br>Eén AI-werkruimte voor notities, een canvas, databases en echte Word-, Excel-, PowerPoint- en pdf-bestanden.</p>
+<p align="center">Een direct bruikbaar alternatief voor Notion, Miro &amp; Microsoft Office, gebouwd op open-source editors.<br>Eén AI-werkruimte voor notities, een canvas, databases en echte Word-, Excel-, PowerPoint- en pdf-bestanden.</p>
 
 <p align="center"><a href="https://mr-note.com/nl"><b>▶ Online proberen</b></a> · <a href="https://mr-note.com/nl/office/download"><b>⬇ Downloaden</b></a> · <a href="https://mr-note.com">🌐 mr-note.com</a><br><a href="https://mr-note.com/nl/developers">🧑‍💻 Ontwikkelaars</a> · <a href="https://mr-note.com/nl/developers/embed">🧩 Insluiten</a> · <a href="https://mr-note.com/nl/developers/mcp">🤖 MCP voor AI-apps</a> · <a href="https://www.npmjs.com/package/mroffice-embed">📦 npm-SDK</a></p>
 
 <p align="center"><a href="../LICENSE"><img alt="AGPL-3.0" src="https://img.shields.io/badge/license-AGPL--3.0-blue"></a></p>
+
+<p align="center"><a href="https://mr-note.com/nl"><img src="../docs/screenshots/canvas.webp" alt="Een MRNote-canvas: plaknotities, foto’s, diagrammen, een organigram en stroomdiagrammen verbonden door pijlen, met een presentatie, een spreadsheet en een document als vensters geopend op hetzelfde canvas" width="100%"></a></p>
+
+<p align="center"><em>Eén canvas: notities, diagrammen en echte Word-, Excel- en PowerPoint-bestanden naast elkaar.</em></p>
+
+<p align="center"><a href="../docs/media/mrnote-tour.mp4"><b>▶ Bekijk de rondleiding van 35 seconden</b></a><br><sub>Opgenomen in het draaiende product: bestanden openen als tabbladen, de tabbladen worden een canvas en een tweede persoon typt in hetzelfde document.</sub></p>
+
+<table>
+<tr>
+<td align="center" width="50%"><a href="https://mr-note.com/nl"><img src="../docs/screenshots/canvas-notes.webp" alt="Plaknotities, foto’s en pijlen op het canvas" width="100%"></a><br><b>Notities en afbeeldingen</b></td>
+<td align="center" width="50%"><a href="https://mr-note.com/nl"><img src="../docs/screenshots/canvas-deck.webp" alt="Een PowerPoint-presentatie geopend als venster op het canvas" width="100%"></a><br><b>Bestanden als vensters</b></td>
+</tr>
+<tr>
+<td align="center" width="50%"><a href="https://mr-note.com/nl"><img src="../docs/screenshots/canvas-sheet.webp" alt="Een spreadsheet op het canvas waarin een medebewerker een cel bewerkt" width="100%"></a><br><b>Samen bewerkt, live</b></td>
+<td align="center" width="50%"><a href="https://mr-note.com/nl"><img src="../docs/screenshots/canvas-diagram.webp" alt="Een organigram getekend op het canvas" width="100%"></a><br><b>Diagrammen en SmartArt</b></td>
+</tr>
+</table>
+
+<h3 align="center">De editors</h3>
 
 <p align="center"><a href="https://mr-note.com/nl"><img src="../docs/media/mr-office-demo.webp" alt="MRNote: notitieboeken, kantooreditors, canvas, databases en agenda, met een AI die in je bestanden werkt" width="100%"></a></p>
 
@@ -30,7 +49,7 @@
 
 ## Wat is MRNote
 
-[MRNote](https://mr-note.com) is een open-source, alles-in-één AI-werkruimte voor de bouwstenen van echt werk: notities en wiki’s, een randloos canvas, databases, een agenda en documenten, spreadsheets, presentaties en pdf’s die als echte Word-, Excel- en PowerPoint-bestanden worden geopend en opgeslagen. Het is een alternatief voor Notion, Miro en Microsoft Office op één plek. **MR Office is nu onderdeel van MRNote**: de editors, de desktop-app en het ontwikkelaarsplatform gaan hier verder, en mroffice.ai verhuist naar mr-note.com. Deze repository publiceert de broncode van de editors van MRNote en van de front-end van de werkruimte.
+[MRNote](https://mr-note.com) is een alles-in-één AI-werkruimte, gebouwd op open-source editors, voor de bouwstenen van echt werk: notities en wiki’s, een randloos canvas, databases, een agenda en documenten, spreadsheets, presentaties en pdf’s die als echte Word-, Excel- en PowerPoint-bestanden worden geopend en opgeslagen. Het is een alternatief voor Notion, Miro en Microsoft Office op één plek. **MR Office is nu onderdeel van MRNote**: de editors, de desktop-app en het ontwikkelaarsplatform gaan hier verder, en mroffice.ai verhuist naar mr-note.com. Deze repository publiceert de broncode van de editors van MRNote en van de front-end van de werkruimte.
 
 ## Functies
 
@@ -89,6 +108,8 @@ Alles voor ontwikkelaars staat op **[Ontwikkelaars](https://mr-note.com/nl/devel
 | De front-end van de werkruimte | `workspace/web` | Broncode van de front-end van de werkruimte: zijbalk, bibliotheek, canvas, databases, agenda en de AI-panelen. |
 | De desktopshell | `apps/desktop` | Electron-shell van de MRNote-desktop-app |
 | De MCP-server | `apps/mcp` | Voor AI-apps |
+
+**Wat open source is en wat gehost wordt.** De editors, hun gedeelde kern, de MCP-server, de desktopshell en de broncode van de front-end van de werkruimte staan hier onder AGPL-3.0. Accounts, opslag, realtime samenwerking, de AI en zijn agents draaien op de MRNote-dienst, die gratis te gebruiken is op [mr-note.com](https://mr-note.com). Word-, Excel- en PowerPoint-bestanden openen en opslaan, functies in formules en pdf-bewerkingen opslaan komen met het gratis component in de desktop-app en met de gehoste dienst.
 
 ## De editors draaien
 

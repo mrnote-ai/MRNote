@@ -4,11 +4,30 @@
 
 <h3 align="center">Scrivi, disegna, pianifica e modifica file di Office, tutto in un unico posto</h3>
 
-<p align="center">Un’alternativa open source e pronta all’uso a Notion, Miro e Microsoft Office.<br>Un unico spazio di lavoro con IA per note, una tela, database e veri file Word, Excel, PowerPoint e PDF.</p>
+<p align="center">Un’alternativa pronta all’uso a Notion, Miro e Microsoft Office, costruita su editor open source.<br>Un unico spazio di lavoro con IA per note, una tela, database e veri file Word, Excel, PowerPoint e PDF.</p>
 
 <p align="center"><a href="https://mr-note.com/it"><b>▶ Prova online</b></a> · <a href="https://mr-note.com/it/office/download"><b>⬇ Scarica</b></a> · <a href="https://mr-note.com">🌐 mr-note.com</a><br><a href="https://mr-note.com/it/developers">🧑‍💻 Sviluppatori</a> · <a href="https://mr-note.com/it/developers/embed">🧩 Incorpora</a> · <a href="https://mr-note.com/it/developers/mcp">🤖 MCP per app di IA</a> · <a href="https://www.npmjs.com/package/mroffice-embed">📦 SDK npm</a></p>
 
 <p align="center"><a href="../LICENSE"><img alt="AGPL-3.0" src="https://img.shields.io/badge/license-AGPL--3.0-blue"></a></p>
+
+<p align="center"><a href="https://mr-note.com/it"><img src="../docs/screenshots/canvas.webp" alt="Una tela di MRNote: note adesive, foto, diagrammi, un organigramma e diagrammi di flusso collegati da frecce, con una presentazione, un foglio di calcolo e un documento aperti come finestre sulla stessa tela" width="100%"></a></p>
+
+<p align="center"><em>Una sola tela: note, diagrammi e veri file Word, Excel e PowerPoint fianco a fianco.</em></p>
+
+<p align="center"><a href="../docs/media/mrnote-tour.mp4"><b>▶ Guarda il tour di 35 secondi</b></a><br><sub>Registrato sul prodotto in funzione: i file si aprono come schede, le schede diventano una tela e una seconda persona scrive nello stesso documento.</sub></p>
+
+<table>
+<tr>
+<td align="center" width="50%"><a href="https://mr-note.com/it"><img src="../docs/screenshots/canvas-notes.webp" alt="Note adesive, foto e frecce sulla tela" width="100%"></a><br><b>Note e immagini</b></td>
+<td align="center" width="50%"><a href="https://mr-note.com/it"><img src="../docs/screenshots/canvas-deck.webp" alt="Una presentazione PowerPoint aperta come finestra sulla tela" width="100%"></a><br><b>File come finestre</b></td>
+</tr>
+<tr>
+<td align="center" width="50%"><a href="https://mr-note.com/it"><img src="../docs/screenshots/canvas-sheet.webp" alt="Un foglio di calcolo sulla tela con un’altra persona che modifica una cella" width="100%"></a><br><b>Modificati insieme, dal vivo</b></td>
+<td align="center" width="50%"><a href="https://mr-note.com/it"><img src="../docs/screenshots/canvas-diagram.webp" alt="Un organigramma disegnato sulla tela" width="100%"></a><br><b>Diagrammi e SmartArt</b></td>
+</tr>
+</table>
+
+<h3 align="center">Gli editor</h3>
 
 <p align="center"><a href="https://mr-note.com/it"><img src="../docs/media/mr-office-demo.webp" alt="MRNote: quaderni, editor per l’ufficio, tela, database e calendario, con un’IA che lavora nei tuoi file" width="100%"></a></p>
 
@@ -30,7 +49,7 @@
 
 ## Che cos’è MRNote
 
-[MRNote](https://mr-note.com) è uno spazio di lavoro con IA, completo e open source, per gli elementi del lavoro reale: note e wiki, una tela senza bordi, database, un calendario e documenti, fogli di calcolo, presentazioni e PDF che si aprono e si salvano come veri file Word, Excel e PowerPoint. È un’alternativa a Notion, Miro e Microsoft Office in un unico posto. **MR Office ora fa parte di MRNote**: i suoi editor, l’app desktop e la piattaforma per sviluppatori continuano qui, e mroffice.ai si sposta su mr-note.com. Questo repository pubblica il codice sorgente degli editor di MRNote e dell’interfaccia del suo spazio di lavoro.
+[MRNote](https://mr-note.com) è uno spazio di lavoro con IA, completo e costruito su editor open source, per gli elementi del lavoro reale: note e wiki, una tela senza bordi, database, un calendario e documenti, fogli di calcolo, presentazioni e PDF che si aprono e si salvano come veri file Word, Excel e PowerPoint. È un’alternativa a Notion, Miro e Microsoft Office in un unico posto. **MR Office ora fa parte di MRNote**: i suoi editor, l’app desktop e la piattaforma per sviluppatori continuano qui, e mroffice.ai si sposta su mr-note.com. Questo repository pubblica il codice sorgente degli editor di MRNote e dell’interfaccia del suo spazio di lavoro.
 
 ## Funzionalità
 
@@ -89,6 +108,8 @@ Tutto per gli sviluppatori è su **[Sviluppatori](https://mr-note.com/it/develop
 | L’interfaccia dello spazio di lavoro | `workspace/web` | Codice sorgente dell’interfaccia dello spazio di lavoro: barra laterale, libreria, tela, database, calendario e pannelli dell’IA. |
 | La shell desktop | `apps/desktop` | Shell Electron dell’app desktop di MRNote |
 | Il server MCP | `apps/mcp` | Per le app di IA |
+
+**Cosa è open source e cosa è ospitato.** Gli editor, il loro nucleo comune, il server MCP, la shell desktop e il codice sorgente dell’interfaccia dello spazio di lavoro sono qui sotto AGPL-3.0. Account, archiviazione, collaborazione in tempo reale, l’IA e i suoi agenti funzionano sul servizio MRNote, utilizzabile gratuitamente su [mr-note.com](https://mr-note.com). L’apertura e il salvataggio di file Word, Excel e PowerPoint, le funzioni nelle formule e il salvataggio delle modifiche ai PDF arrivano con il componente gratuito dell’app desktop e con il servizio ospitato.
 
 ## Eseguire gli editor
 

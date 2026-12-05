@@ -4,11 +4,30 @@
 
 <h3 align="center">寫作、繪圖、規劃、編輯 Office 檔案，一處完成</h3>
 
-<p align="center">開源、開箱即用的 Notion、Miro 與 Microsoft Office 替代方案。<br>一個 AI 工作空間，放得下筆記、畫布、資料庫，以及真正的 Word、Excel、PowerPoint 和 PDF 檔案。</p>
+<p align="center">開箱即用的 Notion、Miro 與 Microsoft Office 替代方案，以開源編輯器打造。<br>一個 AI 工作空間，放得下筆記、畫布、資料庫，以及真正的 Word、Excel、PowerPoint 和 PDF 檔案。</p>
 
 <p align="center"><a href="https://mr-note.com/zh-TW"><b>▶ 線上試用</b></a> · <a href="https://mr-note.com/zh-TW/office/download"><b>⬇ 下載</b></a> · <a href="https://mr-note.com">🌐 mr-note.com</a><br><a href="https://mr-note.com/zh-TW/developers">🧑‍💻 開發者</a> · <a href="https://mr-note.com/zh-TW/developers/embed">🧩 嵌入</a> · <a href="https://mr-note.com/zh-TW/developers/mcp">🤖 給 AI 應用程式的 MCP</a> · <a href="https://www.npmjs.com/package/mroffice-embed">📦 npm SDK</a></p>
 
 <p align="center"><a href="../LICENSE"><img alt="AGPL-3.0" src="https://img.shields.io/badge/license-AGPL--3.0-blue"></a></p>
+
+<p align="center"><a href="https://mr-note.com/zh-TW"><img src="../docs/screenshots/canvas.webp" alt="一塊 MRNote 畫布：便利貼、照片、圖示、組織圖和以箭頭相連的流程圖，同一塊畫布上還以視窗開著一份簡報、一份試算表和一份文件" width="100%"></a></p>
+
+<p align="center"><em>一塊畫布：筆記、圖示和真正的 Word、Excel、PowerPoint 檔案並排放在一起。</em></p>
+
+<p align="center"><a href="../docs/media/mrnote-tour.mp4"><b>▶ 觀看 35 秒產品導覽</b></a><br><sub>在執行中的產品上實錄：檔案以分頁開啟，分頁變成畫布，第二個人在同一份文件裡打字。</sub></p>
+
+<table>
+<tr>
+<td align="center" width="50%"><a href="https://mr-note.com/zh-TW"><img src="../docs/screenshots/canvas-notes.webp" alt="畫布上的便利貼、照片和箭頭" width="100%"></a><br><b>筆記與圖片</b></td>
+<td align="center" width="50%"><a href="https://mr-note.com/zh-TW"><img src="../docs/screenshots/canvas-deck.webp" alt="在畫布上以視窗開啟的 PowerPoint 簡報" width="100%"></a><br><b>檔案即視窗</b></td>
+</tr>
+<tr>
+<td align="center" width="50%"><a href="https://mr-note.com/zh-TW"><img src="../docs/screenshots/canvas-sheet.webp" alt="畫布上的試算表，一位協作者正在編輯儲存格" width="100%"></a><br><b>即時共同編輯</b></td>
+<td align="center" width="50%"><a href="https://mr-note.com/zh-TW"><img src="../docs/screenshots/canvas-diagram.webp" alt="畫在畫布上的組織圖" width="100%"></a><br><b>圖示與 SmartArt</b></td>
+</tr>
+</table>
+
+<h3 align="center">編輯器</h3>
 
 <p align="center"><a href="https://mr-note.com/zh-TW"><img src="../docs/media/mr-office-demo.webp" alt="MRNote：筆記本、辦公編輯器、畫布、資料庫和行事曆，AI 直接在檔案裡工作" width="100%"></a></p>
 
@@ -30,7 +49,7 @@
 
 ## MRNote 是什麼
 
-[MRNote](https://mr-note.com) 是開源的一體化 AI 工作空間，把真實工作要用的東西放在一起：筆記與知識庫、無邊界畫布、資料庫、行事曆，以及能以真正的 Word、Excel、PowerPoint 檔案開啟和儲存的文件、試算表、簡報和 PDF。它在一個地方替代 Notion、Miro 和 Microsoft Office。**MR Office 現在是 MRNote 的一部分**：它的編輯器、桌面版和開發者平台都在這裡延續，mroffice.ai 遷移到 mr-note.com。本儲存庫公開 MRNote 編輯器和工作區前端的原始碼。
+[MRNote](https://mr-note.com) 是以開源編輯器打造的一體化 AI 工作空間，把真實工作要用的東西放在一起：筆記與知識庫、無邊界畫布、資料庫、行事曆，以及能以真正的 Word、Excel、PowerPoint 檔案開啟和儲存的文件、試算表、簡報和 PDF。它在一個地方替代 Notion、Miro 和 Microsoft Office。**MR Office 現在是 MRNote 的一部分**：它的編輯器、桌面版和開發者平台都在這裡延續，mroffice.ai 遷移到 mr-note.com。本儲存庫公開 MRNote 編輯器和工作區前端的原始碼。
 
 ## 功能
 
@@ -89,6 +108,8 @@ codex mcp add mroffice -- npx -y mroffice-mcp
 | 工作區前端 | `workspace/web` | 工作區前端的原始碼：側邊欄、資料庫、畫布、行事曆和 AI 面板。 |
 | 桌面殼層 | `apps/desktop` | MRNote 桌面版的 Electron 殼層 |
 | MCP 伺服器 | `apps/mcp` | 供 AI 應用程式使用 |
+
+**哪些開源，哪些託管。** 編輯器、它們共用的核心、MCP 伺服器、桌面殼層和工作區前端的原始碼都在這裡，以 AGPL-3.0 授權開源。帳號、儲存、即時協作、AI 及其代理程式在 MRNote 服務上執行，可在 [mr-note.com](https://mr-note.com) 免費使用。開啟和儲存 Word、Excel、PowerPoint 檔案、公式函數，以及把 PDF 的修改存回檔案，由桌面版中的免費元件和託管服務提供。
 
 ## 執行編輯器
 

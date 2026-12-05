@@ -4,11 +4,30 @@
 
 <h3 align="center">Skriv, rita, planera och redigera Office-filer, allt på ett ställe</h3>
 
-<p align="center">Ett färdigt alternativ med öppen källkod till Notion, Miro och Microsoft Office.<br>En AI-arbetsyta för anteckningar, en canvas, databaser och riktiga Word-, Excel-, PowerPoint- och PDF-filer.</p>
+<p align="center">Ett färdigt alternativ till Notion, Miro och Microsoft Office, byggt på redigerare med öppen källkod.<br>En AI-arbetsyta för anteckningar, en canvas, databaser och riktiga Word-, Excel-, PowerPoint- och PDF-filer.</p>
 
 <p align="center"><a href="https://mr-note.com/sv"><b>▶ Prova online</b></a> · <a href="https://mr-note.com/sv/office/download"><b>⬇ Ladda ned</b></a> · <a href="https://mr-note.com">🌐 mr-note.com</a><br><a href="https://mr-note.com/sv/developers">🧑‍💻 Utvecklare</a> · <a href="https://mr-note.com/sv/developers/embed">🧩 Bädda in</a> · <a href="https://mr-note.com/sv/developers/mcp">🤖 MCP för AI-appar</a> · <a href="https://www.npmjs.com/package/mroffice-embed">📦 npm-SDK</a></p>
 
 <p align="center"><a href="../LICENSE"><img alt="AGPL-3.0" src="https://img.shields.io/badge/license-AGPL--3.0-blue"></a></p>
+
+<p align="center"><a href="https://mr-note.com/sv"><img src="../docs/screenshots/canvas.webp" alt="En MRNote-canvas: lappar, foton, diagram, ett organisationsschema och flödesscheman sammanbundna med pilar, med en presentation, ett kalkylblad och ett dokument öppna som fönster på samma canvas" width="100%"></a></p>
+
+<p align="center"><em>En canvas: anteckningar, diagram och riktiga Word-, Excel- och PowerPoint-filer sida vid sida.</em></p>
+
+<p align="center"><a href="../docs/media/mrnote-tour.mp4"><b>▶ Se den 35 sekunder långa rundturen</b></a><br><sub>Inspelad i den körande produkten: filer öppnas som flikar, flikarna blir en canvas och en andra person skriver i samma dokument.</sub></p>
+
+<table>
+<tr>
+<td align="center" width="50%"><a href="https://mr-note.com/sv"><img src="../docs/screenshots/canvas-notes.webp" alt="Lappar, foton och pilar på canvasen" width="100%"></a><br><b>Anteckningar och bilder</b></td>
+<td align="center" width="50%"><a href="https://mr-note.com/sv"><img src="../docs/screenshots/canvas-deck.webp" alt="En PowerPoint-presentation öppen som fönster på canvasen" width="100%"></a><br><b>Filer som fönster</b></td>
+</tr>
+<tr>
+<td align="center" width="50%"><a href="https://mr-note.com/sv"><img src="../docs/screenshots/canvas-sheet.webp" alt="Ett kalkylblad på canvasen där en medarbetare redigerar en cell" width="100%"></a><br><b>Redigerat tillsammans, live</b></td>
+<td align="center" width="50%"><a href="https://mr-note.com/sv"><img src="../docs/screenshots/canvas-diagram.webp" alt="Ett organisationsschema ritat på canvasen" width="100%"></a><br><b>Diagram och SmartArt</b></td>
+</tr>
+</table>
+
+<h3 align="center">Redigerarna</h3>
 
 <p align="center"><a href="https://mr-note.com/sv"><img src="../docs/media/mr-office-demo.webp" alt="MRNote: anteckningsböcker, kontorsredigerare, canvas, databaser och kalender, med en AI som arbetar i dina filer" width="100%"></a></p>
 
@@ -30,7 +49,7 @@
 
 ## Vad är MRNote
 
-[MRNote](https://mr-note.com) är en allt-i-ett-arbetsyta med AI och öppen källkod för det riktiga arbetets byggstenar: anteckningar och wikier, en kantlös canvas, databaser, en kalender samt dokument, kalkylblad, presentationer och PDF-filer som öppnas och sparas som riktiga Word-, Excel- och PowerPoint-filer. Det är ett alternativ till Notion, Miro och Microsoft Office på ett ställe. **MR Office är nu en del av MRNote**: redigerarna, skrivbordsappen och utvecklarplattformen fortsätter här, och mroffice.ai flyttar till mr-note.com. Det här repot publicerar källkoden till MRNotes redigerare och arbetsytans frontend.
+[MRNote](https://mr-note.com) är en allt-i-ett-arbetsyta med AI, byggd på redigerare med öppen källkod, för det riktiga arbetets byggstenar: anteckningar och wikier, en kantlös canvas, databaser, en kalender samt dokument, kalkylblad, presentationer och PDF-filer som öppnas och sparas som riktiga Word-, Excel- och PowerPoint-filer. Det är ett alternativ till Notion, Miro och Microsoft Office på ett ställe. **MR Office är nu en del av MRNote**: redigerarna, skrivbordsappen och utvecklarplattformen fortsätter här, och mroffice.ai flyttar till mr-note.com. Det här repot publicerar källkoden till MRNotes redigerare och arbetsytans frontend.
 
 ## Funktioner
 
@@ -89,6 +108,8 @@ Allt för utvecklare finns på **[Utvecklare](https://mr-note.com/sv/developers)
 | Arbetsytans frontend | `workspace/web` | Källkoden till arbetsytans frontend: sidofält, bibliotek, canvas, databaser, kalender och AI-panelerna. |
 | Skrivbordsskalet | `apps/desktop` | Electron-skalet för MRNotes skrivbordsapp |
 | MCP-servern | `apps/mcp` | För AI-appar |
+
+**Vad som är öppen källkod och vad som körs som tjänst.** Redigerarna, deras gemensamma kärna, MCP-servern, skrivbordsskalet och källkoden till arbetsytans frontend finns här under AGPL-3.0. Konton, lagring, samarbete i realtid, AI:n och dess agenter körs på MRNote-tjänsten, som är gratis att använda på [mr-note.com](https://mr-note.com). Att öppna och spara Word-, Excel- och PowerPoint-filer, formelfunktioner och att spara PDF-ändringar kommer med den kostnadsfria komponenten i skrivbordsappen och med den värdade tjänsten.
 
 ## Köra redigerarna
 

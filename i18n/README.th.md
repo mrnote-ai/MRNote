@@ -4,11 +4,30 @@
 
 <h3 align="center">เขียน วาด วางแผน และแก้ไขไฟล์ Office ได้ในที่เดียว</h3>
 
-<p align="center">ทางเลือกแบบโอเพนซอร์สที่พร้อมใช้งาน แทน Notion, Miro และ Microsoft Office<br>พื้นที่ทำงาน AI หนึ่งเดียวสำหรับโน้ต แคนวาส ฐานข้อมูล และไฟล์ Word, Excel, PowerPoint และ PDF ของจริง</p>
+<p align="center">ทางเลือกที่พร้อมใช้งานแทน Notion, Miro และ Microsoft Office สร้างบนโปรแกรมแก้ไขแบบโอเพนซอร์ส<br>พื้นที่ทำงาน AI หนึ่งเดียวสำหรับโน้ต แคนวาส ฐานข้อมูล และไฟล์ Word, Excel, PowerPoint และ PDF ของจริง</p>
 
 <p align="center"><a href="https://mr-note.com/th"><b>▶ ลองใช้ออนไลน์</b></a> · <a href="https://mr-note.com/th/office/download"><b>⬇ ดาวน์โหลด</b></a> · <a href="https://mr-note.com">🌐 mr-note.com</a><br><a href="https://mr-note.com/th/developers">🧑‍💻 นักพัฒนา</a> · <a href="https://mr-note.com/th/developers/embed">🧩 ฝังในแอป</a> · <a href="https://mr-note.com/th/developers/mcp">🤖 MCP สำหรับแอป AI</a> · <a href="https://www.npmjs.com/package/mroffice-embed">📦 npm SDK</a></p>
 
 <p align="center"><a href="../LICENSE"><img alt="AGPL-3.0" src="https://img.shields.io/badge/license-AGPL--3.0-blue"></a></p>
+
+<p align="center"><a href="https://mr-note.com/th"><img src="../docs/screenshots/canvas.webp" alt="แคนวาสของ MRNote: โน้ตแปะ รูปภาพ แผนภาพ แผนผังองค์กร และผังงานที่เชื่อมด้วยลูกศร พร้อมงานนำเสนอ สเปรดชีต และเอกสารที่เปิดเป็นหน้าต่างบนแคนวาสเดียวกัน" width="100%"></a></p>
+
+<p align="center"><em>แคนวาสเดียว: โน้ต แผนภาพ และไฟล์ Word, Excel และ PowerPoint ของจริงวางเคียงกัน</em></p>
+
+<p align="center"><a href="../docs/media/mrnote-tour.mp4"><b>▶ ชมทัวร์ 35 วินาที</b></a><br><sub>บันทึกจากผลิตภัณฑ์ที่ใช้งานจริง: ไฟล์เปิดเป็นแท็บ แท็บกลายเป็นแคนวาส และคนที่สองพิมพ์ลงในเอกสารเดียวกัน</sub></p>
+
+<table>
+<tr>
+<td align="center" width="50%"><a href="https://mr-note.com/th"><img src="../docs/screenshots/canvas-notes.webp" alt="โน้ตแปะ รูปภาพ และลูกศรบนแคนวาส" width="100%"></a><br><b>โน้ตและรูปภาพ</b></td>
+<td align="center" width="50%"><a href="https://mr-note.com/th"><img src="../docs/screenshots/canvas-deck.webp" alt="งานนำเสนอ PowerPoint ที่เปิดเป็นหน้าต่างบนแคนวาส" width="100%"></a><br><b>ไฟล์เป็นหน้าต่าง</b></td>
+</tr>
+<tr>
+<td align="center" width="50%"><a href="https://mr-note.com/th"><img src="../docs/screenshots/canvas-sheet.webp" alt="สเปรดชีตบนแคนวาสที่ผู้ร่วมงานกำลังแก้ไขเซลล์" width="100%"></a><br><b>แก้ไขด้วยกันแบบเรียลไทม์</b></td>
+<td align="center" width="50%"><a href="https://mr-note.com/th"><img src="../docs/screenshots/canvas-diagram.webp" alt="แผนผังองค์กรที่วาดบนแคนวาส" width="100%"></a><br><b>แผนภาพและ SmartArt</b></td>
+</tr>
+</table>
+
+<h3 align="center">โปรแกรมแก้ไข</h3>
 
 <p align="center"><a href="https://mr-note.com/th"><img src="../docs/media/mr-office-demo.webp" alt="MRNote: สมุดโน้ต โปรแกรมแก้ไขเอกสารสำนักงาน แคนวาส ฐานข้อมูล และปฏิทิน พร้อม AI ที่ทำงานในไฟล์ของคุณ" width="100%"></a></p>
 
@@ -30,7 +49,7 @@
 
 ## MRNote คืออะไร
 
-[MRNote](https://mr-note.com) คือพื้นที่ทำงาน AI แบบครบวงจรและเป็นโอเพนซอร์ส สำหรับองค์ประกอบของงานจริง ได้แก่ โน้ตและวิกิ แคนวาสไร้ขอบ ฐานข้อมูล ปฏิทิน รวมถึงเอกสาร สเปรดชีต งานนำเสนอ และ PDF ที่เปิดและบันทึกเป็นไฟล์ Word, Excel และ PowerPoint ของจริง เป็นทางเลือกแทน Notion, Miro และ Microsoft Office ในที่เดียว**ตอนนี้ MR Office เป็นส่วนหนึ่งของ MRNote แล้ว**: โปรแกรมแก้ไข แอปเดสก์ท็อป และแพลตฟอร์มสำหรับนักพัฒนาจะดำเนินต่อที่นี่ และ mroffice.ai ย้ายไปที่ mr-note.com รีโพสิทอรีนี้เผยแพร่ซอร์สโค้ดของโปรแกรมแก้ไขและส่วนหน้าของพื้นที่ทำงานของ MRNote
+[MRNote](https://mr-note.com) คือพื้นที่ทำงาน AI แบบครบวงจรที่สร้างบนโปรแกรมแก้ไขแบบโอเพนซอร์ส สำหรับองค์ประกอบของงานจริง ได้แก่ โน้ตและวิกิ แคนวาสไร้ขอบ ฐานข้อมูล ปฏิทิน รวมถึงเอกสาร สเปรดชีต งานนำเสนอ และ PDF ที่เปิดและบันทึกเป็นไฟล์ Word, Excel และ PowerPoint ของจริง เป็นทางเลือกแทน Notion, Miro และ Microsoft Office ในที่เดียว**ตอนนี้ MR Office เป็นส่วนหนึ่งของ MRNote แล้ว**: โปรแกรมแก้ไข แอปเดสก์ท็อป และแพลตฟอร์มสำหรับนักพัฒนาจะดำเนินต่อที่นี่ และ mroffice.ai ย้ายไปที่ mr-note.com รีโพสิทอรีนี้เผยแพร่ซอร์สโค้ดของโปรแกรมแก้ไขและส่วนหน้าของพื้นที่ทำงานของ MRNote
 
 ## ฟีเจอร์
 
@@ -89,6 +108,8 @@ codex mcp add mroffice -- npx -y mroffice-mcp
 | ส่วนหน้าของพื้นที่ทำงาน | `workspace/web` | ซอร์สโค้ดส่วนหน้าของพื้นที่ทำงาน: แถบข้าง ไลบรารี แคนวาส ฐานข้อมูล ปฏิทิน และแผง AI |
 | เชลล์เดสก์ท็อป | `apps/desktop` | เชลล์ Electron ของแอปเดสก์ท็อป MRNote |
 | เซิร์ฟเวอร์ MCP | `apps/mcp` | สำหรับแอป AI |
+
+**ส่วนไหนเป็นโอเพนซอร์ส และส่วนไหนเป็นบริการแบบโฮสต์** โปรแกรมแก้ไข แกนกลางร่วม เซิร์ฟเวอร์ MCP เชลล์เดสก์ท็อป และซอร์สโค้ดส่วนหน้าของพื้นที่ทำงานอยู่ที่นี่ภายใต้ AGPL-3.0 ส่วนบัญชี พื้นที่จัดเก็บ การทำงานร่วมกันแบบเรียลไทม์ AI และเอเจนต์ทำงานบนบริการ MRNote ซึ่งใช้ได้ฟรีที่ [mr-note.com](https://mr-note.com) การเปิดและบันทึกไฟล์ Word, Excel และ PowerPoint ฟังก์ชันในสูตร และการบันทึกการแก้ไข PDF มากับคอมโพเนนต์ฟรีในแอปเดสก์ท็อปและบริการแบบโฮสต์
 
 ## เรียกใช้โปรแกรมแก้ไข
 

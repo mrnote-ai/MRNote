@@ -4,11 +4,30 @@
 
 <h3 align="center">Kirjoita, piirrä, suunnittele ja muokkaa Office-tiedostoja, kaikki yhdessä paikassa</h3>
 
-<p align="center">Avoimen lähdekoodin käyttövalmis vaihtoehto Notionille, Mirolle ja Microsoft Officelle.<br>Yksi tekoälytyötila muistiinpanoille, piirtoalustalle, tietokannoille ja aidoille Word-, Excel-, PowerPoint- ja PDF-tiedostoille.</p>
+<p align="center">Käyttövalmis vaihtoehto Notionille, Mirolle ja Microsoft Officelle, rakennettu avoimen lähdekoodin editorien varaan.<br>Yksi tekoälytyötila muistiinpanoille, piirtoalustalle, tietokannoille ja aidoille Word-, Excel-, PowerPoint- ja PDF-tiedostoille.</p>
 
 <p align="center"><a href="https://mr-note.com/fi"><b>▶ Kokeile verkossa</b></a> · <a href="https://mr-note.com/fi/office/download"><b>⬇ Lataa</b></a> · <a href="https://mr-note.com">🌐 mr-note.com</a><br><a href="https://mr-note.com/fi/developers">🧑‍💻 Kehittäjät</a> · <a href="https://mr-note.com/fi/developers/embed">🧩 Upotus</a> · <a href="https://mr-note.com/fi/developers/mcp">🤖 MCP tekoälysovelluksille</a> · <a href="https://www.npmjs.com/package/mroffice-embed">📦 npm-SDK</a></p>
 
 <p align="center"><a href="../LICENSE"><img alt="AGPL-3.0" src="https://img.shields.io/badge/license-AGPL--3.0-blue"></a></p>
+
+<p align="center"><a href="https://mr-note.com/fi"><img src="../docs/screenshots/canvas.webp" alt="MRNote-piirtoalusta: muistilappuja, valokuvia, kaavioita, organisaatiokaavio ja nuolilla yhdistettyjä vuokaavioita sekä esitys, laskentataulukko ja asiakirja ikkunoina samalla alustalla" width="100%"></a></p>
+
+<p align="center"><em>Yksi piirtoalusta: muistiinpanot, kaaviot ja aidot Word-, Excel- ja PowerPoint-tiedostot rinnakkain.</em></p>
+
+<p align="center"><a href="../docs/media/mrnote-tour.mp4"><b>▶ Katso 35 sekunnin esittely</b></a><br><sub>Tallennettu käynnissä olevasta tuotteesta: tiedostot avautuvat välilehtinä, välilehdistä tulee piirtoalusta ja toinen henkilö kirjoittaa samaan asiakirjaan.</sub></p>
+
+<table>
+<tr>
+<td align="center" width="50%"><a href="https://mr-note.com/fi"><img src="../docs/screenshots/canvas-notes.webp" alt="Muistilappuja, valokuvia ja nuolia piirtoalustalla" width="100%"></a><br><b>Muistiinpanot ja kuvat</b></td>
+<td align="center" width="50%"><a href="https://mr-note.com/fi"><img src="../docs/screenshots/canvas-deck.webp" alt="PowerPoint-esitys ikkunana piirtoalustalla" width="100%"></a><br><b>Tiedostot ikkunoina</b></td>
+</tr>
+<tr>
+<td align="center" width="50%"><a href="https://mr-note.com/fi"><img src="../docs/screenshots/canvas-sheet.webp" alt="Laskentataulukko piirtoalustalla, jossa toinen käyttäjä muokkaa solua" width="100%"></a><br><b>Muokataan yhdessä, reaaliajassa</b></td>
+<td align="center" width="50%"><a href="https://mr-note.com/fi"><img src="../docs/screenshots/canvas-diagram.webp" alt="Piirtoalustalle piirretty organisaatiokaavio" width="100%"></a><br><b>Kaaviot ja SmartArt</b></td>
+</tr>
+</table>
+
+<h3 align="center">Editorit</h3>
 
 <p align="center"><a href="https://mr-note.com/fi"><img src="../docs/media/mr-office-demo.webp" alt="MRNote: muistikirjat, toimistoeditorit, kangas, tietokannat ja kalenteri, ja tekoäly, joka työskentelee tiedostoissasi" width="100%"></a></p>
 
@@ -30,7 +49,7 @@
 
 ## Mikä MRNote on
 
-[MRNote](https://mr-note.com) on avoimen lähdekoodin kaikki yhdessä -tekoälytyötila todellisen työn rakennuspalikoille: muistiinpanot ja wikit, reunaton piirtoalusta, tietokannat, kalenteri sekä asiakirjat, laskentataulukot, esitykset ja PDF-tiedostot, jotka avautuvat ja tallentuvat aitoina Word-, Excel- ja PowerPoint-tiedostoina. Se on vaihtoehto Notionille, Mirolle ja Microsoft Officelle yhdessä paikassa. **MR Office on nyt osa MRNotea**: sen editorit, työpöytäsovellus ja kehittäjäalusta jatkuvat täällä, ja mroffice.ai siirtyy osoitteeseen mr-note.com. Tämä repositorio julkaisee MRNoten editorien ja työtilan käyttöliittymän lähdekoodin.
+[MRNote](https://mr-note.com) on avoimen lähdekoodin editorien varaan rakennettu kaikki yhdessä -tekoälytyötila todellisen työn rakennuspalikoille: muistiinpanot ja wikit, reunaton piirtoalusta, tietokannat, kalenteri sekä asiakirjat, laskentataulukot, esitykset ja PDF-tiedostot, jotka avautuvat ja tallentuvat aitoina Word-, Excel- ja PowerPoint-tiedostoina. Se on vaihtoehto Notionille, Mirolle ja Microsoft Officelle yhdessä paikassa. **MR Office on nyt osa MRNotea**: sen editorit, työpöytäsovellus ja kehittäjäalusta jatkuvat täällä, ja mroffice.ai siirtyy osoitteeseen mr-note.com. Tämä repositorio julkaisee MRNoten editorien ja työtilan käyttöliittymän lähdekoodin.
 
 ## Ominaisuudet
 
@@ -89,6 +108,8 @@ Kaikki kehittäjille on sivulla **[Kehittäjät](https://mr-note.com/fi/develope
 | Työtilan käyttöliittymä | `workspace/web` | Työtilan käyttöliittymän lähdekoodi: sivupalkki, kirjasto, kangas, tietokannat, kalenteri ja tekoälypaneelit. |
 | Työpöytäkuori | `apps/desktop` | MRNoten työpöytäsovelluksen Electron-kuori |
 | MCP-palvelin | `apps/mcp` | Tekoälysovelluksille |
+
+**Mikä on avointa lähdekoodia ja mikä toimii palveluna.** Editorit, niiden yhteinen ydin, MCP-palvelin, työpöytäkuori ja työtilan käyttöliittymän lähdekoodi ovat täällä AGPL-3.0-lisenssillä. Tilit, tallennustila, reaaliaikainen yhteistyö, tekoäly ja sen agentit toimivat MRNote-palvelussa, jota voi käyttää maksutta osoitteessa [mr-note.com](https://mr-note.com). Word-, Excel- ja PowerPoint-tiedostojen avaaminen ja tallentaminen, kaavojen funktiot ja PDF-muutosten tallentaminen tulevat työpöytäsovelluksen ilmaisen komponentin ja isännöidyn palvelun mukana.
 
 ## Editorien käyttö
 
