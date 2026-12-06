@@ -14,7 +14,7 @@
 
 <p align="center"><em>Una sola tela: note, diagrammi e veri file Word, Excel e PowerPoint fianco a fianco.</em></p>
 
-<p align="center"><a href="../docs/media/mrnote-tour.mp4"><b>▶ Guarda il tour di 35 secondi</b></a><br><sub>Registrato sul prodotto in funzione: i file si aprono come schede, le schede diventano una tela e una seconda persona scrive nello stesso documento.</sub></p>
+<p align="center"><a href="../docs/media/mrnote-tour.mp4"><b>▶ Guarda il tour di 35 secondi</b></a><br><sub>Registrato sul prodotto in funzione: i file si aprono come schede, le schede diventano una tela e quattro persone lavorano contemporaneamente sulla stessa tela.</sub></p>
 
 <table>
 <tr>

@@ -14,7 +14,7 @@
 
 <p align="center"><em>Một canvas: ghi chú, sơ đồ và các tệp Word, Excel, PowerPoint thật nằm cạnh nhau.</em></p>
 
-<p align="center"><a href="../docs/media/mrnote-tour.mp4"><b>▶ Xem chuyến tham quan 35 giây</b></a><br><sub>Quay trên sản phẩm đang chạy: các tệp mở thành thẻ, các thẻ trở thành canvas, và người thứ hai gõ vào cùng một tài liệu.</sub></p>
+<p align="center"><a href="../docs/media/mrnote-tour.mp4"><b>▶ Xem chuyến tham quan 35 giây</b></a><br><sub>Quay trên sản phẩm đang chạy: các tệp mở thành thẻ, các thẻ trở thành canvas, và bốn người cùng làm việc trên một canvas.</sub></p>
 
 <table>
 <tr>

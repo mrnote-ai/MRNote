@@ -14,7 +14,7 @@
 
 <p align="center"><em>Yksi piirtoalusta: muistiinpanot, kaaviot ja aidot Word-, Excel- ja PowerPoint-tiedostot rinnakkain.</em></p>
 
-<p align="center"><a href="../docs/media/mrnote-tour.mp4"><b>▶ Katso 35 sekunnin esittely</b></a><br><sub>Tallennettu käynnissä olevasta tuotteesta: tiedostot avautuvat välilehtinä, välilehdistä tulee piirtoalusta ja toinen henkilö kirjoittaa samaan asiakirjaan.</sub></p>
+<p align="center"><a href="../docs/media/mrnote-tour.mp4"><b>▶ Katso 35 sekunnin esittely</b></a><br><sub>Tallennettu käynnissä olevasta tuotteesta: tiedostot avautuvat välilehtinä, välilehdistä tulee piirtoalusta ja neljä ihmistä työskentelee samalla piirtoalustalla yhtä aikaa.</sub></p>
 
 <table>
 <tr>

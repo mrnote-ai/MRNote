@@ -14,7 +14,7 @@
 
 <p align="center"><em>Un seul canevas : notes, schémas et vrais fichiers Word, Excel et PowerPoint côte à côte.</em></p>
 
-<p align="center"><a href="../docs/media/mrnote-tour.mp4"><b>▶ Voir la visite de 35 secondes</b></a><br><sub>Enregistrée sur le produit en fonctionnement : les fichiers s’ouvrent en onglets, les onglets deviennent un canevas, et une deuxième personne tape dans le même document.</sub></p>
+<p align="center"><a href="../docs/media/mrnote-tour.mp4"><b>▶ Voir la visite de 35 secondes</b></a><br><sub>Enregistrée sur le produit en fonctionnement : les fichiers s’ouvrent en onglets, les onglets deviennent un canevas, et quatre personnes travaillent en même temps sur le même canevas.</sub></p>
 
 <table>
 <tr>

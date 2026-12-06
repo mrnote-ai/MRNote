@@ -14,7 +14,7 @@
 
 <p align="center"><em>Eén canvas: notities, diagrammen en echte Word-, Excel- en PowerPoint-bestanden naast elkaar.</em></p>
 
-<p align="center"><a href="../docs/media/mrnote-tour.mp4"><b>▶ Bekijk de rondleiding van 35 seconden</b></a><br><sub>Opgenomen in het draaiende product: bestanden openen als tabbladen, de tabbladen worden een canvas en een tweede persoon typt in hetzelfde document.</sub></p>
+<p align="center"><a href="../docs/media/mrnote-tour.mp4"><b>▶ Bekijk de rondleiding van 35 seconden</b></a><br><sub>Opgenomen in het draaiende product: bestanden openen als tabbladen, de tabbladen worden een canvas en vier mensen werken tegelijk op hetzelfde canvas.</sub></p>
 
 <table>
 <tr>

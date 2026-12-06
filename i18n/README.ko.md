@@ -14,7 +14,7 @@
 
 <p align="center"><em>하나의 캔버스에 노트, 다이어그램, 실제 Word, Excel, PowerPoint 파일이 나란히 놓입니다.</em></p>
 
-<p align="center"><a href="../docs/media/mrnote-tour.mp4"><b>▶ 35초 둘러보기 영상 보기</b></a><br><sub>실제로 실행 중인 제품에서 녹화했습니다. 파일이 탭으로 열리고, 탭이 캔버스가 되고, 두 번째 사람이 같은 문서에 입력합니다.</sub></p>
+<p align="center"><a href="../docs/media/mrnote-tour.mp4"><b>▶ 35초 둘러보기 영상 보기</b></a><br><sub>실제로 실행 중인 제품에서 녹화했습니다. 파일이 탭으로 열리고, 탭이 캔버스가 되고, 네 사람이 같은 보드에서 동시에 작업합니다.</sub></p>
 
 <table>
 <tr>
