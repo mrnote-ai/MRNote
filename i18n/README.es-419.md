@@ -14,7 +14,7 @@
 
 <p align="center"><em>Un solo lienzo: notas, diagramas y archivos reales de Word, Excel y PowerPoint, uno al lado del otro.</em></p>
 
-<p align="center"><a href="../docs/media/mrnote-tour.mp4"><b>▶ Ver el recorrido de 35 segundos</b></a><br><sub>Grabado en el producto en funcionamiento: los archivos se abren como pestañas, las pestañas se convierten en un lienzo y cuatro personas trabajan a la vez en el mismo lienzo.</sub></p>
+<p align="center"><a href="../docs/media/mrnote-tour.mp4"><b>▶ Ver el recorrido de 46 segundos</b></a><br><sub>Grabado en el producto en funcionamiento: cinco personas en un mismo lienzo; dos escriben en el mismo informe, una reformula una diapositiva, otra actualiza las cifras de ventas y otra agrega una nota al tablero.</sub></p>
 
 <table>
 <tr>

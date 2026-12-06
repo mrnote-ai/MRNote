@@ -14,7 +14,7 @@
 
 <p align="center"><em>Eine Leinwand: Notizen, Diagramme und echte Word-, Excel- und PowerPoint-Dateien nebeneinander.</em></p>
 
-<p align="center"><a href="../docs/media/mrnote-tour.mp4"><b>▶ Die 35-Sekunden-Tour ansehen</b></a><br><sub>Aufgenommen im laufenden Produkt: Dateien öffnen sich als Tabs, die Tabs werden zur Leinwand, und vier Personen arbeiten gleichzeitig auf derselben Leinwand.</sub></p>
+<p align="center"><a href="../docs/media/mrnote-tour.mp4"><b>▶ Die 46-Sekunden-Tour ansehen</b></a><br><sub>Aufgenommen im laufenden Produkt: fünf Personen auf einer Leinwand – zwei schreiben im selben Bericht, eine formuliert eine Folie um, eine aktualisiert die Umsatzzahlen und eine fügt der Tafel eine Notiz hinzu.</sub></p>
 
 <table>
 <tr>

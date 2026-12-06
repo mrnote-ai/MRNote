@@ -14,7 +14,7 @@
 
 <p align="center"><em>一块画布：笔记、图示和真正的 Word、Excel、PowerPoint 文件并排放在一起。</em></p>
 
-<p align="center"><a href="../docs/media/mrnote-tour.mp4"><b>▶ 观看 35 秒产品导览</b></a><br><sub>在运行中的产品上实录：文件以标签页打开，标签页变成画布，四个人同时在同一块画布上干活。</sub></p>
+<p align="center"><a href="../docs/media/mrnote-tour.mp4"><b>▶ 观看 46 秒产品导览</b></a><br><sub>在运行中的产品上实录：五个人在同一块画布上，两人同时写同一份报告，一人改幻灯片，一人更新销售数字，一人在画布上加便签。</sub></p>
 
 <table>
 <tr>

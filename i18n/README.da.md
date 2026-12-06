@@ -14,7 +14,7 @@
 
 <p align="center"><em>Ét lærred: noter, diagrammer og rigtige Word-, Excel- og PowerPoint-filer side om side.</em></p>
 
-<p align="center"><a href="../docs/media/mrnote-tour.mp4"><b>▶ Se den 35 sekunder lange rundvisning</b></a><br><sub>Optaget i det kørende produkt: filer åbnes som faner, fanerne bliver til et lærred, og fire personer arbejder samtidig på det samme lærred.</sub></p>
+<p align="center"><a href="../docs/media/mrnote-tour.mp4"><b>▶ Se den 46 sekunder lange rundvisning</b></a><br><sub>Optaget i det kørende produkt: fem personer på ét lærred; to skriver i den samme rapport, én omformulerer et dias, én opdaterer salgstallene, og én tilføjer en note til tavlen.</sub></p>
 
 <table>
 <tr>

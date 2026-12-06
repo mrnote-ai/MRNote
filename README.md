@@ -14,7 +14,7 @@
 
 <p align="center"><em>One canvas: notes, diagrams and real Word, Excel and PowerPoint files side by side.</em></p>
 
-<p align="center"><a href="docs/media/mrnote-tour.mp4"><b>▶ Watch the 35-second tour</b></a><br><sub>Recorded on the running product: files open as tabs, the tabs become a canvas, and four people keep working on the same board at once.</sub></p>
+<p align="center"><a href="docs/media/mrnote-tour.mp4"><b>▶ Watch the 46-second tour</b></a><br><sub>Recorded on the running product: five people on one canvas — two write in the same report, one rewords a slide, one updates the sales figures and one adds a note to the board.</sub></p>
 
 <table>
 <tr>

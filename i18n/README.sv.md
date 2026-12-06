@@ -14,7 +14,7 @@
 
 <p align="center"><em>En canvas: anteckningar, diagram och riktiga Word-, Excel- och PowerPoint-filer sida vid sida.</em></p>
 
-<p align="center"><a href="../docs/media/mrnote-tour.mp4"><b>▶ Se den 35 sekunder långa rundturen</b></a><br><sub>Inspelad i den körande produkten: filer öppnas som flikar, flikarna blir en canvas och fyra personer arbetar samtidigt på samma canvas.</sub></p>
+<p align="center"><a href="../docs/media/mrnote-tour.mp4"><b>▶ Se den 46 sekunder långa rundturen</b></a><br><sub>Inspelad i den körande produkten: fem personer på en canvas; två skriver i samma rapport, en formulerar om en bild, en uppdaterar försäljningssiffrorna och en lägger till en lapp på tavlan.</sub></p>
 
 <table>
 <tr>

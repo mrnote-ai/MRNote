@@ -14,7 +14,7 @@
 
 <p align="center"><em>一つのキャンバスに、ノート、図、本物の Word、Excel、PowerPoint ファイルが並びます。</em></p>
 
-<p align="center"><a href="../docs/media/mrnote-tour.mp4"><b>▶ 35 秒のツアーを見る</b></a><br><sub>実際に動いている製品で録画：ファイルがタブで開き、タブがキャンバスになり、4 人が同じボードで同時に作業を続けます。</sub></p>
+<p align="center"><a href="../docs/media/mrnote-tour.mp4"><b>▶ 46 秒のツアーを見る</b></a><br><sub>実際に動いている製品で録画：5 人が同じキャンバスで作業します。2 人が同じレポートを書き、1 人がスライドを書き直し、1 人が売上の数字を更新し、1 人がボードに付箋を追加します。</sub></p>
 
 <table>
 <tr>

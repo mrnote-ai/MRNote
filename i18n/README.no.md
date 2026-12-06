@@ -14,7 +14,7 @@
 
 <p align="center"><em>Ett lerret: notater, diagrammer og ekte Word-, Excel- og PowerPoint-filer side om side.</em></p>
 
-<p align="center"><a href="../docs/media/mrnote-tour.mp4"><b>▶ Se den 35 sekunder lange omvisningen</b></a><br><sub>Tatt opp i det kjørende produktet: filer åpnes som faner, fanene blir et lerret, og fire personer jobber samtidig på det samme lerretet.</sub></p>
+<p align="center"><a href="../docs/media/mrnote-tour.mp4"><b>▶ Se den 46 sekunder lange omvisningen</b></a><br><sub>Tatt opp i det kjørende produktet: fem personer på ett lerret; to skriver i den samme rapporten, én omformulerer et lysbilde, én oppdaterer salgstallene, og én legger til en lapp på tavlen.</sub></p>
 
 <table>
 <tr>
