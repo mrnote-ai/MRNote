@@ -14,7 +14,7 @@
 
 <p align="center"><em>Yksi piirtoalusta: muistiinpanot, kaaviot ja aidot Word-, Excel- ja PowerPoint-tiedostot rinnakkain.</em></p>
 
-<p align="center"><a href="../docs/media/mrnote-tour.mp4"><b>▶ Katso 46 sekunnin esittely</b></a><br><sub>Tallennettu käynnissä olevasta tuotteesta: viisi ihmistä samalla piirtoalustalla; kaksi kirjoittaa samaan raporttiin, yksi muotoilee dian uudelleen, yksi päivittää myyntiluvut ja yksi lisää taululle muistilapun.</sub></p>
+<p align="center"><a href="../docs/media/mrnote-tour.mp4"><img src="../docs/media/mrnote-tour.webp" alt="Katso 46 sekunnin esittely" width="100%"></a><br><a href="../docs/media/mrnote-tour.mp4"><b>▶ Katso 46 sekunnin esittely</b></a><br><sub>Tallennettu käynnissä olevasta tuotteesta: viisi ihmistä samalla piirtoalustalla; kaksi kirjoittaa samaan raporttiin, yksi muotoilee dian uudelleen, yksi päivittää myyntiluvut ja yksi lisää taululle muistilapun.</sub></p>
 
 <table>
 <tr>

@@ -14,7 +14,7 @@
 
 <p align="center"><em>一塊畫布：筆記、圖示和真正的 Word、Excel、PowerPoint 檔案並排放在一起。</em></p>
 
-<p align="center"><a href="../docs/media/mrnote-tour.mp4"><b>▶ 觀看 46 秒產品導覽</b></a><br><sub>在執行中的產品上實錄：五個人在同一塊畫布上，兩人同時寫同一份報告，一人改投影片，一人更新銷售數字，一人在畫布上加便利貼。</sub></p>
+<p align="center"><a href="../docs/media/mrnote-tour.mp4"><img src="../docs/media/mrnote-tour.webp" alt="觀看 46 秒產品導覽" width="100%"></a><br><a href="../docs/media/mrnote-tour.mp4"><b>▶ 觀看 46 秒產品導覽</b></a><br><sub>在執行中的產品上實錄：五個人在同一塊畫布上，兩人同時寫同一份報告，一人改投影片，一人更新銷售數字，一人在畫布上加便利貼。</sub></p>
 
 <table>
 <tr>

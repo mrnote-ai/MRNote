@@ -14,7 +14,7 @@
 
 <p align="center"><em>Một canvas: ghi chú, sơ đồ và các tệp Word, Excel, PowerPoint thật nằm cạnh nhau.</em></p>
 
-<p align="center"><a href="../docs/media/mrnote-tour.mp4"><b>▶ Xem chuyến tham quan 46 giây</b></a><br><sub>Quay trên sản phẩm đang chạy: năm người trên cùng một canvas; hai người cùng viết một báo cáo, một người sửa chữ trên slide, một người cập nhật số liệu bán hàng và một người thêm ghi chú lên bảng.</sub></p>
+<p align="center"><a href="../docs/media/mrnote-tour.mp4"><img src="../docs/media/mrnote-tour.webp" alt="Xem chuyến tham quan 46 giây" width="100%"></a><br><a href="../docs/media/mrnote-tour.mp4"><b>▶ Xem chuyến tham quan 46 giây</b></a><br><sub>Quay trên sản phẩm đang chạy: năm người trên cùng một canvas; hai người cùng viết một báo cáo, một người sửa chữ trên slide, một người cập nhật số liệu bán hàng và một người thêm ghi chú lên bảng.</sub></p>
 
 <table>
 <tr>

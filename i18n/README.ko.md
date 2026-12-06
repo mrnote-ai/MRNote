@@ -14,7 +14,7 @@
 
 <p align="center"><em>하나의 캔버스에 노트, 다이어그램, 실제 Word, Excel, PowerPoint 파일이 나란히 놓입니다.</em></p>
 
-<p align="center"><a href="../docs/media/mrnote-tour.mp4"><b>▶ 46초 둘러보기 영상 보기</b></a><br><sub>실제로 실행 중인 제품에서 녹화했습니다. 다섯 사람이 한 캔버스에서 일합니다. 두 사람은 같은 보고서를 쓰고, 한 사람은 슬라이드 문구를 고치고, 한 사람은 매출 숫자를 바꾸고, 한 사람은 보드에 메모를 추가합니다.</sub></p>
+<p align="center"><a href="../docs/media/mrnote-tour.mp4"><img src="../docs/media/mrnote-tour.webp" alt="46초 둘러보기 영상 보기" width="100%"></a><br><a href="../docs/media/mrnote-tour.mp4"><b>▶ 46초 둘러보기 영상 보기</b></a><br><sub>실제로 실행 중인 제품에서 녹화했습니다. 다섯 사람이 한 캔버스에서 일합니다. 두 사람은 같은 보고서를 쓰고, 한 사람은 슬라이드 문구를 고치고, 한 사람은 매출 숫자를 바꾸고, 한 사람은 보드에 메모를 추가합니다.</sub></p>
 
 <table>
 <tr>
