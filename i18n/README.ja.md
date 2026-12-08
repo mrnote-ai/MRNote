@@ -14,7 +14,7 @@
 
 <p align="center"><em>一つのキャンバスに、ノート、図、本物の Word、Excel、PowerPoint ファイルが並びます。</em></p>
 
-<p align="center"><a href="../docs/media/mrnote-tour.mp4"><img src="../docs/media/mrnote-tour.webp" alt="46 秒のツアーを見る" width="100%"></a><br><a href="../docs/media/mrnote-tour.mp4"><b>▶ 46 秒のツアーを見る</b></a><br><sub>実際に動いている製品で録画：5 人が同じキャンバスで作業します。2 人が同じレポートを書き、1 人がスライドを書き直し、1 人が売上の数字を更新し、1 人がボードに付箋を追加します。</sub></p>
+<p align="center"><a href="../docs/media/mrnote-tour.mp4"><img src="../docs/media/mrnote-tour.webp" alt="34 秒のツアーを見る" width="100%"></a><br><a href="../docs/media/mrnote-tour.mp4"><b>▶ 34 秒のツアーを見る</b></a><br><sub>実際に動いている製品で録画：5 人が同じキャンバスで作業します。2 人が同じレポートを書き、1 人がスライドを書き直し、1 人が売上の数字を更新し、1 人がボードに付箋を追加します。</sub></p>
 
 <table>
 <tr>

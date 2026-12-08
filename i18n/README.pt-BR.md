@@ -14,7 +14,7 @@
 
 <p align="center"><em>Um só canvas: notas, diagramas e arquivos reais de Word, Excel e PowerPoint lado a lado.</em></p>
 
-<p align="center"><a href="../docs/media/mrnote-tour.mp4"><img src="../docs/media/mrnote-tour.webp" alt="Assista ao tour de 46 segundos" width="100%"></a><br><a href="../docs/media/mrnote-tour.mp4"><b>▶ Assista ao tour de 46 segundos</b></a><br><sub>Gravado no produto em funcionamento: cinco pessoas no mesmo canvas; duas escrevem no mesmo relatório, uma reescreve um slide, uma atualiza os números de vendas e uma adiciona uma nota ao quadro.</sub></p>
+<p align="center"><a href="../docs/media/mrnote-tour.mp4"><img src="../docs/media/mrnote-tour.webp" alt="Assista ao tour de 34 segundos" width="100%"></a><br><a href="../docs/media/mrnote-tour.mp4"><b>▶ Assista ao tour de 34 segundos</b></a><br><sub>Gravado no produto em funcionamento: cinco pessoas no mesmo canvas; duas escrevem no mesmo relatório, uma reescreve um slide, uma atualiza os números de vendas e uma adiciona uma nota ao quadro.</sub></p>
 
 <table>
 <tr>

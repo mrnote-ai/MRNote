@@ -14,7 +14,7 @@
 
 <p align="center"><em>Eén canvas: notities, diagrammen en echte Word-, Excel- en PowerPoint-bestanden naast elkaar.</em></p>
 
-<p align="center"><a href="../docs/media/mrnote-tour.mp4"><img src="../docs/media/mrnote-tour.webp" alt="Bekijk de rondleiding van 46 seconden" width="100%"></a><br><a href="../docs/media/mrnote-tour.mp4"><b>▶ Bekijk de rondleiding van 46 seconden</b></a><br><sub>Opgenomen in het draaiende product: vijf mensen op één canvas; twee schrijven in hetzelfde rapport, één herformuleert een dia, één werkt de verkoopcijfers bij en één voegt een notitie aan het bord toe.</sub></p>
+<p align="center"><a href="../docs/media/mrnote-tour.mp4"><img src="../docs/media/mrnote-tour.webp" alt="Bekijk de rondleiding van 34 seconden" width="100%"></a><br><a href="../docs/media/mrnote-tour.mp4"><b>▶ Bekijk de rondleiding van 34 seconden</b></a><br><sub>Opgenomen in het draaiende product: vijf mensen op één canvas; twee schrijven in hetzelfde rapport, één herformuleert een dia, één werkt de verkoopcijfers bij en één voegt een notitie aan het bord toe.</sub></p>
 
 <table>
 <tr>

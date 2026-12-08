@@ -14,7 +14,7 @@
 
 <p align="center"><em>Ett lerret: notater, diagrammer og ekte Word-, Excel- og PowerPoint-filer side om side.</em></p>
 
-<p align="center"><a href="../docs/media/mrnote-tour.mp4"><img src="../docs/media/mrnote-tour.webp" alt="Se den 46 sekunder lange omvisningen" width="100%"></a><br><a href="../docs/media/mrnote-tour.mp4"><b>▶ Se den 46 sekunder lange omvisningen</b></a><br><sub>Tatt opp i det kjørende produktet: fem personer på ett lerret; to skriver i den samme rapporten, én omformulerer et lysbilde, én oppdaterer salgstallene, og én legger til en lapp på tavlen.</sub></p>
+<p align="center"><a href="../docs/media/mrnote-tour.mp4"><img src="../docs/media/mrnote-tour.webp" alt="Se den 34 sekunder lange omvisningen" width="100%"></a><br><a href="../docs/media/mrnote-tour.mp4"><b>▶ Se den 34 sekunder lange omvisningen</b></a><br><sub>Tatt opp i det kjørende produktet: fem personer på ett lerret; to skriver i den samme rapporten, én omformulerer et lysbilde, én oppdaterer salgstallene, og én legger til en lapp på tavlen.</sub></p>
 
 <table>
 <tr>

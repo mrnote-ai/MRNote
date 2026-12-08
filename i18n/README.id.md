@@ -14,7 +14,7 @@
 
 <p align="center"><em>Satu kanvas: catatan, diagram, serta file Word, Excel, dan PowerPoint yang sesungguhnya, berdampingan.</em></p>
 
-<p align="center"><a href="../docs/media/mrnote-tour.mp4"><img src="../docs/media/mrnote-tour.webp" alt="Tonton tur 46 detik" width="100%"></a><br><a href="../docs/media/mrnote-tour.mp4"><b>▶ Tonton tur 46 detik</b></a><br><sub>Direkam pada produk yang sedang berjalan: lima orang di satu kanvas; dua menulis di laporan yang sama, satu menyunting slide, satu memperbarui angka penjualan, dan satu menambahkan catatan ke papan.</sub></p>
+<p align="center"><a href="../docs/media/mrnote-tour.mp4"><img src="../docs/media/mrnote-tour.webp" alt="Tonton tur 34 detik" width="100%"></a><br><a href="../docs/media/mrnote-tour.mp4"><b>▶ Tonton tur 34 detik</b></a><br><sub>Direkam pada produk yang sedang berjalan: lima orang di satu kanvas; dua menulis di laporan yang sama, satu menyunting slide, satu memperbarui angka penjualan, dan satu menambahkan catatan ke papan.</sub></p>
 
 <table>
 <tr>

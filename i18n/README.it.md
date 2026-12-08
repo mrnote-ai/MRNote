@@ -14,7 +14,7 @@
 
 <p align="center"><em>Una sola tela: note, diagrammi e veri file Word, Excel e PowerPoint fianco a fianco.</em></p>
 
-<p align="center"><a href="../docs/media/mrnote-tour.mp4"><img src="../docs/media/mrnote-tour.webp" alt="Guarda il tour di 46 secondi" width="100%"></a><br><a href="../docs/media/mrnote-tour.mp4"><b>▶ Guarda il tour di 46 secondi</b></a><br><sub>Registrato sul prodotto in funzione: cinque persone sulla stessa tela; due scrivono nello stesso report, una riformula una slide, una aggiorna i dati di vendita e una aggiunge una nota alla lavagna.</sub></p>
+<p align="center"><a href="../docs/media/mrnote-tour.mp4"><img src="../docs/media/mrnote-tour.webp" alt="Guarda il tour di 34 secondi" width="100%"></a><br><a href="../docs/media/mrnote-tour.mp4"><b>▶ Guarda il tour di 34 secondi</b></a><br><sub>Registrato sul prodotto in funzione: cinque persone sulla stessa tela; due scrivono nello stesso report, una riformula una slide, una aggiorna i dati di vendita e una aggiunge una nota alla lavagna.</sub></p>
 
 <table>
 <tr>
