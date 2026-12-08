@@ -22,6 +22,7 @@ import path from "node:path";
 import { app } from "electron";
 import { ensureLibreOfficeFonts, libreOfficeBinary } from "./libreoffice";
 import { localModelDir } from "./local-model";
+import { aiScreenEnabled } from "./desktop-settings";
 import { readManifest } from "./ondemand-assets";
 
 import { printerEnabled } from "./printer";
@@ -378,6 +379,11 @@ export function webEnv(where: Layout, launch: Launch, firstPage?: string, warmPa
     // It ends itself when the shell does, even after a crash (desktop-server.mjs).
     MRAI_DESKTOP_PARENT_PID: String(process.pid),
     MRAI_DESKTOP_WEB_DIR: where.webDir,
+    // MR Office's plugins in other desktop apps (Obsidian) frame the embedded
+    // editor from this server (./ai-screen/editor-host.ts): it serves them
+    // that page and its static files, nothing else (desktop-editor-host-gate.mjs).
+    // With the AI screen's endpoint off there is nothing for them to find.
+    ...(aiScreenEnabled() ? { MRAI_DESKTOP_EDITOR_HOSTS: "1" } : {}),
     // The code pages' Python, fetched after installing (./ondemand-assets.ts):
     // the sandbox host serves its files from there (desktop-sandbox.mjs).
     ...(where.ondemand?.groups.includes("pyodide") ? { MRAI_DESKTOP_PYODIDE_FILES: path.join(where.ondemand.root, "pyodide") } : {}),

@@ -14,11 +14,18 @@
  * back to that file (apps/desktop src/classic/local-files.ts), and opening
  * the file again, unchanged, opens that page instead of importing a copy.
  *
- * Everywhere but the desktop app every function here answers "no local
+ * The online app's desktop shell (lib/desktop-shell-locations): a document
+ * opened from Locations is imported as anywhere -- its bytes go up, the
+ * service never reads this computer -- and the page it became is linked to it
+ * by the token the shell issued for it (``markDesktopOriginalToken``), so Save
+ * and autosave write the page back to it the same way.
+ *
+ * Everywhere but the desktop apps every function here answers "no local
  * file", and the bytes travel as they always have.
  */
 
 import { IS_DESKTOP_CLASSIC } from "./desktop-classic";
+import { desktopLocalFilesActive } from "./desktop-shell-locations";
 
 export const DESKTOP_LOCAL_FILE_TYPE = "application/x-mrai-local-file";
 
@@ -41,7 +48,7 @@ interface LocalFilesBridge {
 }
 
 function bridge(): LocalFilesBridge | null {
-  if (!IS_DESKTOP_CLASSIC || typeof window === "undefined") return null;
+  if (typeof window === "undefined" || !desktopLocalFilesActive()) return null;
   return (window as unknown as { mraiDesktop?: LocalFilesBridge }).mraiDesktop ?? null;
 }
 
@@ -54,6 +61,9 @@ export interface DesktopOriginal {
 }
 
 const tokens = new WeakMap<File, string>();
+/** The desktop shell: the token a document opened from Locations is linked by
+ * (never read by an API: its bytes are uploaded). */
+const originalTokens = new WeakMap<File, string>();
 const existingPages = new WeakMap<File, DesktopExistingPage>();
 
 /** The page a file the app opened already became (the file unchanged since). */
@@ -63,7 +73,13 @@ export interface DesktopExistingPage {
 }
 
 export function markDesktopExistingPage(file: File, page: DesktopExistingPage | undefined): File {
-  if (page && IS_DESKTOP_CLASSIC) existingPages.set(file, page);
+  if (page && desktopLocalFilesActive()) existingPages.set(file, page);
+  return file;
+}
+
+/** The desktop shell: ``file`` was opened from Locations, its page linked to it by ``token``. */
+export function markDesktopOriginalToken(file: File, token: string | undefined): File {
+  if (token && !IS_DESKTOP_CLASSIC && desktopLocalFilesActive()) originalTokens.set(file, token);
   return file;
 }
 
@@ -92,6 +108,8 @@ export function isDesktopLocalFile(file: File): boolean {
 /** The token of a file on this computer, or null (not the desktop app, or a
  * file made in the page). */
 export async function desktopLocalFileToken(file: File): Promise<string | null> {
+  // Only MRNote Classic's own API reads a file where it is.
+  if (!IS_DESKTOP_CLASSIC) return null;
   const known = tokens.get(file);
   if (known) return known;
   const ask = bridge()?.localFileToken;
@@ -133,7 +151,7 @@ export async function desktopLocalUploadPart(file: File): Promise<File> {
 /** Link the page ``file`` became to it: Save writes back there, and opening
  * the file again, unchanged, opens this page. */
 export function linkDesktopOriginal(pageId: string, file: File, notebookId: string): void {
-  const token = tokens.get(file);
+  const token = tokens.get(file) ?? originalTokens.get(file);
   const link = bridge()?.linkOriginal;
   if (!token || !link || !pageId) return;
   void link(pageId, token, notebookId).catch(() => undefined);

@@ -4,6 +4,7 @@
  * Licensed under the GNU AGPL v3 with the additional terms in NOTICE.md.
  */
 import { spreadsheetPersistenceJson } from "@mrnote/core/web/lib/spreadsheet/persistence-json.ts";
+import { chartValueCacheBound } from "@mrnote/core/web/lib/spreadsheet/chart-value-cache.ts";
 import { withDisplayCache, withSheetChartModels, type DisplayCacheCandidates, type SpillTargetsBeyondCells } from "@mrnote/core/web/lib/spreadsheet/display-cache.ts";
 import { workbookImportsRanges } from "@mrnote/core/web/lib/spreadsheet/external-data.ts";
 import { pivotChartReportForSave } from "../../../../lib/spreadsheet/pivot-buttons";
@@ -123,7 +124,7 @@ export function withLoadedFormulaStamps<S extends { cells: Record<string, unknow
     const out = stamped.cells[key] as Cell | undefined;
     const loaded = live.cells[key] as Cell | undefined;
     if (!out || !loaded || typeof loaded.value !== "string" || loaded.value.charCodeAt(0) !== 61 || out.value !== loaded.value) continue;
-    const bound = loaded.chartValueCache?.source === loaded.value;
+    const bound = chartValueCacheBound(loaded.chartValueCache?.source, loaded.value);
     if (!bound && (loaded.chartValueCache !== undefined || typeof loaded.display !== "string")) continue;
     if (out.display === loaded.display && out.chartValueCache === loaded.chartValueCache) continue;
     const kept: Record<string, unknown> = { ...(out as Record<string, unknown>) };

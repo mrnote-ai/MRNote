@@ -215,6 +215,8 @@ export interface CarriedSectionBreaks {
   readonly carried: (number | null)[];
   readonly claimed: ReadonlySet<number>;
   readonly moved: number;
+  /** The old breaks carried as the same node deleted and inserted (moved). */
+  readonly movedBreaks: ReadonlySet<number>;
 }
 
 /**
@@ -252,12 +254,14 @@ export function carriedSectionBreaks(
     }
   });
   let moved = 0;
+  const movedBreaks = new Set<number>();
   after.forEach((entry, newIndex) => {
     if (carried[newIndex] !== null) return;
     const oldIndex = unclaimedByNode.get(entry.node);
     if (oldIndex === undefined || claimed.has(oldIndex)) return;
     carried[newIndex] = oldIndex;
     claimed.add(oldIndex);
+    movedBreaks.add(oldIndex);
     moved += 1;
   });
   // A break replaced in place by an identical-position break is the same
@@ -304,7 +308,7 @@ export function carriedSectionBreaks(
     carried[newIndexes[0]] = oldIndexes[0];
     claimed.add(oldIndexes[0]);
   }
-  return { carried, claimed, moved };
+  return { carried, claimed, moved, movedBreaks };
 }
 
 /**

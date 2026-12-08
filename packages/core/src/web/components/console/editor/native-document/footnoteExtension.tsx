@@ -56,6 +56,7 @@ import {
   noteParagraphIndexAt,
   noteParagraphLineStyle,
   serializeNoteBodyDom,
+  noteInputTouchesDeletion,
 } from "./noteRichText";
 import {
   applyNoteRowTypography,
@@ -99,6 +100,7 @@ import {
   type OrderedNoteRef,
   type FootnoteRichBody,
   type FootnoteParagraphLine,
+  forEachNoteMarker,
 } from "./footnotes";
 import { imeReplayingAppendTransaction } from "./imeCompositionGuard";
 import { documentNoteSettings } from "./noteSectionSettings";
@@ -467,26 +469,23 @@ export function orderedNoteNavigationTargets(
   const storedIds = canonicalStoredNoteIds(doc);
   if (storedIds.size === 0) return [];
   const referenceCounts = new Map<string, number>();
-  doc.descendants((node) => {
-    if (node.type.name !== FOOTNOTE_MARK_NAME) return true;
+  const references: Array<{ id: string; pos: number }> = [];
+  forEachNoteMarker(doc, (node, pos) => {
+    if (node.type.name !== FOOTNOTE_MARK_NAME) return;
     const id = exactCanonicalFootnoteId(node.attrs?.noteId);
-    if (id) referenceCounts.set(id, (referenceCounts.get(id) ?? 0) + 1);
-    return false;
+    if (!id) return;
+    referenceCounts.set(id, (referenceCounts.get(id) ?? 0) + 1);
+    references.push({ id, pos });
   });
   const mode = resolveFootnoteMode((doc.attrs ?? {})[FOOTNOTE_MODE_ATTR]);
   const targets: NoteNavigationTarget[] = [];
-  doc.descendants((node, pos) => {
-    if (node.type.name !== FOOTNOTE_MARK_NAME) return true;
-    const id = exactCanonicalFootnoteId(node.attrs?.noteId);
-    if (!id || referenceCounts.get(id) !== 1 || !storedIds.has(id)) {
-      return false;
-    }
+  for (const { id, pos } of references) {
+    if (referenceCounts.get(id) !== 1 || !storedIds.has(id)) continue;
     const targetStream = noteStreamOf(id, mode);
     if (stream === undefined || stream === targetStream) {
       targets.push({ id, pos, stream: targetStream });
     }
-    return false;
-  });
+  }
   return targets;
 }
 
@@ -1187,7 +1186,18 @@ function EditableNoteBody(props: {
         if (text) document.execCommand("insertText", false, text);
       }}
       onBeforeInput={(event) => {
-        if (canEdit()) return;
+        if (canEdit()) {
+          // A note's struck words are not typed into or taken out by typing
+          // (reading 551): CSS keeps the caret out of them where the browser
+          // honours user-modify; this holds where it does not (Firefox).
+          if (
+            typeof noteInputTouchesDeletion === "function" &&
+            noteInputTouchesDeletion(event.nativeEvent as InputEvent, event.currentTarget)
+          ) {
+            event.preventDefault();
+          }
+          return;
+        }
         event.preventDefault();
         syncBodyFromStore(event.currentTarget, true);
       }}

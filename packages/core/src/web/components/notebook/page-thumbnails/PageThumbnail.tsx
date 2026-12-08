@@ -24,6 +24,7 @@ import {
   useState,
   type CSSProperties,
   type ReactNode,
+  type RefObject,
 } from "react";
 
 import { HandwritingCoverFace } from "../HandwritingCoverFace";
@@ -43,12 +44,15 @@ import { activeMountWorkspaceId, mountWorkspaceFor } from "../../../lib/workspac
 import {
   codeThumbnailLines,
   documentThumbnailPage,
+  firstDocumentImage,
   spreadsheetThumbnailGrid,
   type DocumentThumbnailBlock,
   type DocumentThumbnailPage,
   type SpreadsheetThumbnailGrid,
 } from "../../../lib/page-thumbnail-model";
 import { readSavedPageHotCache } from "../../../lib/saved-page-hot-cache";
+import { aiDeckCover, isAiDeckSource } from "../../../__cut__/m602d5764f7";
+import { AI_DECK_ENABLED } from "../../../lib/feature-flags";
 import styles from "./PageThumbnail.module.css";
 
 export interface PageThumbnailPage {
@@ -64,8 +68,12 @@ type ThumbnailSource =
   | { kind: "code"; language: string; lines: string[] }
   | { kind: "presentation"; slide: unknown; theme: unknown; masters: unknown }
   | { kind: "pdf"; image: string | null; aspect: number }
+  // an AI deck (a code page that names the deck kit): its poster
+  | { kind: "picture"; image: string; aspect: number }
   // a handwriting document: its cover, or its first page of paper
-  | { kind: "handwriting"; setting: HandwritingDocumentSetting; widthMm: number; heightMm: number };
+  | { kind: "handwriting"; setting: HandwritingDocumentSetting; widthMm: number; heightMm: number }
+  // an AI deck's slides (html_deck): its cover slide, by the deck's own slide frame
+  | { kind: "html_deck"; content: unknown; notebookId: string | null; pageId: string; aspect: number };
 
 /* ------------------------------------------------------------- loading */
 
@@ -158,16 +166,51 @@ async function pdfFirstPage(
   }
 }
 
+/**
+ * An imported Word document names its pictures by digest: drawn from the
+ * page's own picture route, which checks the reader's access, as the editor
+ * draws them (lib/document-picture-references). Not registered there: a
+ * thumbnail is not the document opened last.
+ */
+function documentPictureSrc(detail: PageItem): (src: string) => string | null {
+  const workspaceId =
+    (detail.notebook_id ? mountWorkspaceFor(detail.notebook_id) : null) ?? activeMountWorkspaceId();
+  return (src) => {
+    const sha = pictureObjectTokenSha(src);
+    return sha ? pagePictureUrl(detail.id, sha, workspaceId) : null;
+  };
+}
+
 async function buildSource(
   page: PageThumbnailPage,
+  read?: PageItem,
 ): Promise<ThumbnailSource | null> {
-  const detail = await readPage(page);
+  const detail = read ?? await readPage(page);
   const content = detail.content_json as unknown;
   switch (detail.page_type || page.page_type) {
     case "spreadsheet":
       return { kind: "spreadsheet", grid: spreadsheetThumbnailGrid(content) };
-    case "code":
+    case "code": {
+      // an AI deck is drawn as its poster, not as its first lines of HTML (lib/ai-deck/source)
+      const code = content as { content?: unknown; language?: unknown } | null;
+      if (AI_DECK_ENABLED && typeof code?.content === "string" && isAiDeckSource(String(code.language ?? ""), code.content)) {
+        const image = aiDeckCover(code.content);
+        if (image) return { kind: "picture", image, aspect: 16 / 9 };
+      }
       return { kind: "code", ...codeThumbnailLines(content) };
+    }
+    case "html_deck": {
+      // the page read carries no body for a deck (its room holds it): the deck's own read, as its window reads it
+      if (!AI_DECK_ENABLED || !detail.notebook_id) return null;
+      const { readHtmlDeck } = await import("../../../lib/html-deck/api");
+      const deck = (await readHtmlDeck(detail.notebook_id, detail.id)).content;
+      const { thumbnailSlide } = await import("../../html-deck/HtmlDeckThumb");
+      if (!thumbnailSlide(deck)) return null;
+      return {
+        kind: "html_deck", content: deck, notebookId: detail.notebook_id, pageId: detail.id,
+        aspect: deck.canvas.width / Math.max(1, deck.canvas.height),
+      };
+    }
     case "presentation": {
       const { normalizeSlides, parseDeckTheme, parseDeckMasters } = await import(
         "../../../lib/presentation/deck-model"
@@ -201,20 +244,9 @@ async function buildSource(
         );
         return { kind: "handwriting", setting, widthMm: mm.width, heightMm: mm.height };
       }
-      // An imported Word document names its pictures by digest: drawn from
-      // the page's own picture route, which checks the reader's access, as
-      // the editor draws them (lib/document-picture-references). Not
-      // registered there: a thumbnail is not the document opened last.
-      const workspaceId =
-        (detail.notebook_id ? mountWorkspaceFor(detail.notebook_id) : null) ?? activeMountWorkspaceId();
       return {
         kind: "document",
-        page: documentThumbnailPage(content, {
-          pictureSrc: (src) => {
-            const sha = pictureObjectTokenSha(src);
-            return sha ? pagePictureUrl(detail.id, sha, workspaceId) : null;
-          },
-        }),
+        page: documentThumbnailPage(content, { pictureSrc: documentPictureSrc(detail) }),
       };
     }
   }
@@ -233,6 +265,95 @@ function loadSource(page: PageThumbnailPage): Promise<ThumbnailSource | null> {
     });
   inflight.set(key, promise);
   return promise;
+}
+
+/* ------------------------------------------------------- first picture */
+
+const firstImages = new Map<string, string | null>();
+const firstImagesInflight = new Map<string, Promise<string | null>>();
+const NOT_A_DOCUMENT = new Set(["spreadsheet", "code", "html_deck", "presentation", "pdf"]);
+
+/**
+ * A document page's first picture, anywhere in it (a database gallery's
+ * "First image" card cover: 2-sheet.md §2.5). Nothing for a page of another
+ * kind or a document without a picture; the one read of the page then also
+ * holds its thumbnail, so the cover's fallback draws without reading again.
+ */
+function loadFirstImage(page: PageThumbnailPage): Promise<string | null> {
+  const key = keyOf(page);
+  const pending = firstImagesInflight.get(key);
+  if (pending) return pending;
+  const promise = scheduled(async () => {
+    const detail = await readPage(page);
+    const type = detail.page_type || page.page_type;
+    const attrs = (detail.content_json as { attrs?: Record<string, unknown> } | null)?.attrs;
+    const found = NOT_A_DOCUMENT.has(type) || normalizeHandwritingDocument(attrs?.handwritingDocument)
+      ? null
+      : firstDocumentImage(detail.content_json, { pictureSrc: documentPictureSrc(detail) });
+    if (!found && !cache.has(key)) remember(key, await buildSource(page, detail).catch(() => null));
+    return found;
+  })
+    .catch(() => null)
+    .then((found) => {
+      firstImages.delete(key);
+      firstImages.set(key, found);
+      while (firstImages.size > MAX_CACHED) {
+        const oldest = firstImages.keys().next().value;
+        if (oldest === undefined) break;
+        firstImages.delete(oldest);
+      }
+      firstImagesInflight.delete(key);
+      return found;
+    });
+  firstImagesInflight.set(key, promise);
+  return promise;
+}
+
+/**
+ * The first picture of a page once its host comes near the screen: a URL,
+ * null when it has none (draw its thumbnail instead), undefined while read.
+ */
+export function usePageFirstImage(
+  page: PageThumbnailPage | null,
+  hostRef: RefObject<HTMLElement | null>,
+): string | null | undefined {
+  const key = page ? keyOf(page) : null;
+  const [found, setFound] = useState<{ key: string; src: string | null } | null>(() =>
+    key && firstImages.has(key) ? { key, src: firstImages.get(key) ?? null } : null,
+  );
+  useEffect(() => {
+    if (!page || !key) return;
+    if (firstImages.has(key)) {
+      setFound({ key, src: firstImages.get(key) ?? null });
+      return;
+    }
+    let alive = true;
+    let observer: IntersectionObserver | null = null;
+    const read = () => {
+      void loadFirstImage(page).then((src) => {
+        if (alive) setFound({ key, src });
+      });
+    };
+    const host = hostRef.current;
+    if (!host || typeof IntersectionObserver !== "function") read();
+    else {
+      observer = new IntersectionObserver((entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          observer?.disconnect();
+          read();
+        }
+      }, { rootMargin: "160px" });
+      observer.observe(host);
+    }
+    return () => {
+      alive = false;
+      observer?.disconnect();
+    };
+    // the page's identity and version are the key
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key]);
+  if (!page) return null;
+  return found?.key === key ? found.src : undefined;
 }
 
 /** Whether a source draws the page itself (not the format's icon). */
@@ -275,6 +396,9 @@ const DocumentShapeThumb = dynamic(
   () => import("./DocumentShapeThumb").then((module) => module.DocumentShapeThumb),
   { ssr: false, loading: () => null },
 );
+
+/** An AI deck's cover slide (components/html-deck), loaded only when drawn. */
+const HtmlDeckThumb = dynamic(() => import("../../html-deck/HtmlDeckThumb"), { ssr: false, loading: () => null });
 
 const SlideMiniThumbnail = dynamic(
   () =>
@@ -541,6 +665,7 @@ const ASPECT: Record<string, number> = {
   spreadsheet: 4 / 3,
   code: 4 / 3,
   presentation: 16 / 9,
+  html_deck: 16 / 9,
   pdf: 1 / Math.SQRT2,
 };
 
@@ -602,7 +727,7 @@ export function PageThumbnail({
   const source = loaded?.key === key ? loaded.source : undefined;
   const pending = source === undefined;
   const aspect =
-    source?.kind === "pdf"
+    source?.kind === "pdf" || source?.kind === "picture" || source?.kind === "html_deck"
       ? source.aspect
       : source?.kind === "handwriting"
         ? source.widthMm / source.heightMm
@@ -636,9 +761,11 @@ export function PageThumbnail({
         alt=""
       />
     );
-  } else if (source?.kind === "pdf" && source.image) {
+  } else if ((source?.kind === "pdf" || source?.kind === "picture") && source.image) {
     // eslint-disable-next-line @next/next/no-img-element -- a rendered data URL.
     body = <img className={styles.pdfImage} src={source.image} alt="" />;
+  } else if (source?.kind === "html_deck") {
+    body = <HtmlDeckThumb content={source.content} notebookId={source.notebookId} pageId={source.pageId} />;
   } else if (source?.kind === "presentation" && source.slide) {
     body = (
       <SlideMiniThumbnail

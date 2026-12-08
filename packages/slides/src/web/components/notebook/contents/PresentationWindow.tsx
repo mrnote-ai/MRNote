@@ -273,7 +273,7 @@ import { captureSavedPageHotCacheScope, isSavedPageHotCacheScopeCurrent } from "
 import { mergePresentationFontFace, normalizePresentationFontFaces,
   presentationFontFacesForPersist, presentationFontResolutionSavedMatches, readPresentationFontCanonicalSave, requestPresentationFontResolutionPlan,
   readPresentationLayoutUpdateState, presentationFontRefreshedSnapshot, presentationServedBodyFontStyle } from "@mrnote/core/web/lib/presentation-font-faces.ts";
-import { readPresentationSettledSave } from "../../../lib/presentation-settled-save";
+import { readPresentationSettledAdoption } from "../../../lib/presentation-settled-save";
 import { PresentationFontAliasesContext, usePresentationFontFaces } from "./presentation/usePresentationFontFaces";
 import { announceFirstSlidePainted } from "@mrnote/core/web/lib/presentation/first-slide-painted.ts";
 import { PresentationAutofitMeasurer } from "./presentation/PresentationAutofitMeasurer";
@@ -419,7 +419,7 @@ import type {
   OfficePictureEffectValues,
   OfficePictureEffects,
 } from "@mrnote/core/web/lib/office-picture-effects.ts";
-import { applyPresentationPictureEffect } from "../../../lib/presentation-picture-effects";
+import { applyPresentationPictureEffect } from "@mrnote/core/web/lib/presentation-picture-effects.ts";
 import {
   blocksWithShapeEffect,
   presentationShapeEffects,
@@ -464,17 +464,22 @@ import {
   presentationBlockWithTextPaint,
   presentationBlockWithWordArtStyle,
   wordArtTextBlock,
-} from "../../../lib/presentation-wordart-buttons";
+} from "@mrnote/core/web/lib/presentation-wordart-buttons.ts";
 import {
   presentationBlockWithLetterSpacingIn,
   presentationLetterSpacingAt,
 } from "../../../lib/presentation-run-spacing";
 import {
   formatPresentationTextRuns,
+  PRESENTATION_TEXT_BODY_EFFECTS,
   presentationBlockHasRunTextPaint,
   presentationBlockWithTextPaintIn,
+  presentationBlockWithWordArtPick,
+  presentationInheritedWordColor,
   presentationObjectBlocksWithFontColor,
   presentationTextPaintAt,
+  presentationWordArtRunTransform,
+  type PresentationWordArtPick,
   type RunTextPaintTransform,
 } from "@mrnote/core/web/lib/presentation-run-text-paint.ts";
 import type { PresentationWordArtStyle } from "@mrnote/core/web/lib/presentation-wordart-gallery.ts";
@@ -1460,7 +1465,7 @@ import {
   textBlockWithRunToggle,
   textBlockWithStyle,
 } from "@mrnote/core/web/lib/presentation-text-buttons.ts";
-import { presentationHomeFallbackSizePt, resolvePresentationTextStyle } from "../../../lib/presentation-text-style-resolve";
+import { presentationHomeFallbackSizePt, resolvePresentationTextStyle } from "@mrnote/core/web/lib/presentation-text-style-resolve.ts";
 import {
   blocksWithInsertedShape,
   blocksWithShapeObjectPaint,
@@ -1936,7 +1941,7 @@ import PageSaveConflictBanner from "@mrnote/core/web/components/notebook/PageSav
 import "@mrnote/core/web/components/notebook/WindowNotice.tsx";
 import ImportedEditableStatusBar from "@mrnote/core/web/components/notebook/contents/ImportedEditableStatusBar.tsx";
 import ImportRepairDialog from "@mrnote/core/web/components/notebook/contents/ImportRepairDialog.tsx";
-import { followImportRepairs, readImportRepairs, type ImportRepair } from "@mrnote/core/web/lib/import-repairs.ts";
+import { deckFirstPartMovedOn, followImportRepairs, readImportRepairs, type ImportRepair } from "@mrnote/core/web/lib/import-repairs.ts";
 import { PresentationChartThemeAccentsContext, PresentationChartThemeFontContext } from "./presentation/PresentationChartCanvas";
 import { chartThemeAccents as chartThemeAccentsOf } from "@mrnote/core/web/lib/office-charts/chart-color-palettes.ts";
 import {
@@ -7146,7 +7151,7 @@ export default function PresentationWindow({ pageId, windowId, guestMode: guestM
     return entries.length > 0 ? entries : null;
   }, [activeSlide]);
   const activeSlideLayoutCommandsWritable =
-    presentationSlideLayoutCommandsAreWritable(activeSlide);
+    presentationSlideLayoutCommandsAreWritable(activeSlide, slides);
   const reuseSlidesWritable =
     slides.length < MAX_PRESENTATION_SLIDES &&
     (!importedDeckHasNativePptxSource || Boolean(activeNativeLayoutReceipt));
@@ -9869,9 +9874,8 @@ export default function PresentationWindow({ pageId, windowId, guestMode: guestM
     const live = buildContent(slidesRef.current, themeRef.current, mastersRef.current, sectionsRef.current,
       headerFooterRef.current, printSettingsRef.current, sensitivityRef.current, slideShowSettingsRef.current,
       customSlideShowsRef.current, fontFacesRef.current, viewSettingsRef.current, fontReplacementsRef.current, pageMastersRef.current);
-    if (!presentationDeckContentsEqual(sent, live)) return false;
-    const settled = readPresentationSettledSave(live, saved.content_json, saved.content_version, native.settled);
-    if (!settled || presentationDeckContentsEqual(settled, live)) return false;
+    const settled = readPresentationSettledAdoption(sent, live, saved.content_json, saved.content_version, native.settled);
+    if (!settled) return false;
     const acceptedSlides = readDeckSlides(settled);
     slidesRef.current = acceptedSlides;
     setSlides(acceptedSlides);
@@ -11437,16 +11441,19 @@ export default function PresentationWindow({ pageId, windowId, guestMode: guestM
       // step as the theme (PPT-B274).
       // The layout placeholders follow the theme too (an Office theme's own
       // layout frames; a block the author moved or formatted stays).
+      const nextMasters =
+        (options?.replaceMasterBackgrounds && mastersTakingThemePick(mastersRef.current)) || mastersRef.current;
       const nextSlides = slidesRestyledForTheme(
         slidesRef.current,
         nextTheme ?? undefined,
         themeRef.current,
+        nextMasters,
       );
       // `null` is the explicit clear sentinel; `undefined` remains the legacy
       // "theme argument omitted" signal for other commitDeck callers.
       commitDeck(
         nextSlides,
-        (options?.replaceMasterBackgrounds && mastersTakingThemePick(mastersRef.current)) || mastersRef.current,
+        nextMasters,
         undefined,
         nextTheme ?? null,
       );
@@ -20476,7 +20483,11 @@ export default function PresentationWindow({ pageId, windowId, guestMode: guestM
   // that change and asks (never one side silently over the other: a window
   // typing on the old slides wrote them back over the whole read's, e2e4).
   const [deckFirstPartRewritten, setDeckFirstPartRewritten] = useState(false);
+  // Heard (from the room, or found by a read after the deck's reading ended):
+  // the reads after it no longer look for it.
+  const deckFirstPartHeardRef = useRef(false);
   const onDeckFirstPartRewritten = useCallback(() => {
+    deckFirstPartHeardRef.current = true;
     // The letters liveSlides just handed on reach the save's state first.
     window.setTimeout(() => {
       const held = latestAutosaveRef.current;
@@ -21147,17 +21158,31 @@ export default function PresentationWindow({ pageId, windowId, guestMode: guestM
       deckReadingSeenRef.current = pageId;
       return;
     }
-    if (deckReadingSeenRef.current !== pageId || deckRepairsKnownRef.current) return;
+    if (deckReadingSeenRef.current !== pageId) return;
+    if (deckRepairsKnownRef.current && deckFirstPartHeardRef.current) return;
     return followImportRepairs({
       pageId,
       read: () => readDeckPartsPage(pageId),
       savedEvent: PAGE_REMOTE_SAVED_EVENT,
+      repairsKnown: deckRepairsKnownRef.current,
       onRepairs: (repairs, page) => {
         const importedBy = typeof page.created_by === "string" ? page.created_by : null;
         setDeckImportRepairs((current) => (current.repairs.length > 0 ? current : { repairs, importedBy }));
       },
+      // The whole read rewrote the first part while this window's room was
+      // reconnecting: its notice (`deckPartReady` 0) never came, and the
+      // window would type on the slides as handed out. The same reads find
+      // the rewrite (import-speed 6b).
+      onPage: (page) => {
+        if (deckFirstPartHeardRef.current) return true;
+        // A save of this window's own in flight moves the version too.
+        const held = latestAutosaveRef.current;
+        if (held.isSaving || !deckFirstPartMovedOn(page, held.page)) return false;
+        onDeckFirstPartRewritten();
+        return true;
+      },
     });
-  }, [deckStillReading, guestMode, pageId]);
+  }, [deckStillReading, guestMode, onDeckFirstPartRewritten, pageId]);
   const deckIssues = useMemo((): DocumentIssue[] => [
     ...deckPartIssues,
     ...(deckReadingSlow && deckReadingSlides
@@ -21607,7 +21632,7 @@ export default function PresentationWindow({ pageId, windowId, guestMode: guestM
   );
   const commitDesignerWithTheme = useCallback(
     (next: SlideModel[], coalesceKey: string, nextTheme: DeckTheme | null) => {
-      const restyled = slidesRestyledForTheme(next, nextTheme ?? undefined, themeRef.current);
+      const restyled = slidesRestyledForTheme(next, nextTheme ?? undefined, themeRef.current, mastersRef.current);
       commitDeck(restyled, mastersRef.current, undefined, nextTheme, coalesceKey);
     },
     [commitDeck],
@@ -21705,6 +21730,8 @@ export default function PresentationWindow({ pageId, windowId, guestMode: guestM
         layoutValue,
         layoutFrameSourceForTheme(themeRef.current),
         layoutMasters,
+        // A slide New Slide made, not in the file yet, is made again on the layout.
+        { slides: liveSlides, makeId: () => crypto.randomUUID() },
       );
       if (!nextSlide) return false;
       // A native layout already in place commits nothing; the built-in
@@ -22065,7 +22092,7 @@ export default function PresentationWindow({ pageId, windowId, guestMode: guestM
       // the words are typed in), each run's own edited, as the ribbon's
       // WordArt group does (`writeWordArtCharacters`).
       paint: presentationTextPaintAt(block, wordArtTypedWords(block.id)) ?? null,
-      editPaint: (edit) => editWordArtCharacters(block.id, edit),
+      editPaint: (edit, options) => editWordArtCharacters(block.id, edit, options),
       commitFrame: (transform) => commitTextFrameBlock(block.id, transform),
       // Columns...: the Columns dialog (Home > Columns > More Columns...).
       openColumns: () => {
@@ -46665,6 +46692,7 @@ export default function PresentationWindow({ pageId, windowId, guestMode: guestM
       isEnabled: () =>
         presentationSlideLayoutCommandsAreWritable(
           slidesRef.current[activeIndexRef.current],
+          slidesRef.current,
         ),
       unavailableReasonKey: "presentation.capability.emptyDeck",
       execute: () => {
@@ -49873,6 +49901,9 @@ export default function PresentationWindow({ pageId, windowId, guestMode: guestM
     transform: RunTextPaintTransform,
     runPatch: Partial<RunStyle> = {},
     wholeBlock?: (block: PresentationBlock) => PresentationBlock,
+    // A Text Fill / Outline / Effects pick: the block it makes is the shared
+    // helper's (`presentationBlockWithWordArtPick`), as the commands make it.
+    pick?: { readonly pick: PresentationWordArtPick; readonly inherited: (block: PresentationBlock) => string | undefined },
   ) => {
     const live = slidesRef.current[activeIndexRef.current]?.blocks.find((candidate) => candidate.id === blockId);
     if (!live || (live.type !== "text" && live.type !== "shape") || isTextEditLocked(live)) return;
@@ -49889,6 +49920,14 @@ export default function PresentationWindow({ pageId, windowId, guestMode: guestM
     commitLiveActiveBlocks((blocks) => {
       const next = blocks.map((block) => {
         if (block.id !== blockId || isTextEditLocked(block)) return block;
+        if (pick) {
+          const picked = presentationBlockWithWordArtPick(block, words, pick.pick, {
+            inherited: pick.inherited(block),
+            runPatch,
+          });
+          if (picked) committed = true;
+          return picked ?? block;
+        }
         const perRun = words !== null || presentationBlockHasRunTextPaint(block);
         const written = perRun
           ? presentationBlockWithTextPaintIn(block, words, transform, runPatch)
@@ -49932,23 +49971,32 @@ export default function PresentationWindow({ pageId, windowId, guestMode: guestM
   const editWordArtCharacters = (
     blockId: string,
     edit: (paint: OfficeTextPaint) => OfficeTextPaint | null,
+    { setsFill = false, body = false }: { readonly setsFill?: boolean; readonly body?: boolean } = {},
   ) => {
-    const live = slidesRef.current[activeIndexRef.current]?.blocks.find((candidate) => candidate.id === blockId);
-    const boxColor = (live?.style as { color?: unknown } | undefined)?.color;
-    writeWordArtCharacters(blockId, (paint, style) =>
-      edit(
-        paint ?? {
-          fill: style?.color ?? (typeof boxColor === "string" ? boxColor : "#111827"),
-          outline: "none",
-          outlineWidthPt: 0,
-        },
-      ),
+    const slide = slidesRef.current[activeIndexRef.current];
+    const live = slide?.blocks.find((candidate) => candidate.id === blockId);
+    if (!live) return;
+    // The colour words with none of their own inherit, as the canvas draws them.
+    const inherited = (block: PresentationBlock) =>
+      presentationInheritedWordColor(slide, block, mastersRef.current, theme);
+    // 3-D (Bevel, 3-D Rotation, 3-D Format) is the text body's: every
+    // character of the box takes it, the selected ones or not.
+    const pick: PresentationWordArtPick = body ? { edit: null, bodyEdit: edit, setsFill } : { edit, setsFill };
+    writeWordArtCharacters(
+      blockId,
+      presentationWordArtRunTransform(edit, live, { inherited: inherited(live), setsFill }),
+      {},
+      undefined,
+      { pick, inherited },
     );
   };
   /** The Shape Format tab's Text Fill / Outline / Effects on its one block. */
-  const editShapeTabTextPaint = (edit: (paint: OfficeTextPaint) => OfficeTextPaint | null) => {
+  const editShapeTabTextPaint = (
+    edit: (paint: OfficeTextPaint) => OfficeTextPaint | null,
+    options?: { readonly setsFill?: boolean; readonly body?: boolean },
+  ) => {
     if (!shapeTabTextPaintBlock || shapeTabWordArtReason) return;
-    editWordArtCharacters(shapeTabTextPaintBlock.id, edit);
+    editWordArtCharacters(shapeTabTextPaintBlock.id, edit, options);
   };
   /** A gallery style: its paint and its bold on the characters. */
   const writeShapeTabWordArtStyle = (style: PresentationWordArtStyle) => {
@@ -50076,7 +50124,10 @@ export default function PresentationWindow({ pageId, windowId, guestMode: guestM
       ...trigger,
       // Text Effects' 3-D Options...: Format Shape > Text Options.
       effectsPage: "text",
-      onPick: (kind, value) => editShapeTabTextPaint((paint) => withOfficeTextEffect(paint, kind, value)),
+      onPick: (kind, value) =>
+        editShapeTabTextPaint((paint) => withOfficeTextEffect(paint, kind, value), {
+          body: PRESENTATION_TEXT_BODY_EFFECTS.has(kind),
+        }),
     });
   const presentationShapeFormatAdapter: OfficeShapeFormatAdapter | null = buildPresentationShapeFormatAdapter({
     t,

@@ -11,6 +11,7 @@
 
 
 
+
 /*!
  * MR Office - https://mroffice.ai
  * Copyright (C) 2026 MRNote. SPDX-License-Identifier: AGPL-3.0-only
@@ -21,12 +22,13 @@ import { useTranslations } from "next-intl";
 
 import { readSidebarSnapshot, type SidebarSnapshot } from "@/lib/mrnote-workspace/workspace/sidebar-snapshot";
 import type { HeldSidebarAction, WorkspaceSidebarPage, WorkspaceSidebarProps } from "./WorkspaceSidebar";
+import type { SidebarFootVisitor } from "./WorkspaceSidebarLate";
 import { loadQuickAnswerWhenQuiet } from "@/components/mrnote-workspace/quick-answer/load";
 import { afterFirstScreen } from "@/lib/mrnote-workspace/after-first-screen";
 
 import styles from "./WorkspaceSidebarEntry.module.css";
 
-export type { RenderCreateMenu, WorkspaceSidebarPage, WorkspaceSidebarProps, WorkspaceSidebarTool } from "./WorkspaceSidebar";
+export type { RenderCreateMenu, WorkspaceSidebarGuest, WorkspaceSidebarPage, WorkspaceSidebarProps, WorkspaceSidebarTool } from "./WorkspaceSidebar";
 export {
   WORKSPACE_SIDEBAR_DEFAULT_WIDTH,
   WORKSPACE_SIDEBAR_MAX_WIDTH,
@@ -73,7 +75,13 @@ let gaveUp = false;
 function load(): Promise<SidebarModule | null> {
   // webpackPrefetch: the browser fetches the chunk at idle priority as soon as this one is in, so the
   // import below reads it from the cache without competing with the first screen's requests
-  loading ??= import(/* webpackPrefetch: true */ "./WorkspaceSidebar").then(async (module) => {
+  
+  // sidebar was slow on every entry); preloadWorkspaceSidebarLate then finds them here
+  loading ??= Promise.all([
+    import(/* webpackPrefetch: true */ "./WorkspaceSidebar"),
+    import("./UpcomingList"),
+    import("./WorkspaceSidebarLate"),
+  ]).then(async ([module]) => {
     await module.preloadWorkspaceSidebarLate();
     loaded = module;
     gaveUp = false;
@@ -102,6 +110,8 @@ function useSidebarGaveUp(): boolean {
 }
 
 let asked = false;
+/** The longest a snapshot stands in for the full sidebar (see askAfterFirstPaint). */
+const SNAPSHOT_STANDS_MS = 2_000;
 /** Once per page: the full sidebar is run on the first idle moment after the first painted frame (at most
  * 300 ms later) -- not after the first screen's quiet: its rows are what the reader reaches for first. */
 function askAfterFirstPaint(): void {
@@ -111,7 +121,22 @@ function askAfterFirstPaint(): void {
   // first input, or the cap, lets it through at once), not 300 ms after the first frame: the full sidebar (inbox,
   // quick find, favourites, credits, calendar) came before a deck's first slide -- 56 more modules than main on a
   
+  // for the first screen's whole 8 s cap: with windows open on the desk the cap was what let it through on every
+  
+  // measured in WebKit on an isolated stack). SNAPSHOT_STANDS_MS after the entry mounts it is brought anyway.
   afterFirstScreen(() => void load());
+  window.setTimeout(() => {
+    if (!loaded) void load();
+  }, SNAPSHOT_STANDS_MS);
+}
+
+
+
+
+function loadNow(): void {
+  if (typeof window === "undefined") return;
+  asked = true;
+  void load();
 }
 
 function subscribeLoaded(tell: () => void): () => void {
@@ -217,20 +242,29 @@ function Snapshot({ snapshot, onOpen }: { readonly snapshot: SidebarSnapshot; re
   );
 }
 
-function Blank() {
-  return (
-    <div className={styles.frame} aria-busy="true" data-testid="workspace-sidebar-frame">
-      <div className={styles.head} style={{ height: 88 }}>
-        <div className={styles.field} />
-        <div className={styles.bar} />
-      </div>
-    </div>
-  );
+/** The sidebar's structure while its code comes, where no snapshot is kept here (a first visit): the search field, the
+ * views and the rows at the head of the Home list, in the words and at the places the full sidebar draws them
+ * (SidebarRow: 30 px rows) -- a press on one is held and done once it is in, as on a snapshot's. */
+function Structure({ onOpen }: { readonly onOpen: (row: SidebarSnapshot["rows"][number]) => void }) {
+  const t = useTranslations("console-notebooks");
+  const tc = useTranslations("console");
+  const rows = [t("mrnoteWorkspace.workspace.newPage"), t("mrnoteWorkspace.workspace.newChat"), t("mrnoteWorkspace.library.title"), t("mrnoteWorkspace.workspace.homePage")];
+  const structure: SidebarSnapshot = {
+    ver: 0,
+    top: 88,
+    search: t("mrnoteWorkspace.workspace.searchOrAsk"),
+    modes: [t("mrnoteWorkspace.workspace.mode.home"), t("mrnoteWorkspace.workspace.mode.chat"), tc("nav.calendar"), tc("messages.title")],
+    rows: rows.map((words, index) => ({ k: "r" as const, y: index * 30, h: 30, d: 8, l: words })),
+  };
+  return <Snapshot snapshot={structure} onOpen={onOpen} />;
 }
 
 export function WorkspaceSidebar<P extends WorkspaceSidebarPage>(props: WorkspaceSidebarProps<P>) {
   const sidebar = useSidebarModule();
   const snapshot = useSyncExternalStore(noSubscribe, () => readSidebarSnapshot(props.notebookId), () => null);
+  useEffect(() => {
+    if (!readSidebarSnapshot(props.notebookId)) loadNow();
+  }, [props.notebookId]);
   // the hand-over waits for the host's pages when the snapshot drew some (an empty tree for a moment
   // would move every row under it), at most 4 s
   const [waited, setWaited] = useState(false);
@@ -257,7 +291,7 @@ export function WorkspaceSidebar<P extends WorkspaceSidebarPage>(props: Workspac
   };
   return (
     <>
-      {snapshot ? <Snapshot snapshot={snapshot} onOpen={open} /> : <Blank />}
+      {snapshot ? <Snapshot snapshot={snapshot} onOpen={open} /> : <Structure onOpen={open} />}
       <ReloadWhenGaveUp />
     </>
   );
@@ -286,10 +320,19 @@ export function WorkspaceQuickFindHost<P extends WorkspaceSidebarPage>(props: {
   return sidebar ? <sidebar.WorkspaceQuickFindHost {...props} /> : null;
 }
 
-/** The foot; until the sidebar is in, the host's own foot stands (`fallback`). */
-export function WorkspaceSidebarFoot({ notebookId, fallback }: { readonly notebookId: string; readonly fallback: ReactNode }) {
+/** The foot; until the sidebar is in, the host's own foot stands (`fallback`). A visitor's: its workspace row and
+ * signed-out row (WorkspaceSidebarLate's SidebarFootVisitor). */
+export function WorkspaceSidebarFoot({
+  notebookId,
+  fallback,
+  visitor,
+}: {
+  readonly notebookId: string;
+  readonly fallback: ReactNode;
+  readonly visitor?: SidebarFootVisitor;
+}) {
   const sidebar = useSidebarModule();
-  return sidebar ? <sidebar.WorkspaceSidebarFoot notebookId={notebookId} fallback={fallback} /> : <>{fallback}</>;
+  return sidebar ? <sidebar.WorkspaceSidebarFoot notebookId={notebookId} fallback={fallback} visitor={visitor} /> : <>{fallback}</>;
 }
 
 export function FavoriteToggle(props: { readonly address: string; readonly title: string }) {

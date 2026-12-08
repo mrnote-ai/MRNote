@@ -134,6 +134,12 @@ function finalMarkJoinOff(): boolean {
   return typeof window !== "undefined" && (window as Window & { __docsFinalMarkJoinOff?: boolean }).__docsFinalMarkJoinOff === true;
 }
 
+/** `window.__docsHiddenMarkSheetEndOff = true` (A/B): a sheet's last block
+ * keeps its hidden mark, as a container's last does. */
+function hiddenMarkSheetEndOff(): boolean {
+  return typeof window !== "undefined" && (window as Window & { __docsHiddenMarkSheetEndOff?: boolean }).__docsHiddenMarkSheetEndOff === true;
+}
+
 function hiddenMarkOnly(node: ProseMirrorNode): boolean {
   if (node.type.name !== "paragraph" || node.content.size !== 0) return false;
   const marks = node.attrs?.paragraphMarkMarks;
@@ -176,19 +182,28 @@ const HOLDS_DELETED_MARK = new SheetFact((node) => deletedMarkParagraph(node));
 export function buildSectionMarkParagraphDecorations(doc: ProseMirrorNode): DecorationSet {
   const decorations: Decoration[] = [];
   if (HOLDS_HIDDEN_MARK.inDoc(doc)) {
-    const visitHidden = (parent: ProseMirrorNode, start: number) => {
+    // The body runs on across its page sheets: a sheet's last block closes
+    // the body only on the last sheet. Kept as the last block of every sheet,
+    // the mark drew a line at the foot of a full page, which then could not
+    // hold it; moved on, the one before it became the sheet's last and drew
+    // its line in turn, one a pass, until the plan put them all back (corpus
+    // R545-D66: twelve such paragraphs after a three-page table, 25 twitches
+    // on page 14 at every open).
+    const visitHidden = (parent: ProseMirrorNode, start: number, lastSheet: boolean) => {
       parent.forEach((child, offset, index) => {
         const pos = start + offset;
         if (child.isTextblock) {
-          if (index + 1 < parent.childCount && hiddenMarkOnly(child)) {
+          const closes = index + 1 >= parent.childCount &&
+            (parent === doc || parent.type.name !== "pageBlock" || lastSheet || hiddenMarkSheetEndOff());
+          if (!closes && hiddenMarkOnly(child)) {
             decorations.push(Decoration.node(pos, pos + child.nodeSize, { [HIDDEN_MARK_ONLY_ATTR]: "true" }));
           }
         } else if (!child.isAtom && child.childCount) {
-          visitHidden(child, pos + 1);
+          visitHidden(child, pos + 1, parent === doc ? index >= doc.childCount - 1 : lastSheet);
         }
       });
     };
-    visitHidden(doc, 0);
+    visitHidden(doc, 0, true);
   }
   if (!finalMarkJoinOff() && HOLDS_DELETED_MARK.inDoc(doc)) {
     // The body runs on across its page sheets: a sheet's last block closes

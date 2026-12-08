@@ -22,10 +22,7 @@ import {
 import { DocumentDialogIcon } from "@mrnote/core/web/components/console/editor/native-document/DocumentDialogIcon.tsx";
 import { documentThemeColorsForExport, type OfficeWordThemeColors } from "@mrnote/core/web/lib/office-table-style-word.ts";
 import { cachedComputedStyle } from "@mrnote/core/web/lib/computed-style-cache.ts";
-import {
-  resolveInternalLinkTarget,
-  scrollTocHeadingIntoView,
-} from "./native-document/tocNavigationExtension";
+import { followDocumentLink } from "./native-document/documentLinkFollow";
 import {
   documentShapeHoldsStory,
   documentShapeStoryCommandCleanup,
@@ -233,6 +230,7 @@ import { editorViewDom } from "@mrnote/core/web/components/console/editor/native
 import { usePageCountIsEstimate } from "./native-document/paged/pageCountSettled";
 import { holdWholePages } from "@mrnote/core/web/components/console/editor/native-document/paged/pageHollowSheets.ts";
 import { querySheetsAll } from "@mrnote/core/web/components/console/editor/native-document/paged/sheetMeasureMemo.ts";
+import { heldIs, hold, type Held } from "@mrnote/core/web/components/console/editor/native-document/paged/heldNode.ts";
 
 
 // 艺术字: the Insert gallery reuses the shape node's WordArt vocabulary
@@ -986,12 +984,7 @@ import {
   type PageNumberStoryWrite,
 } from "./native-document/pageNumberDialogModel";
 import { numberedChapterHeadingLevels } from "./native-document/pageNumberChapters";
-import {
-  isDocumentReadOnlyProtected,
-  isDocumentTrackingLocked,
-  normalizeDocumentProtection,
-  type DocumentProtection,
-} from "@mrnote/core/web/components/console/editor/native-document/documentProtection.ts";
+import { isDocumentReadOnlyProtected, isDocumentTrackingLocked, normalizeDocumentProtection, type DocumentProtection } from "@mrnote/core/web/components/console/editor/native-document/documentProtection.ts";
 import {
   normalizeDocumentMetadata,
   type DocumentMetadata,
@@ -1040,7 +1033,7 @@ import {
   stripPrintEditorChrome,
 } from "./native-document/printDocument";
 import { documentPrintFailureMessages, printWindowWhenReady, PRINT_ASSET_TIMEOUT_MS, PrintReadinessError, renderPrintReadinessFailure, waitForDocumentPrintSource } from "./native-document/printReadiness";
-import { getTrackedChangeMarkupFilter, getShownTrackedChanges, getTrackedChanges, markupViewNarrowsChanges, readHiddenReviewers, readMarkupView, trackedChangeIsVisible, getTrackChangesMode, hasShownTrackedChanges, isSuggestingActive, type TrackedChangeMarkupFilter } from "@mrnote/core/web/components/console/editor/native-document/trackChangesExtension.ts";
+import { getTrackedChangeMarkupFilter, getShownTrackedChanges, getTrackedChanges, markupViewNarrowsChanges, readHiddenReviewers, readMarkupView, trackedChangeIsVisible, getTrackChangesMode, hasShownTrackedChanges, isSuggestingActive, noteTrackedChangesShown, type TrackedChangeMarkupFilter } from "@mrnote/core/web/components/console/editor/native-document/trackChangesExtension.ts";
 import type { TrackChangesMode } from "@mrnote/core/web/components/console/editor/native-document/trackChangesMode.ts";
 import {
   adjacentTrackedChange,
@@ -1406,6 +1399,7 @@ import {
 import { HIDDEN_TEXT_MARK } from "./native-document/hiddenTextExtension";
 import {
   OfficeRibbonButton,
+  OfficeRibbonGroup,
   OfficeRibbonTabs,
   type OfficeRibbonTabDescriptor,
 } from "@mrnote/core/web/components/office-ribbon/OfficeRibbonChassis.tsx";
@@ -1530,7 +1524,6 @@ import {
 import { pictureLink, pictureLinkAttrs } from "@mrnote/core/web/components/console/editor/native-document/pictureLink.ts";
 import { type OfficeTextPaint } from "@mrnote/core/web/lib/office-text-paint.ts";
 import type { RunStyle } from "@mrnote/core/web/lib/presentation-runs.ts";
-import { openCitationHref } from "@mrnote/core/web/lib/answer-citation-links.ts";
 
 
 
@@ -2848,17 +2841,8 @@ function openDocumentLinkAtSelection(editor: Editor): void {
   } catch {
     anchor = null;
   }
-  const href = String(editor.getAttributes("link").href ?? anchor?.getAttribute("href") ?? "");
-  if (!href) return;
-  if (href.startsWith("#")) {
-    const target = anchor ? resolveInternalLinkTarget(view.dom as HTMLElement, anchor) : null;
-    if (target) scrollTocHeadingIntoView(target);
-    return;
-  }
-  if (!/^(https?:|mailto:|tel:)/i.test(href)) return;
-  // An AI answer's citation opens its place in the app (lib/answer-citation-links).
-  if (openCitationHref(href)) return;
-  window.open(href, "_blank", "noopener,noreferrer");
+  // The same following as Ctrl/Cmd+Click on the link (documentLinkFollow).
+  followDocumentLink(view, editor.getAttributes("link").href ?? anchor?.getAttribute("href"));
 }
 
 const REVIEW_SLICE_FEATURE_IDS = [
@@ -4194,8 +4178,10 @@ function trackChangesState(
       return {
         suggesting: isSuggestingActive(state as never),
         trackChangesMode: getTrackChangesMode(state as never),
-        hasTrackedChanges: summary.any,
-        hasShownTrackedChanges: summary.shown,
+        // A footnote's or endnote's change counts (Word offers Accept All
+        // for a document whose only changes are in its notes).
+        hasTrackedChanges: summary.any || noteTrackedChangesShown(typedState, true),
+        hasShownTrackedChanges: summary.shown || noteTrackedChangesShown(typedState),
         selectionInTrackedChange: summary.inSelection,
         trackedChangeMarkupFilter: filter,
         ...viewFields,
@@ -4205,7 +4191,7 @@ function trackChangesState(
     return {
       suggesting: isSuggestingActive(state as never),
       trackChangesMode: getTrackChangesMode(state as never),
-      hasTrackedChanges: changes.length > 0,
+      hasTrackedChanges: changes.length > 0 || noteTrackedChangesShown(typedState, true),
       hasShownTrackedChanges: hasShownTrackedChanges(typedState),
       selectionInTrackedChange:
         trackedChangeEntriesInSelection(changes, typedState.selection).length >
@@ -6948,13 +6934,13 @@ function orderInsertRibbonChildren(nodes: ReactNode[]): ReactNode[] {
     const props = node.props as {
       controlId?: unknown;
       "data-insert-order"?: unknown;
+      dataAttributes?: Record<string, unknown>;
     };
-    if (
-      typeof props["data-insert-order"] === "number" &&
-      Number.isInteger(props["data-insert-order"])
-    ) {
-      return props["data-insert-order"];
-    }
+    // On the element (a plain group) or in its data attributes (a shared
+    // OfficeRibbonGroup, which folds when the band is short of room).
+    const raw = props["data-insert-order"] ?? props.dataAttributes?.["data-insert-order"];
+    const order = typeof raw === "string" && raw.trim() !== "" ? Number(raw) : raw;
+    if (typeof order === "number" && Number.isInteger(order)) return order;
     return Number.MAX_SAFE_INTEGER;
   };
   const orderedInsertNodes = nodes
@@ -6963,19 +6949,14 @@ function orderInsertRibbonChildren(nodes: ReactNode[]): ReactNode[] {
     .sort((left, right) => left.order - right.order || left.index - right.index)
     .map(({ node, order }) => {
       if (!isValidElement<{ style?: CSSProperties }>(node)) return node;
-      const props = node.props as {
-        style?: CSSProperties;
-        "data-insert-order"?: unknown;
-      };
+      const props = node.props as { style?: CSSProperties };
       // The legacy Docs stylesheet still carries an older Insert order with a
       // more-specific selector. Keep the real Web order authoritative at the
       // rendered flex item so visual geometry cannot drift from DOM/focus
       // order. OfficeHomeRibbonGroup owns the terminal More class/order.
       return cloneElement(node, {
         key: node.key ?? `insert-ribbon-${order}`,
-        ...(typeof props["data-insert-order"] === "number"
-          ? { style: { ...props.style, order } }
-          : {}),
+        style: { ...props.style, order },
       });
     });
   let insertIndex = 0;
@@ -7053,6 +7034,7 @@ function RibbonStrip({
   return (
     <OfficeRibbonSurfaceStrip
       surface={usesObjectRibbonAnatomy ? "insert" : "home"}
+      foldGroups
       activeTab={activeTab}
       scrollLeftLabel={scrollLeftLabel}
       scrollRightLabel={scrollRightLabel}
@@ -12503,7 +12485,11 @@ function DocumentToolbar({ editor: documentEditor, footerPortalTarget, liveInkAw
     // the whole toolbar state again from the same editor state. The first
     // announcement of a transaction refreshes; its later ones have nothing
     // new to read.
-    let announced: Transaction | null = null;
+    // The transaction just read, held weakly (paged/heldNode): the update and
+    // selection events of the same transaction come while it is alive, and
+    // held strongly it kept the document before it and every document its
+    // steps went through (a page-ledger move: some 300) until the next one.
+    let announced: Held<Transaction> | null = null;
     // Ink landing (a stroke at each lift) changes no button's state but Undo's
     // and the eraser's, and the ribbon is folded away while the pen writes:
     // its states catch up once the hand pauses, in one read, instead of
@@ -12513,11 +12499,11 @@ function DocumentToolbar({ editor: documentEditor, footerPortalTarget, liveInkAw
     const INK_TOOLBAR_CATCH_UP_MS = 250;
     const TYPING_TOOLBAR_CATCH_UP_MS = 250;
     const refreshSelectionState = ({ transaction }: { transaction?: Transaction } = {}) => {
-      if (transaction && transaction === announced) return;
+      if (transaction && heldIs(announced, transaction)) return;
       refreshEditingState();
     };
     const refreshDocumentStateOnce = ({ transaction }: { transaction?: Transaction } = {}) => {
-      if (transaction && transaction === announced) return;
+      if (transaction && heldIs(announced, transaction)) return;
       refreshDocumentState();
     };
     const refreshTransactionState = ({
@@ -12531,7 +12517,7 @@ function DocumentToolbar({ editor: documentEditor, footerPortalTarget, liveInkAw
       // loaded, read once on the last. Each read dry-ran the ribbon's commands
       // (~8 ms of each of a part's 47 tasks, R509-D06).
       if (transaction?.getMeta?.(BULK_FILL_CHUNK_META) === true) return;
-      announced = transaction ?? null;
+      announced = transaction ? hold(transaction) : null;
       if (transaction?.getMeta?.(DOCUMENT_INK_LANDING_META) === true) {
         // Undo is the one button the writer reaches for at once. A landing is
         // the writer's own new change: Undo can take it back and nothing is
@@ -25641,6 +25627,11 @@ function DocumentToolbar({ editor: documentEditor, footerPortalTarget, liveInkAw
             className={`note-editor-office-toolbar__style ${homeStyles.stylesGroup}`}
             label={t("toolbar.ribbonStyles")}
             testId="document-toolbar-home-styles-group"
+            // Word's Home scales the Styles gallery first: fewer styles,
+            // then its Styles button, before Font and Paragraph give a
+            // control up; widened, it takes its width back after them.
+            compactable
+            yieldsFirst
             launcher={
               panes?.styles
                 ? {
@@ -26150,12 +26141,12 @@ function DocumentToolbar({ editor: documentEditor, footerPortalTarget, liveInkAw
           Each visible command owns a durable editor path; secondary commands
           remain discoverable from the closest semantic menu. */}
           {isActiveRibbon("insert") ? (
-            <div
-            className={`note-editor-office-toolbar__group docs-insert-group docs-insert-group--pages ${homeStyles.insertPagesGroup}`}
-            data-insert-order={10}
-            data-ribbon="insert"
-            data-ribbon-label={t("toolbar.ribbonInsertPages")}
-          >
+            <OfficeRibbonGroup
+              className={`docs-insert-group docs-insert-group--pages ${homeStyles.insertPagesGroup}`}
+              ribbon="insert"
+              label={t("toolbar.ribbonInsertPages")}
+              dataAttributes={{ "data-insert-order": "10" }}
+            >
             <div className="note-editor-ribbon-row note-editor-ribbon-row--fill">
               <DocumentCoverPageGallery
                 editor={editor}
@@ -26178,16 +26169,16 @@ function DocumentToolbar({ editor: documentEditor, footerPortalTarget, liveInkAw
                 variant="large"
               />
             </div>
-          </div>
+          </OfficeRibbonGroup>
           ) : null}
 
           {isActiveRibbon("insert") ? (
-            <div
-            className={`note-editor-office-toolbar__group docs-insert-group docs-insert-group--header-footer ${homeStyles.insertHeaderFooterGroup}`}
-            data-insert-order={90}
-            data-ribbon="insert"
-            data-ribbon-label={t("toolbar.ribbonInsertHeaderFooter")}
-          >
+            <OfficeRibbonGroup
+              className={`docs-insert-group docs-insert-group--header-footer ${homeStyles.insertHeaderFooterGroup}`}
+              ribbon="insert"
+              label={t("toolbar.ribbonInsertHeaderFooter")}
+              dataAttributes={{ "data-insert-order": "90" }}
+            >
             <div className="note-editor-ribbon-row note-editor-ribbon-row--fill">
               <DocumentToolbarSplit>
                 <OfficeHomeMenuTrigger
@@ -26476,16 +26467,16 @@ function DocumentToolbar({ editor: documentEditor, footerPortalTarget, liveInkAw
                 </DropdownMenu>
               </DocumentToolbarSplit>
             </div>
-          </div>
+          </OfficeRibbonGroup>
           ) : null}
 
           {isActiveRibbon("insert") ? (
-            <div
-            className={`note-editor-office-toolbar__group docs-insert-group docs-insert-group--table ${homeStyles.insertTableGroup}`}
-            data-insert-order={20}
-            data-ribbon="insert"
-            data-ribbon-label={t("toolbar.ribbonInsertTable")}
-          >
+            <OfficeRibbonGroup
+              className={`docs-insert-group docs-insert-group--table ${homeStyles.insertTableGroup}`}
+              ribbon="insert"
+              label={t("toolbar.ribbonInsertTable")}
+              dataAttributes={{ "data-insert-order": "20" }}
+            >
             <div className="note-editor-ribbon-row note-editor-ribbon-row--fill">
               {/* Insert ▸ Table, as Word's: either half opens the drag-to-size
             grid (hover an N×M cell) with Insert Table…, Draw Table and the
@@ -26707,16 +26698,16 @@ function DocumentToolbar({ editor: documentEditor, footerPortalTarget, liveInkAw
                 </DropdownMenu>
               </DocumentToolbarSplit>
             </div>
-          </div>
+          </OfficeRibbonGroup>
           ) : null}
 
           {isActiveRibbon("insert") ? (
-            <div
-            className={`note-editor-office-toolbar__group docs-insert-group docs-insert-group--illustrations ${homeStyles.insertIllustrationsGroup}`}
-            data-insert-order={30}
-            data-ribbon="insert"
-            data-ribbon-label={t("toolbar.ribbonInsertIllustrations")}
-          >
+            <OfficeRibbonGroup
+              className={`docs-insert-group docs-insert-group--illustrations ${homeStyles.insertIllustrationsGroup}`}
+              ribbon="insert"
+              label={t("toolbar.ribbonInsertIllustrations")}
+              dataAttributes={{ "data-insert-order": "30" }}
+            >
             <div className="note-editor-ribbon-row note-editor-ribbon-row--fill">
               <DocumentToolbarSplit>
                 <OfficeHomeMenuTrigger
@@ -27208,15 +27199,15 @@ function DocumentToolbar({ editor: documentEditor, footerPortalTarget, liveInkAw
                 />
               ) : null}
             </div>
-          </div>
+          </OfficeRibbonGroup>
           ) : null}
           {isActiveRibbon("insert") ? (
-            <div
-            className={`note-editor-office-toolbar__group docs-insert-group docs-insert-group--comments ${homeStyles.insertCommentGroup}`}
-            data-insert-order={80}
-            data-ribbon="insert"
-            data-ribbon-label={t("toolbar.ribbonInsertComment")}
-          >
+            <OfficeRibbonGroup
+              className={`docs-insert-group docs-insert-group--comments ${homeStyles.insertCommentGroup}`}
+              ribbon="insert"
+              label={t("toolbar.ribbonInsertComment")}
+              dataAttributes={{ "data-insert-order": "80" }}
+            >
             <div className="note-editor-ribbon-row note-editor-ribbon-row--fill">
               {/* 批注: a second entry to the SAME comment composer the review menu
             opens (ADD_COMMENT_EVENT → NoteEditor). It anchors to the selection,
@@ -27234,15 +27225,15 @@ function DocumentToolbar({ editor: documentEditor, footerPortalTarget, liveInkAw
                 variant="large"
               />
             </div>
-          </div>
+          </OfficeRibbonGroup>
           ) : null}
           {isActiveRibbon("insert") ? (
-            <div
-            className={`note-editor-office-toolbar__group docs-insert-group docs-insert-group--links ${homeStyles.insertLinksGroup}`}
-            data-insert-order={40}
-            data-ribbon="insert"
-            data-ribbon-label={t("toolbar.ribbonInsertLinks")}
-          >
+            <OfficeRibbonGroup
+              className={`docs-insert-group docs-insert-group--links ${homeStyles.insertLinksGroup}`}
+              ribbon="insert"
+              label={t("toolbar.ribbonInsertLinks")}
+              dataAttributes={{ "data-insert-order": "40" }}
+            >
             <div className="note-editor-ribbon-row note-editor-ribbon-row--fill">
               <DocumentToolbarSplit>
                 <OfficeHomeMenuTrigger
@@ -27312,15 +27303,15 @@ function DocumentToolbar({ editor: documentEditor, footerPortalTarget, liveInkAw
                 </DropdownMenu>
               </DocumentToolbarSplit>
             </div>
-          </div>
+          </OfficeRibbonGroup>
           ) : null}
           {isActiveRibbon("insert") ? (
-            <div
-            className={`note-editor-office-toolbar__group docs-insert-group ${homeStyles.insertBookmarkGroup}`}
-            data-insert-order={60}
-            data-ribbon="insert"
-            data-ribbon-label={t("toolbar.bookmarkMenu")}
-          >
+            <OfficeRibbonGroup
+              className={`docs-insert-group ${homeStyles.insertBookmarkGroup}`}
+              ribbon="insert"
+              label={t("toolbar.bookmarkMenu")}
+              dataAttributes={{ "data-insert-order": "60" }}
+            >
             <div className="note-editor-ribbon-row note-editor-ribbon-row--fill">
               {/* 书签 dropdown: 新建 (the existing NoteEditor prompt flow) + the live
             in-document bookmark list — click a name to jump, ✕ to delete — plus
@@ -27504,7 +27495,7 @@ function DocumentToolbar({ editor: documentEditor, footerPortalTarget, liveInkAw
                 />
               ) : null}
             </div>
-          </div>
+          </OfficeRibbonGroup>
           ) : null}
 
           {
@@ -27918,12 +27909,12 @@ function DocumentToolbar({ editor: documentEditor, footerPortalTarget, liveInkAw
           ) : null}
 
           {isActiveRibbon("insert") ? (
-            <div
-            className={`note-editor-office-toolbar__group docs-insert-group docs-insert-group--media ${homeStyles.insertMediaGroup}`}
-            data-insert-order={70}
-            data-ribbon="insert"
-            data-ribbon-label={t("toolbar.ribbonInsertMedia")}
-          >
+            <OfficeRibbonGroup
+              className={`docs-insert-group docs-insert-group--media ${homeStyles.insertMediaGroup}`}
+              ribbon="insert"
+              label={t("toolbar.ribbonInsertMedia")}
+              dataAttributes={{ "data-insert-order": "70" }}
+            >
             <div className="note-editor-ribbon-row note-editor-ribbon-row--fill">
               <button
                 type="button"
@@ -27976,16 +27967,16 @@ function DocumentToolbar({ editor: documentEditor, footerPortalTarget, liveInkAw
                 <span>{localVideoBusy ? t("toolbar.localVideoUploading") : t("toolbar.localVideo")}</span>
               </button>
             </div>
-          </div>
+          </OfficeRibbonGroup>
           ) : null}
 
           {isActiveRibbon("insert") ? (
-            <div
-            className={`note-editor-office-toolbar__group docs-insert-group docs-insert-group--symbols ${homeStyles.insertSymbolsGroup}`}
-            data-insert-order={110}
-            data-ribbon="insert"
-            data-ribbon-label={t("toolbar.ribbonInsertSymbols")}
-          >
+            <OfficeRibbonGroup
+              className={`docs-insert-group docs-insert-group--symbols ${homeStyles.insertSymbolsGroup}`}
+              ribbon="insert"
+              label={t("toolbar.ribbonInsertSymbols")}
+              dataAttributes={{ "data-insert-order": "110" }}
+            >
             <div className="note-editor-ribbon-row note-editor-ribbon-row--fill">
               <DocumentToolbarSplit>
                 <OfficeHomeMenuTrigger
@@ -28050,7 +28041,7 @@ function DocumentToolbar({ editor: documentEditor, footerPortalTarget, liveInkAw
                 variant="large"
               />
             </div>
-          </div>
+          </OfficeRibbonGroup>
           ) : null}
 
           {

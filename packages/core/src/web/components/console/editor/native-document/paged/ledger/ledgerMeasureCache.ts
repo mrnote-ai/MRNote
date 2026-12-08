@@ -606,3 +606,11 @@ function sameParts(
 ): boolean {
   return a.length === b.length && a.every(([dom, node], index) => b[index][0] === dom && b[index][1] === node);
 }
+
+// The names newer editors read from this module, which the frozen engine
+// predates: inert, as the frozen engine behaves.
+
+/** Whether a sheet's write changes only how far its page numbers count (the frozen engine takes every write for a change of the sheet: never). */
+export function sheetCountOnlyWrite(_target: Element, _name: string, _oldValue: string | null): boolean {
+  return false;
+}

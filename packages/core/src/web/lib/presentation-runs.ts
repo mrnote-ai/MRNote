@@ -899,7 +899,12 @@ export function runStyleEquals(a: RunStyle | undefined, b: RunStyle | undefined)
   const left = a ?? {};
   const right = b ?? {};
   return (
-    BOOLEAN_STYLE_KEYS.every((key) => !!left[key] === !!right[key]) &&
+    // A flag the run states off (`b="0"`, `u="none"`) is not one it leaves to
+    // its level: merged, the stated half was written as left to the level and
+    
+    // stating no underline beside a run stating nothing, merged on open; the
+    // save could not prove the page unchanged and the download was rebuilt).
+    BOOLEAN_STYLE_KEYS.every((key) => (left[key] ?? undefined) === (right[key] ?? undefined)) &&
     // Display formats of a run (PPT-B362/B363): neighbours that differ in them
     
     (left.caps ?? undefined) === (right.caps ?? undefined) &&

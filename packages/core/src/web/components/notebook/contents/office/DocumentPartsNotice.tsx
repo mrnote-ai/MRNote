@@ -86,7 +86,12 @@ export const DocumentPartsNotice = memo(function DocumentPartsNotice({
       role={state.blocked ? "alert" : "status"}
     >
       {message}
-      {state.blocked === "count-jump" ? (
+      {
+
+
+
+}
+      {state.blocked ? (
         <button
           type="button"
           className="note-editor-parts-notice__action"

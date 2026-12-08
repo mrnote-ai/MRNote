@@ -131,7 +131,8 @@ export function fieldKeepsStyleUnder(marks: readonly { type: { name: string } }[
   return marks.every((mark) => NON_FORMATTING_MARKS.has(mark.type.name));
 }
 
-function fieldDecorations(doc: ProseMirrorNode): DecorationSet {
+/** The document-wide walk, as before (`__docsFieldRunMemoOff`). */
+function fieldDecorationsWalked(doc: ProseMirrorNode): DecorationSet {
   const docAttrs = doc.attrs as Record<string, unknown>;
   if (!record(docAttrs.styleDefinitions)) return DecorationSet.empty;
   const decorations: Decoration[] = [];
@@ -153,6 +154,65 @@ function fieldDecorations(doc: ProseMirrorNode): DecorationSet {
       decorations.push(Decoration.node(from, from + child.nodeSize, { style: css }));
     });
     return false;
+  });
+  return decorations.length > 0 ? DecorationSet.create(doc, decorations) : DecorationSet.empty;
+}
+
+/** A field that takes its paragraph style's run formatting, by its place
+ * from the start of the top-level node holding it. */
+interface FieldRun { from: number; to: number; styleId: string }
+const fieldRunsByChild = new WeakMap<ProseMirrorNode, readonly FieldRun[]>();
+
+/** The style-run fields in one top-level node (memoized by the node: an
+ * unchanged node is the same object in the next document). */
+function fieldRunsOf(child: ProseMirrorNode): readonly FieldRun[] {
+  const kept = fieldRunsByChild.get(child);
+  if (kept) return kept;
+  const runs: FieldRun[] = [];
+  const textblock = (node: ProseMirrorNode, at: number) => {
+    const styleId = node.attrs.docxStyleId;
+    if (typeof styleId !== "string" || !styleId) return;
+    node.forEach((inline, offset) => {
+      if (!FIELD_NODE_NAMES.has(inline.type.name) || !fieldKeepsStyleUnder(inline.marks)) return;
+      runs.push({ from: at + 1 + offset, to: at + 1 + offset + inline.nodeSize, styleId });
+    });
+  };
+  if (child.isTextblock) textblock(child, 0);
+  else {
+    child.descendants((node, pos) => {
+      if (!node.isTextblock) return true;
+      textblock(node, 1 + pos);
+      return false;
+    });
+  }
+  fieldRunsByChild.set(child, runs);
+  return runs;
+}
+
+
+
+
+
+
+
+
+
+function fieldRunMemoOff(): boolean {
+  return typeof window !== "undefined" && (window as Window & { __docsFieldRunMemoOff?: boolean }).__docsFieldRunMemoOff === true;
+}
+
+export function fieldDecorations(doc: ProseMirrorNode): DecorationSet {
+  if (fieldRunMemoOff()) return fieldDecorationsWalked(doc);
+  const docAttrs = doc.attrs as Record<string, unknown>;
+  if (!record(docAttrs.styleDefinitions)) return DecorationSet.empty;
+  const decorations: Decoration[] = [];
+  const cssByStyle = new Map<string, string | null>();
+  doc.forEach((child, at) => {
+    for (const run of fieldRunsOf(child)) {
+      if (!cssByStyle.has(run.styleId)) cssByStyle.set(run.styleId, paragraphStyleRunCss(docAttrs, run.styleId));
+      const css = cssByStyle.get(run.styleId);
+      if (css) decorations.push(Decoration.node(at + run.from, at + run.to, { style: css }));
+    }
   });
   return decorations.length > 0 ? DecorationSet.create(doc, decorations) : DecorationSet.empty;
 }

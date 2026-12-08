@@ -16,6 +16,7 @@ import { useTranslations } from "next-intl";
 
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { apiGet, apiPut } from "@/lib/api";
+import { useStaticPublishing } from "@/lib/mrnote-workspace/workspace/publishing";
 import { publicLinkPreviewUrl } from "@/lib/public-links";
 import { publishedLink, publishState, publishWithToast, unpublishWithToast } from "@/lib/workspace-objects/publish";
 
@@ -39,6 +40,8 @@ export default function PagePublishDialog({ pageId, onClose }: { readonly pageId
   const [published, setPublished] = useState(false);
   const [settings, setSettings] = useState<Settings | null>(null);
   const [saved, setSaved] = useState(false);
+  // the search-engine title, description and indexing belong to the static web page: shown only where it exists
+  const staticPage = useStaticPublishing();
   const base = `/api/v1/mrnote-workspace/pages/${encodeURIComponent(pageId)}/publish-settings`;
   useEffect(() => {
     void apiGet<{ notebook_id?: string }>(`/api/v1/pages/${encodeURIComponent(pageId)}`).then((page) => setNotebookId(page.notebook_id ?? null), () => undefined);
@@ -97,18 +100,22 @@ export default function PagePublishDialog({ pageId, onClose }: { readonly pageId
         </div>
         {settings ? (
           <div className={formStyles.form}>
+            {staticPage ? <>
             <input className={formStyles.input} placeholder={t("mrnoteWorkspace.workspace.site.seoTitle")} aria-label={t("mrnoteWorkspace.workspace.site.seoTitle")}
               defaultValue={settings.seo_title} data-testid="page-publish-seo-title" onBlur={(event) => event.target.value !== settings.seo_title && save({ seo_title: event.target.value })} />
             <input className={formStyles.input} placeholder={t("mrnoteWorkspace.workspace.site.seoDescription")} aria-label={t("mrnoteWorkspace.workspace.site.seoDescription")}
               defaultValue={settings.seo_description} onBlur={(event) => event.target.value !== settings.seo_description && save({ seo_description: event.target.value })} />
+            </> : null}
             <label className={styles.switchRow}>
               <span><strong>{t("mrnoteWorkspace.publicLink.allowCopy")}</strong><span className={styles.muted}>{t("mrnoteWorkspace.publicLink.allowCopyHint")}</span></span>
               <Switch checked={settings.allow_copy !== false} disabled={!published} data-testid="page-publish-allow-copy" onChange={(event) => save({ allow_copy: event.target.checked })} />
             </label>
+            {staticPage ? (
             <label className={styles.switchRow}>
               <span><strong>{t("mrnoteWorkspace.workspace.site.indexing")}</strong><span className={styles.muted}>{t("mrnoteWorkspace.workspace.site.indexingHint")}</span></span>
               <Switch checked={settings.allow_indexing} data-testid="page-publish-indexing" onChange={(event) => save({ allow_indexing: event.target.checked })} />
             </label>
+            ) : null}
             <label className={styles.switchRow}>
               <span><strong>{t("mrnoteWorkspace.workspace.site.subpages")}</strong><span className={styles.muted}>{t("mrnoteWorkspace.workspace.site.subpagesHint")}</span></span>
               <Switch checked={settings.include_subpages} data-testid="page-publish-subpages" onChange={(event) => save({ include_subpages: event.target.checked })} />
@@ -116,7 +123,7 @@ export default function PagePublishDialog({ pageId, onClose }: { readonly pageId
             {saved ? <span className={styles.muted} role="status">{t("mrnoteWorkspace.workspace.site.saved")}</span> : null}
           </div>
         ) : null}
-        <p className={styles.note}>{t("mrnoteWorkspace.workspace.site.localOnly")}</p>
+        {staticPage ? <p className={styles.note}>{t("mrnoteWorkspace.workspace.site.localOnly")}</p> : null}
       </DialogContent>
     </Dialog>
   );

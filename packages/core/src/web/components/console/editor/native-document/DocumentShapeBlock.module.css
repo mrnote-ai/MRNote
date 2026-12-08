@@ -69,20 +69,13 @@
   display: flow-root;
 }
 
-/*
- * A band in the flow (not set as a float at its paragraph): its stage holds
- * the shape's offset by a hair of padding, not by a formatting context. As a
- * flow root it could not stand beside a float, so its paragraph's own square
- * wrapped icons pushed it below them, the whole drop added under them: on
- * R493-D50's mode 14 cover the "Article views" rule's figure grew from 48 to
- * 79 px, "View related" to 170 px, and the cover ran onto page 2 (Word: one
- * page). A Top and Bottom shape wraps nothing and is wrapped by nothing.
- * R496-D03 (Word 8 pages) 11 -> 9-10, R472-D06 (Word 9) 9-10 -> 8-10. A/B: inject
- * `figure[data-float-band] > div:first-child { display: flow-root }`.
- */
+ 
 .root[data-float-band="true"]:not([data-band-float="true"]) > .stage {
   display: block;
-  padding-top: 0.01px;
+}
+
+.root[data-float-band="true"]:not([data-band-float="true"]) > .stage > .shape {
+  position: absolute;
 }
 
 /* A Top and Bottom shape stands as wide as the column, its shape drawn in a

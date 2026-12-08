@@ -639,7 +639,12 @@ export function officeRowParts(
     const parts = officeRowParts({ ...font, script: undefined });
     if (!parts) return undefined;
     const extra = officeScriptExtra(font);
-    return font.script === "super" ? { ascent: parts.ascent + extra, descent: parts.descent } : { ascent: parts.ascent, descent: parts.descent + extra };
+    if (font.script === "super") return { ascent: parts.ascent + extra, descent: parts.descent };
+    // A subscript's extra stands half above the face's line and half below
+    // (lookwin p226-lw: beside a superscript Calibri 11 stands 25 px, not 27;
+    // R548-X36). The API's office_row_parts is the same rule.
+    const above = Math.floor(extra / 2);
+    return { ascent: parts.ascent + above, descent: parts.descent + extra - above };
   }
   const split = officeRowPartsOf(font);
   if (split) return { ascent: split[0], descent: split[1] };

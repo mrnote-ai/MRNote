@@ -53,6 +53,7 @@ import {
   type Transaction,
 } from "@tiptap/pm/state";
 import { closeHistory } from "@tiptap/pm/history";
+import { ReplaceAroundStep, ReplaceStep, type Step } from "@tiptap/pm/transform";
 import type { NodeViewProps } from "@tiptap/react";
 import { NodeViewWrapper } from "@tiptap/react";
 import { reactNodeViewWithLivePosition } from "@mrnote/core/web/components/console/editor/extensions/reactNodeViewPosition.tsx";
@@ -1251,6 +1252,30 @@ function liftChartNodesOntoV2(
  * a command -- is lifted by the same converter in the transaction that
  * brought it.
  */
+
+
+
+
+
+
+function chartLiftQuickOn(): boolean {
+  return typeof window === "undefined" ||
+    (window as Window & { __docsChartLiftQuickOff?: boolean }).__docsChartLiftQuickOff !== true;
+}
+
+/** No chart of `typeName` comes in with `step`: it only replaces content and
+ * what it puts in holds none. (An attribute step, or any other, may make one.) */
+function stepBringsNoChart(step: Step, typeName: string): boolean {
+  if (!(step instanceof ReplaceStep) && !(step instanceof ReplaceAroundStep)) return false;
+  let found = false;
+  step.slice.content.descendants((node) => {
+    if (found) return false;
+    if (node.type.name === typeName) found = true;
+    return !found;
+  });
+  return !found;
+}
+
 function chartModelPlugin(typeName: string): Plugin {
   return new Plugin({
     key: new PluginKey(`${typeName}OnChartModel`),
@@ -1260,6 +1285,10 @@ function chartModelPlugin(typeName: string): Plugin {
         // bring no chart that was not here, and a step of a long document has
         // hundreds of steps to map through one another.
         if (!transactions.some((transaction) => transaction.docChanged && transaction.getMeta("structuralRebalance") !== true)) {
+          return null;
+        }
+        if (chartLiftQuickOn() && transactions.every((transaction) =>
+          transaction.steps.every((step) => stepBringsNoChart(step, typeName)))) {
           return null;
         }
         const ranges = getChangedRanges(

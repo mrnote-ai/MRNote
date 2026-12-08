@@ -10,3 +10,7 @@
 import { inertClass, inertComponent, inertFunction, inertHook, inertValue } from "@mrnote/core/host/inert.ts";
 
 export default inertComponent("components/notebook/LocalFilePreviewLayer.tsx#default");
+export const preloadDocxFirstPagesView: any = inertFunction("components/notebook/LocalFilePreviewLayer.tsx#preloadDocxFirstPagesView", "promise-void");
+export type preloadDocxFirstPagesView = any;
+export const then: any = inertFunction("components/notebook/LocalFilePreviewLayer.tsx#then", "unknown");
+export type then = any;

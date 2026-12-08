@@ -39,7 +39,7 @@ import {
   type DocumentLanguageStyles,
 } from "./documentParagraphLanguage";
 import { PROOFING_LANGUAGE_MARK } from "./proofingLanguageExtension";
-import { touchedRanges } from "@mrnote/core/web/components/console/editor/native-document/touchedTextblocks.ts";
+import { mergedRanges, touchedRanges } from "@mrnote/core/web/components/console/editor/native-document/touchedTextblocks.ts";
 
 /** `lang` moves CJK glyph fallback and line breaking: never stated for these. */
 const NO_LANG_PRIMARY = new Set(["zh", "ja", "ko"]);
@@ -89,26 +89,63 @@ export function documentAutoHyphenationDecorations(doc: ProseMirrorNode): Decora
   return DecorationSet.create(doc, blockDecorations(doc, readDocumentLanguageStyles(attrs)));
 }
 
-/** After an edit: the old set mapped, the textblocks the edit touched read again. */
+/** `window.__docsHyphenationBatchOff = true`: one remove and one add per
+ * range a step reached, as before. */
+function hyphenationBatchOff(): boolean {
+  return typeof window !== "undefined" && (window as Window & { __docsHyphenationBatchOff?: boolean }).__docsHyphenationBatchOff === true;
+}
+
+
+
+
+
+
+
+
+
+
+
+
+
 function updatedDecorations(tr: Transaction, mapped: DecorationSet): DecorationSet {
   const attrs = tr.doc.attrs as Record<string, unknown>;
   if (!normalizeAutoHyphenation(attrs.autoHyphenation)) return DecorationSet.empty;
   const styles = readDocumentLanguageStyles(attrs);
   const size = tr.doc.content.size;
-  let set = mapped;
   // Every range a step reached, a format step (a language or a size, which
-  // moves no position) included.
-  for (const [rangeFrom, rangeTo] of touchedRanges(tr)) {
+  // moves no position) included, as the top-level blocks it reaches.
+  const blocks: Array<[number, number]> = touchedRanges(tr).map(([rangeFrom, rangeTo]) => {
     const start = Math.max(0, Math.min(rangeFrom, size));
     const end = Math.max(start, Math.min(rangeTo, size));
     const $from = tr.doc.resolve(start);
     const $to = tr.doc.resolve(end);
-    const from = $from.depth > 0 ? $from.before(1) : start;
-    const to = $to.depth > 0 ? $to.after(1) : end;
-    set = set.remove(set.find(from, to));
-    set = set.add(tr.doc, blockDecorations(tr.doc, styles, from, to));
+    return [$from.depth > 0 ? $from.before(1) : start, $to.depth > 0 ? $to.after(1) : end];
+  });
+  if (hyphenationBatchOff()) {
+    let set = mapped;
+    for (const [from, to] of blocks) {
+      set = set.remove(set.find(from, to));
+      set = set.add(tr.doc, blockDecorations(tr.doc, styles, from, to));
+    }
+    return set;
   }
-  return set;
+  const merged = mergedRanges(blocks);
+  if (merged.length === 0) return mapped;
+  if (merged.reduce((sum, [from, to]) => sum + (to - from), 0) * 2 >= size) {
+    return DecorationSet.create(tr.doc, blockDecorations(tr.doc, styles));
+  }
+  const stale: Decoration[] = [];
+  const fresh: Decoration[] = [];
+  for (const [from, to] of merged) {
+    // Only what lies inside these blocks: the blocks read again here make it
+    // anew. (A decoration that merely touches the range belongs to the block
+    // next to it, which is not read again.)
+    for (const decoration of mapped.find(from, to)) {
+      if (decoration.from >= from && decoration.to <= to) stale.push(decoration);
+    }
+    fresh.push(...blockDecorations(tr.doc, styles, from, to));
+  }
+  return mapped.remove(stale).add(tr.doc, fresh);
 }
 
 const documentAutoHyphenationKey = new PluginKey<DecorationSet>("documentAutoHyphenation");

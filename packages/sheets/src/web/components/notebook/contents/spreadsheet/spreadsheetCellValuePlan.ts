@@ -763,7 +763,7 @@ export function planSpreadsheetCellValue(
       const key = `${row}:${col}`;
       const cell = nextSheet.cells[key];
       if (cell) {
-        const style = withHyperlinkCellStyle(cell.style, context.hyperlinkColor);
+        const style = withHyperlinkCellStyle(cell.style, context.hyperlinkColor, nextSheet.nativeGrid);
         if (JSON.stringify(style) !== JSON.stringify(cell.style ?? {})) {
           nextSheet = { ...nextSheet, cells: { ...nextSheet.cells, [key]: { ...cell, style } } };
         }

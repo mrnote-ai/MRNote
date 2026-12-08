@@ -14,25 +14,25 @@
  * WordArt Styles gives a selected text box's or shape's words the style: its
  * paint, and the style's own bold and character spacing.
  */
-import { CSS_PX_PER_POINT, pointsToDesignPx } from "@mrnote/core/web/lib/presentation/text-units.ts";
-import { POINT_TEXT_UNIT } from "@mrnote/core/web/lib/presentation/text-units-block.ts";
+import { CSS_PX_PER_POINT, pointsToDesignPx } from "./presentation/text-units";
+import { POINT_TEXT_UNIT } from "./presentation/text-units-block";
 import type {
   PresentationBlock,
   PresentationShapeBlock,
   PresentationTextBlock,
-} from "@mrnote/core/web/components/console/editor/native-document/documentCommands.ts";
-import type { OfficeTextPaint } from "@mrnote/core/web/lib/office-text-paint.ts";
-import { presentationThemeGridColors } from "@mrnote/core/web/lib/presentation-theme-color-binding.ts";
-import type { DeckTheme } from "@mrnote/core/web/lib/presentation-theme.ts";
+} from "../components/console/editor/native-document/documentCommands";
+import type { OfficeTextPaint } from "./office-text-paint";
+import { presentationThemeGridColors } from "./presentation-theme-color-binding";
+import type { DeckTheme } from "./presentation-theme";
 import {
   presentationWordArtStyles,
   type PresentationWordArtStyle,
-} from "@mrnote/core/web/lib/presentation-wordart-gallery.ts";
-import { defaultShapeGeometry } from "@mrnote/core/web/lib/presentation-shapes.ts";
-import { slideBounds } from "@mrnote/core/web/lib/presentation-object-buttons.ts";
-import { shapeTextPaintPatch } from "@mrnote/core/web/lib/presentation-shape-buttons.ts";
-import { PRESENTATION_SMARTART_LABEL_TEXT_ADAPTER } from "@mrnote/core/web/lib/presentation-smartart-text.ts";
-import type { TextRun } from "@mrnote/core/web/lib/presentation-runs.ts";
+} from "./presentation-wordart-gallery";
+import { defaultShapeGeometry } from "./presentation-shapes";
+import { slideBounds } from "./presentation-object-buttons";
+import { shapeTextPaintPatch } from "./presentation-shape-buttons";
+import { PRESENTATION_SMARTART_LABEL_TEXT_ADAPTER } from "./presentation-smartart-text";
+import type { TextRun } from "./presentation-runs";
 
 /** PowerPoint's WordArt size: 54 pt, as a new WordArt box states it. */
 export const PRESENTATION_WORDART_FONT_SIZE_PT = 54;

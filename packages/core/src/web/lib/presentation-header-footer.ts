@@ -144,16 +144,20 @@ export function normalizeFirstSlideNumber(value: unknown): number | undefined {
   return value === 1 ? undefined : value;
 }
 
-// C0 control characters (U+0000-U+001F incl. tab/newline/CR), DEL (U+007F), and
-// the C1 control range (U+0080-U+009F). Stripped so a payload cannot break out of
-// the DOM overlay or the exported XML run. Declared via \x escapes (never literal
-// control bytes) so the source stays reviewable.
-const CONTROL_CHARS_RE = /[\x00-\x1f\x7f-\x9f]/g;
+// C0 control characters other than the tab (U+0000-U+0008, U+000A-U+001F:
+// newline/CR included), DEL (U+007F), and the C1 control range (U+0080-U+009F).
+// Stripped so a payload cannot break out of the DOM overlay or the exported XML
+// run. A tab is a footer's own character: a file's slide footer reads
+// "ARI<tab>Mauro" (`a:t` holds it as written), and made a space it read as the
+// deck's "ARI Mauro", so every slide's override went and an untouched deck
+
+// literal control bytes) so the source stays reviewable.
+const CONTROL_CHARS_RE = /[\x00-\x08\x0a-\x1f\x7f-\x9f]/g;
 
 /**
  * Sanitize arbitrary footer input into a safe, single-line plain string.
  *
- * Turns each control character (newlines / tabs included) into a space, trims
+ * Turns each control character (newlines included, a tab kept) into a space, trims
  * the ends, and clamps the length; spaces inside stay as written. Literal angle
  * brackets / quotes are preserved verbatim — React escapes them when rendering
  * the overlay and the PPTX exporter writes them into a text run — so only bytes
@@ -168,7 +172,7 @@ export function sanitizeFooterText(value: unknown): string {
   // of them collapsed made a slide's own footer ("VOLUNTEER  at") read as
   // the deck's, so its override went and every save rewrote the slide's
   
-  // the ends are trimmed.
+  
   return value
     .replace(CONTROL_CHARS_RE, " ")
     .trim()

@@ -128,6 +128,9 @@ export interface PdfPageWindowTextEditSessionModel {
   /** Undo pressed in the open line: true when the page takes the press (a
    * new text box still being typed is taken back whole). */
   takeNativeTextUndoKey?: () => boolean;
+  /** Undo or Redo pressed with a block only picked: the page's history
+   * takes it (the line is left first). */
+  takeNativeTextHistoryKey?: (direction: "undo" | "redo") => boolean;
   inheritNextTextTarget?: () => ((accepted: boolean) => void) | null;
   dismissNativeTextContinuation: () => void;
   closeNativeListTextDialog: () => void;
@@ -186,6 +189,17 @@ function withRangesAsCommitted(
   };
 }
 
+/** The scope a provisional native text editor lives in (see the host's
+ * `scopeKey`): the page, its file and their writability. */
+export function pdfNativeTextEditScopeKey(scope: {
+  pageId: string;
+  dataItemId: string | null | undefined;
+  pageWritable: boolean;
+  workspaceWritable: boolean;
+}): string {
+  return `${scope.pageId}:${scope.dataItemId}:${scope.pageWritable}:${scope.workspaceWritable}`;
+}
+
 export function PdfPageWindowTextEditSession({ session }: { session: PdfPageWindowTextEditSessionModel }) {
   const {
     pageId,
@@ -218,10 +232,10 @@ export function PdfPageWindowTextEditSession({ session }: { session: PdfPageWind
     setNativeListTextUnsavedTyping,
     keepNativeListTextTypingDraft,
     pdfNativeTransactionsRef,
-    page,
     dataItemId,
     captureNextTextTarget,
     takeNativeTextUndoKey,
+    takeNativeTextHistoryKey,
     inheritNextTextTarget,
     dismissNativeTextContinuation,
     closeNativeListTextDialog,
@@ -323,7 +337,20 @@ export function PdfPageWindowTextEditSession({ session }: { session: PdfPageWind
   return (
     <PdfNativeTextEditSessionHost
       ref={nativeTextEditSessionRef}
-      scopeKey={`${pageId}:${dataItemId}:${page?.content_version}:${pageWritable.writable}:${workspaceWritable}`}
+      // What a provisional editor (opened at the press, before its proof) is
+      // good for: this page, this file, while both can be written. Not the
+      // page's version: a save of this window's own landing while the editor
+      // is provisional moved the scope, the host dropped the editor, and the
+      // window then adopted a new one holding only the words on the page --
+      // a new box's first letter written, the editor opened on it, and the
+      // words typed meanwhile gone with the dropped editor ("q8uvn q9abu"
+      
+      // 235 ms after the editor opened, 130 ms before its adoption). Bytes
+      // that changed under an opening are the opening's own to find (its
+      // preparation parts): it opens the line again on the page as it is and
+      // carries the typed draft over, which it can only do for an editor
+      // still standing.
+      scopeKey={pdfNativeTextEditScopeKey({ pageId, dataItemId, pageWritable: pageWritable.writable, workspaceWritable })}
       sessionKey={sessionAlias?.from === sessionKey ? sessionAlias.to : sessionKey}
       open={nativeListTextDialogLease !== null || nativeListTextDraftSelection !== null}
       preparationPending={nativeListTextDraftSelection !== null && nativeListTextDialogLease === null && nativeListTextPendingSelection !== null}
@@ -468,6 +495,7 @@ export function PdfPageWindowTextEditSession({ session }: { session: PdfPageWind
       onDismiss={dismissNativeTextContinuation}
       captureNextTextTarget={captureNextTextTarget}
       pageTakesUndo={takeNativeTextUndoKey}
+      pageTakesHistoryKey={takeNativeTextHistoryKey}
       inheritNextTextTarget={inheritNextTextTarget}
     />
   );

@@ -40,7 +40,7 @@ import {
 } from "@mrnote/core/web/lib/presentation/text-selection.ts";
 import { presentationDesktopShortcutFor } from "../../../../lib/presentation-desktop-shortcuts";
 import { normalizeParagraphsWithRuns, type SlideParagraphWithRuns } from "@mrnote/core/web/lib/presentation-text-buttons.ts";
-import { resolvePresentationTextStyle } from "../../../../lib/presentation-text-style-resolve";
+import { resolvePresentationTextStyle } from "@mrnote/core/web/lib/presentation-text-style-resolve.ts";
 import { restoreTextareaSelectionAfterCommit, layoutPlaceholderPrompt, isEmptyContentPlaceholder, emptyPlaceholderPromptBlock } from "../../../../lib/presentation/text-editing-host";
 import { emptyPicturePlaceholderKind } from "@mrnote/core/web/lib/presentation-placeholder-picture.ts";
 import { paragraphIndexAtOffset } from "@mrnote/core/web/lib/presentation-paragraphs.ts";

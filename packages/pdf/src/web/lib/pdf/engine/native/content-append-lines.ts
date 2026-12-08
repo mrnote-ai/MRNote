@@ -76,3 +76,27 @@ export function pdfContentAppendLastLineAdvance(
   }
   return advance;
 }
+
+// The names newer editors read from this module, which the frozen engine
+// predates: inert, as the frozen engine behaves (a block of added lines is
+// measured by its line height alone and written where it was put).
+
+export const PDF_CONTENT_APPEND_FACE_EM = Object.freeze({ ascent: 1, descent: 0 });
+export const PDF_CONTENT_APPEND_SHAPED_FACE_EM = Object.freeze({ ascent: 1, descent: 0 });
+
+/** How far a block of `rows` rows reaches below its top: a line height for each row. */
+export function pdfContentAppendBlockHeight(
+  rows: number,
+  _fontSize: number,
+  lineHeight: number,
+  _face: Readonly<{ ascent: number; descent: number }> = PDF_CONTENT_APPEND_FACE_EM,
+): number {
+  return Math.max(0, rows) * lineHeight;
+}
+
+/** Where a block of added lines stands: where it was put. */
+export function fitPdfContentAppendBlockOnPage(block: Readonly<{
+  x: number; top: number; width: number; height: number;
+}>): Readonly<{ x: number; top: number; moved: boolean }> | null {
+  return Object.freeze({ x: block.x, top: block.top, moved: false });
+}

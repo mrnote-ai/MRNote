@@ -110,6 +110,11 @@ export function checkpointIdentity(
 }
 
 /** One adapter state per buffer, with independent per-view registrations. */
+/** A capture refused because the room could not be read as a page at all
+ * (diagnostics().captureRefusal): the save sends the editor's body as the
+ * page's body fallback (page_causal_room_unreadable). */
+export const ROOM_UNREADABLE_REFUSAL = "room_unreadable";
+
 export function createNativePageCausalAdapter(host: NativePageCausalHost, codec: NativePageCausalModel) {
   const INITIAL = Object.freeze({ kind: `${codec.model}-initial` });
   const LOCAL = Object.freeze({ kind: `${codec.model}-local` });
@@ -137,9 +142,15 @@ export function createNativePageCausalAdapter(host: NativePageCausalHost, codec:
     captureMiss: string | null = null;
   // Saves that sent the room's own body (see capture): content-free count.
   let roomBodySaves = 0;
+  // The room itself could not be read as a page (its projection threw: a root
+  // no page holds, a structure past the model's bounds). Every later read of
+  // it throws the same way; the save sends the editor's body instead
+  // (ROOM_UNREADABLE_REFUSAL, the page's body fallback), never nothing.
+  let roomUnreadable: string | null = null;
   const diagnostics = () => ({
     failure: status === "failed" ? failure : null,
     captureRefusal,
+    roomUnreadable,
     mirrorMiss: captureRefusal === "editor_does_not_mirror_original" ? captureMiss : null,
     captureFallback,
     roomBodySaves,
@@ -185,6 +196,14 @@ export function createNativePageCausalAdapter(host: NativePageCausalHost, codec:
     host.canWrite() &&
     [...registrations.values()].some((s) => confirmedSource(s) && s.canWrite());
   const projection = (): PageContentDocument => codec.projection(host.session().ydoc);
+  function noteRoomUnreadable(error: unknown) {
+    const reason = error instanceof Error ? error.message.slice(0, 120) : "projection_failed";
+    if (roomUnreadable === null) {
+      roomUnreadable = reason;
+      captureRefusal = ROOM_UNREADABLE_REFUSAL;
+      if (typeof console !== "undefined") console.warn("page room unreadable as its page", { pageId: host.pageId, reason });
+    }
+  }
   const forSave = (value: PageContentDocument, requested: PageContentDocument) =>
     codec.contentForSave ? codec.contentForSave(value, requested) : value;
   const notify = () => {
@@ -247,8 +266,18 @@ export function createNativePageCausalAdapter(host: NativePageCausalHost, codec:
     // Nothing goes to the page's sources (this author's own receipt): the
     // baseline is the model's own read (a document's is kept from read to
     // read), not a fresh copy of the whole room for nobody.
-    const content = !notifyRemote && codec.baselineProjection
-      ? codec.baselineProjection(host.session().ydoc) : projection();
+    let content: PageContentDocument;
+    try {
+      content = !notifyRemote && codec.baselineProjection
+        ? codec.baselineProjection(host.session().ydoc) : projection();
+    } catch (error) {
+      // Called from the room's own update event: a throw here went out
+      // through the editor's binding and no save was made again (R495-D04,
+      
+      // stored, nothing said). Noted; the next capture sends the body.
+      noteRoomUnreadable(error);
+      return;
+    }
     baseline = content;
     if (notifyRemote) undelivered = false;
     host.deliver(content);
@@ -412,7 +441,27 @@ export function createNativePageCausalAdapter(host: NativePageCausalHost, codec:
     }
     const mayMirror = allowMirror && writable();
     mirroredRevision = null;
-    let value = mayMirror ? mirror(content) : forSave(projection(), content);
+    let value: PageContentDocument | null;
+    try {
+      value = mayMirror ? mirror(content) : forSave(projection(), content);
+    } catch (error) {
+      if (error instanceof PageCausalCheckpointError) throw error;
+      noteRoomUnreadable(error);
+      captureRefusal = ROOM_UNREADABLE_REFUSAL;
+      return null;
+    }
+    if (!value) {
+      // A refusal may be the room's own: one that cannot be read as a page
+      // (a mirror check reads it quietly) refuses every capture for good.
+      try {
+        projection();
+      } catch (error) {
+        if (error instanceof PageCausalCheckpointError) throw error;
+        noteRoomUnreadable(error);
+        captureRefusal = ROOM_UNREADABLE_REFUSAL;
+        return null;
+      }
+    }
     captureMiss = value ? null : codec.mirrorMiss?.() ?? null;
     captureFallback = null;
     // The requested body is the editor's save serialization; the room is what
@@ -444,6 +493,7 @@ export function createNativePageCausalAdapter(host: NativePageCausalHost, codec:
     }
     try {
       captureRefusal = null;
+      roomUnreadable = null;
       return {
         content: value,
         recovery: capturePageCausalRecovery(host.session().ydoc, value, {

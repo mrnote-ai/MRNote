@@ -5,6 +5,7 @@
  * Licensed under the GNU AGPL v3 with the additional terms in NOTICE.md.
  */
 import { PythonGameSurface } from "@mrnote/core/web/components/notebook/contents/PythonGameSurface.tsx";
+import { noteDocumentEditable } from "@mrnote/core/web/lib/document-editable.ts";
 import { useDesktopToolchainInstallHint } from "@mrnote/core/web/lib/desktop-code-toolchains.ts";
 import { withoutEscapeClause } from "@mrnote/core/web/lib/touch-copy.ts";
 import { useTouchMode } from "@mrnote/core/web/lib/touch-mode.ts";
@@ -174,6 +175,9 @@ import { selectRelatedCopilotTests, type CopilotTestSource } from "@mrnote/core/
 import { isEditorCopilotSurfaceEnabled } from "@mrnote/core/web/__cut__/mc2523d29ba.ts";
 import CodeRunTimelinePanel from "./CodeRunTimelinePanel";
 import { type CodeLabApi, type CodeLabRunTicket } from "@/components/notebook/contents/code-lab/useCodeLab";
+import { AI_DECK_ENABLED } from "@mrnote/core/web/lib/feature-flags.ts";
+import { aiDeckTitle, isAiDeckSource } from "@mrnote/core/web/__cut__/m602d5764f7.ts";
+import { useAiDeckOpensAsDeck } from "@mrnote/core/web/__cut__/meb581eaf11.ts";
 import {
   CodeRibbonAction,
   CodeRibbonGroup,
@@ -2828,6 +2832,12 @@ export default function CodeWindow({
     useState(0);
   const [workspaceNotebookId, setWorkspaceNotebookId] = useState("");
   const [workspaceCurrentTitle, setWorkspaceCurrentTitle] = useState("");
+  // An AI deck page opens as the deck, never as its source (components/ai-deck/useAiDeckOpensAsDeck); its
+  // 「查看代码」 asks for this window on purpose. Every other page: nothing.
+  const aiDeckOpen = useAiDeckOpensAsDeck({
+    windowId: guestMode ? null : windowId, pageId, notebookId: workspaceNotebookId, source: content, language,
+    actions: windowManagerActions, loaded: hydratedPageId === pageId,
+  });
   const [workspaceCurrentContentVersion, setWorkspaceCurrentContentVersion] =
     useState(0);
   const [hydratedExecutionPageAuthority, setHydratedExecutionPageAuthority] =
@@ -5947,6 +5957,14 @@ export default function CodeWindow({
         (!activeCodePageBufferLease ||
           !activeCodePageBufferLease.isWritable()));
   const codeCopilotReadOnly = codeEditorReadOnly || !codeMayAuthor;
+  // Its file takes input now (lib/document-editable): once per page.
+  const editableNotedForRef = useRef<string | null>(null);
+  const codeEditable = !codeEditorReadOnly && hydratedPageId === pageId;
+  useEffect(() => {
+    if (!codeEditable || editableNotedForRef.current === pageId) return;
+    editableNotedForRef.current = pageId;
+    noteDocumentEditable();
+  }, [codeEditable, pageId]);
   // A Copilot ask made before this window was closed reopens inline, bound
   // to the same file content (stale otherwise).
   const codeCopilotResume = usePendingCopilotResume({
@@ -9110,6 +9128,32 @@ export default function CodeWindow({
     },
   ) => {
     const invocationLanguage = languageRef.current;
+    // An AI deck's source is a page on the mr-deck kit, which the AI window's frame supplies: previewed as plain
+    
+    // window it is, as for a saved AI window below; with no page or desk to open it on, the preview as before.
+    if (AI_DECK_ENABLED && !selection && isAiDeckSource(invocationLanguage, contentRef.current)) {
+      const target = linkedWindow ?? (
+        draftReview || !pageId || !workspaceNotebookId
+          ? null
+          : { pageId, notebookId: workspaceNotebookId }
+      );
+      if (target && windowManagerActions) {
+        const title = aiDeckTitle(contentRef.current) || draftReview?.title || "";
+        windowManagerActions.openWindow({
+          type: "vibe_window",
+          title: title || "AI deck",
+          meta: {
+            pageId: target.pageId,
+            notebookId: target.notebookId,
+            notebook_id: target.notebookId,
+            language: "html",
+            ...(title ? { title } : {}),
+            ...(linkedWindow?.conversationId ? { conversation_id: linkedWindow.conversationId } : {}),
+          },
+        });
+        return;
+      }
+    }
     if (isPreviewLanguage(invocationLanguage)) {
       previewHtmlBuffer();
       return;
@@ -13155,7 +13199,12 @@ export default function CodeWindow({
         case "room_recovery":
           return t("versions.sourceRoomRecovery");
         case "autosave":
+        // an AI window's own saves are recorded as autosaves are (page_version_autosave)
+        case "window_save":
+        case "window_self_save":
           return t("versions.sourceAutosave");
+        case "window_ai":
+          return t("versions.sourceWindowAi");
         default:
           return source;
       }
@@ -13934,6 +13983,11 @@ export default function CodeWindow({
     );
   }
 
+  // with the AI deck in the build a code page is not painted as code until it is known not to be a deck (a deck is
+  // handed to its deck window, useAiDeckOpensAsDeck): a plain loading state, no editor and no "code" words
+  if (aiDeckOpen.covered) {
+    return null;
+  }
   if (
     !guestMode &&
     (autosave.loading || !autosave.page || hydratedPageId !== pageId)

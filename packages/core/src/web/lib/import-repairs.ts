@@ -66,6 +66,11 @@ export const IMPORT_REPAIRS_FOLLOW_READS = 3;
  * before the window saw the last part) and again on each page-saved notice of
  * it, until the report is there, `maxReads` reads are spent or `windowMs` has
  * passed. Answers the function that stops following.
+ *
+ * The same reads serve `onPage` (each page read; true once it needs no more):
+ * the window that missed the room's notice of the first part's rewrite
+ * (reconnecting just then) learns of it from them. A read is also made when
+ * the device comes back online, where such a notice is lost.
  */
 export function followImportRepairs(options: {
   pageId: string;
@@ -74,21 +79,31 @@ export function followImportRepairs(options: {
   savedEvent: string;
   windowMs?: number;
   maxReads?: number;
+  /** The report is known already: the reads are for `onPage` alone. */
+  repairsKnown?: boolean;
+  onPage?: (page: Record<string, unknown>) => boolean;
 }): () => void {
-  const { pageId, read, onRepairs, savedEvent } = options;
+  const { pageId, read, onRepairs, savedEvent, onPage } = options;
   const maxReads = options.maxReads ?? IMPORT_REPAIRS_FOLLOW_READS;
   let stopped = false;
   let reads = 0;
   let reading = false;
   let again = false;
+  let repairsDone = options.repairsKnown === true;
+  let pageDone = !onPage;
   const stop = () => {
     if (stopped) return;
     stopped = true;
     window.clearTimeout(timer);
     window.removeEventListener(savedEvent, onSaved);
+    window.removeEventListener("online", onOnline);
   };
   const readOnce = async () => {
     if (stopped) return;
+    if (repairsDone && pageDone) {
+      stop();
+      return;
+    }
     if (reading) {
       again = true;
       return;
@@ -105,11 +120,15 @@ export function followImportRepairs(options: {
       const record = page as Record<string, unknown>;
       if (record.id !== pageId) return;
       const content = record.content_json;
-      const repairs = readImportRepairs(content && typeof content === "object" ? (content as Record<string, unknown>).importRepairs : null);
+      if (!pageDone && onPage?.(record)) pageDone = true;
+      const repairs = repairsDone
+        ? []
+        : readImportRepairs(content && typeof content === "object" ? (content as Record<string, unknown>).importRepairs : null);
       if (repairs.length) {
-        stop();
+        repairsDone = true;
         onRepairs(repairs, record);
       }
+      if (repairsDone && pageDone) stop();
     } catch {
       // the next notice reads again
     } finally {
@@ -126,8 +145,48 @@ export function followImportRepairs(options: {
     const detail = (event as CustomEvent<{ pageId?: string; allPages?: boolean }>).detail;
     if (detail?.allPages === true || detail?.pageId === pageId) void readOnce();
   };
+  const onOnline = () => {
+    void readOnce();
+  };
   const timer = window.setTimeout(stop, options.windowMs ?? IMPORT_REPAIRS_FOLLOW_MS);
   window.addEventListener(savedEvent, onSaved);
+  window.addEventListener("online", onOnline);
   void readOnce();
   return stop;
+}
+
+/**
+ * The deck's first part (the slides held in the page body) as `read` stores
+ * it moved on from the page as the window holds it (`held`): a later version
+ * whose body slides are not the window's. What the room's part-0 notice
+ * (`deckPartReady` 0) says, for a window that missed it.
+ */
+export function deckFirstPartMovedOn(read: Record<string, unknown>, held: unknown): boolean {
+  if (!held || typeof held !== "object") return false;
+  const mine = held as Record<string, unknown>;
+  if (mine.id !== read.id) return false;
+  const readVersion = read.content_version;
+  const heldVersion = mine.content_version;
+  if (typeof readVersion !== "number" || typeof heldVersion !== "number" || readVersion <= heldVersion) return false;
+  const slidesOf = (page: Record<string, unknown>): unknown => {
+    const content = page.content_json;
+    return content && typeof content === "object" ? (content as Record<string, unknown>).slides : undefined;
+  };
+  const theirs = slidesOf(read);
+  const ours = slidesOf(mine);
+  if (!Array.isArray(theirs) || !Array.isArray(ours)) return false;
+  return !sameJson(theirs, ours);
+}
+
+/** Equal as JSON (an object's keys in any order). */
+function sameJson(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  if (Array.isArray(a) || Array.isArray(b)) {
+    return Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((item, at) => sameJson(item, b[at]));
+  }
+  if (!a || !b || typeof a !== "object" || typeof b !== "object") return false;
+  const left = Object.entries(a as Record<string, unknown>).filter(([, value]) => value !== undefined);
+  const right = b as Record<string, unknown>;
+  if (left.length !== Object.values(right).filter((value) => value !== undefined).length) return false;
+  return left.every(([key, value]) => Object.prototype.hasOwnProperty.call(right, key) && sameJson(value, right[key]));
 }

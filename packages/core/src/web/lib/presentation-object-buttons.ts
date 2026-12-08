@@ -1252,7 +1252,7 @@ export function slideWithoutBlocks<S extends PresentationObjectSlide>(
     ? (ungroupSoleMembers(retained as unknown as GroupableBlock[], touchedGroups) as unknown as typeof retained)
     : retained;
   const nextBlocks = blocksLeftOnSlide(
-    { layout: (slide as { layout?: unknown }).layout },
+    { layout: (slide as { layout?: unknown }).layout, source: (slide as { source?: unknown }).source },
     regrouped,
     makeId,
   );

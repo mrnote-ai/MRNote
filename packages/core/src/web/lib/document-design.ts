@@ -26,6 +26,7 @@
  */
 
 import { documentFontSizePx } from "./document-font-size";
+import { normalizeWordThemeFontToken } from "./word-theme-font-token";
 import {
   OFFICE_COLOR_SCHEMES,
   OFFICE_EFFECT_SCHEMES,
@@ -350,6 +351,29 @@ export function documentDesignFontSet(id: string): OfficeThemeFontSet {
 /** The East Asian face a theme font collection gives Chinese text. */
 function eastAsianFace(collection: OfficeThemeFontCollection): string | null {
   return collection.ea || collection.scripts.Hans || null;
+}
+
+/**
+ * The face a theme font reference names under the design's fonts, as Word
+ * resolves it: the collection's Latin face for Ascii / HAnsi, its East Asian
+ * face (else the Hans script's) for EastAsia, its complex-script face (else
+ * the bidi script's, Arabic unless the document states another) for Bidi.
+ * Null when the theme names none (Word then draws the run's default face).
+ */
+export function documentDesignThemeFontFace(
+  design: DocumentDesign,
+  token: unknown,
+  bidiScript: "Arab" | "Hebr" = "Arab",
+): string | null {
+  const ref = normalizeWordThemeFontToken(token);
+  if (!ref) return null;
+  const collection = documentDesignFonts(design)[ref.startsWith("major") ? "major" : "minor"];
+  const face = ref.endsWith("EastAsia")
+    ? eastAsianFace(collection)
+    : ref.endsWith("Bidi")
+      ? collection.cs || collection.bidi?.[bidiScript] || null
+      : collection.latin;
+  return face?.trim() || null;
 }
 
 /** Word's theme colour names (styles.xml `w:themeColor`) on the twelve slots. */

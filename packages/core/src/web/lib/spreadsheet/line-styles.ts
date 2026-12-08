@@ -198,15 +198,20 @@ export function storedColumnStyles(sheet: object): LineStyleMap | undefined {
  * custom-width A:C, R162-X08 Metadata's C:Z). */
 export function styledColumnEdge(sheet: object): number {
   const lines = expandLineStyleRuns(storedColumnStyles(sheet)) ?? {};
+  const stated = (sheet as { defaultStyle?: unknown }).defaultStyle;
+  const defaultLook = stated && typeof stated === "object" && !Array.isArray(stated) ? stated as Record<string, unknown> : {};
   const styled = new Map<number, LineStyle>();
   for (const key in lines) {
     const style = lines[key];
     const col = Number(key);
     // A style stating only the default bottom alignment is no format of the
     // column's own (LibreOffice's xf 0 laid over L:AMJ, R516-X36; the server's
-    // styled_column_edge).
+    // styled_column_edge). Nor is one stating only what xf 0 itself shows
+    // (the sheet's defaultStyle): WPS's xf 0 centred vertically over A:AMJ,
+    // R549-X05's A1 title prints its tail on page 2 in Windows Excel.
     const ownFormat = style && typeof style === "object"
-      && Object.entries(style).some(([name, value]) => !(name === "verticalAlign" && value === "bottom"));
+      && Object.entries(style).some(([name, value]) => !(name === "verticalAlign" && value === "bottom")
+        && !(name in defaultLook && defaultLook[name] === value));
     if (ownFormat && Number.isInteger(col) && col >= 0 && col < MAX_COLUMN_LINE_STYLES) styled.set(col, style);
   }
   const { columnWidths, columnWidthRuns } = sheet as { columnWidths?: unknown; columnWidthRuns?: unknown };

@@ -251,3 +251,74 @@ export function smartArtFitFloor(blocks: readonly PresentationBlock[]): number {
   }
   return largest > SMALLEST_FITTED_PX ? Math.max(0.01, SMALLEST_FITTED_PX / largest) : 1;
 }
+
+/**
+ * Whether a block is the member a deck graphic states its frame with: an unpainted rectangle with no words that
+ * belongs to no item (the engine's first member; `office-smartart/design-model`'s `isSmartArtFrameMember`, read the
+ * same way here without loading the model). It draws nothing; it holds the graphic's frame.
+ */
+function isFrameBlock(block: unknown): boolean {
+  if (!block || typeof block !== "object") return false;
+  const record = block as Record<string, unknown>;
+  return (
+    record.type === "shape" &&
+    record.shape === "rectangle" &&
+    record.fill === "none" &&
+    record.stroke === "none" &&
+    (record.smartArtRole === undefined || record.smartArtRole === "connector") &&
+    record.smartArtItemId === undefined &&
+    record.smartArtCustom === undefined &&
+    (typeof record.text !== "string" || record.text === "")
+  );
+}
+
+/** A deck graphic's frame member (its first member, when it is one), or null. */
+export function smartArtFrameMember(board: { get(id: string): BoardElement | undefined; order(): readonly string[] }, groupId: string): BoardElement | null {
+  const first = smartArtMembers(board, groupId)[0];
+  return first && isFrameBlock(first.data.block) ? first : null;
+}
+
+
+
+
+
+
+
+export function isSmartArtFrameElement(board: { get(id: string): BoardElement | undefined; order(): readonly string[] }, element: BoardElement | undefined): boolean {
+  if (!element || element.kind !== "block" || !element.group_id) return false;
+  const group = board.get(element.group_id);
+  if (!group || group.kind !== "group" || !group.data.smartart) return false;
+  return smartArtFrameMember(board, group.id)?.id === element.id;
+}
+
+
+
+
+
+
+export function smartArtFrameRepairOps(board: { get(id: string): BoardElement | undefined; order(): readonly string[] }, groupId: string): BoardOp[] {
+  const group = board.get(groupId);
+  const frame = group ? smartArtFrameMember(board, groupId) : null;
+  if (!group || !frame) return [];
+  const shapes = smartArtMembers(board, groupId).filter((member) => {
+    const role = (member.data.block as { smartArtRole?: unknown } | undefined)?.smartArtRole;
+    return member.id !== frame.id && (role === "node" || role === "label");
+  });
+  if (!shapes.length) return [];
+  const [fx, fy, fw, fh] = frame.xywh;
+  const held = shapes.every(({ xywh: [x, y, w, h] }) => {
+    const cx = x + w / 2;
+    const cy = y + h / 2;
+    return cx >= fx - 1 && cx <= fx + fw + 1 && cy >= fy - 1 && cy <= fy + fh + 1;
+  });
+  if (held) return [];
+  const left = Math.min(...shapes.map((member) => member.xywh[0]));
+  const top = Math.min(...shapes.map((member) => member.xywh[1]));
+  const right = Math.max(...shapes.map((member) => member.xywh[0] + member.xywh[2]));
+  const bottom = Math.max(...shapes.map((member) => member.xywh[1] + member.xywh[3]));
+  const box: XYWH = [left, top, Math.max(1, right - left), Math.max(1, bottom - top)];
+  return [
+    { op: "patch", id: frame.id, set: { xywh: box } },
+    ...(box.some((value, index) => value !== group.xywh[index]) ? [{ op: "patch" as const, id: groupId, set: { xywh: box } }] : []),
+  ];
+}

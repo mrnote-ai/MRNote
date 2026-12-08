@@ -18,6 +18,7 @@
  */
 
 import { OfficeHomeSplitLayout, OfficeHomeCommand, OfficeHomeMenuTrigger } from "@mrnote/core/web/components/office-ribbon/OfficeHomeRibbon.tsx";
+import { OfficeRibbonGroup } from "@mrnote/core/web/components/office-ribbon/OfficeRibbonChassis.tsx";
 import presentationChrome from "@mrnote/core/web/lib/presentation/presentation-window-shell.module.css";
 import {
   IconNewSlide,
@@ -272,13 +273,10 @@ export function PresentationInsertRibbonTab({ ctl }: { ctl: PresentationInsertRi
                         Links | Comments | Text | Symbols | Media. Zoom,
                         3D Models, Object and Equation are not offered: none
                         has a read/write path yet (see the PN5 report). */}
-                    <div
-                      className="note-editor-office-toolbar__group"
-                      data-ribbon="insert"
-                      data-ribbon-label={t("presentation.home.slidesGroup")}
-                      role="group"
-                      aria-label={t("presentation.home.slidesGroup")}
-                      data-testid="presentation-ribbon-insert-slides-group"
+                    <OfficeRibbonGroup
+                      ribbon="insert"
+                      label={t("presentation.home.slidesGroup")}
+                      testId="presentation-ribbon-insert-slides-group"
                     >
                       <div className="note-editor-ribbon-hstack">
                         <OfficeHomeSplitLayout
@@ -374,15 +372,12 @@ export function PresentationInsertRibbonTab({ ctl }: { ctl: PresentationInsertRi
                           }
                         />
                       </div>
-                    </div>
+                    </OfficeRibbonGroup>
 
-                    <div
-                      className="note-editor-office-toolbar__group"
-                      data-ribbon="insert"
-                      data-ribbon-label={t("toolbar.ribbonInsertTable")}
-                      role="group"
-                      aria-label={t("toolbar.ribbonInsertTable")}
-                      data-testid="presentation-ribbon-insert-tables-group"
+                    <OfficeRibbonGroup
+                      ribbon="insert"
+                      label={t("toolbar.ribbonInsertTable")}
+                      testId="presentation-ribbon-insert-tables-group"
                     >
                       <div className="note-editor-ribbon-hstack">
                         <PresentationTableInsertPicker
@@ -392,15 +387,12 @@ export function PresentationInsertRibbonTab({ ctl }: { ctl: PresentationInsertRi
                           onDrawTable={() => toggleTableBorderPen("draw")}
                         />
                       </div>
-                    </div>
+                    </OfficeRibbonGroup>
 
-                    <div
-                      className="note-editor-office-toolbar__group"
-                      data-ribbon="insert"
-                      data-ribbon-label={t("presentation.insert.imagesGroup")}
-                      role="group"
-                      aria-label={t("presentation.insert.imagesGroup")}
-                      data-testid="presentation-ribbon-insert-images-group"
+                    <OfficeRibbonGroup
+                      ribbon="insert"
+                      label={t("presentation.insert.imagesGroup")}
+                      testId="presentation-ribbon-insert-images-group"
                     >
                       <div className="note-editor-ribbon-hstack">
                         <DropdownMenu>
@@ -537,15 +529,12 @@ export function PresentationInsertRibbonTab({ ctl }: { ctl: PresentationInsertRi
                           </DropdownMenuContent>
                         </DropdownMenu>
                       </div>
-                    </div>
+                    </OfficeRibbonGroup>
 
-                    <div
-                      className="note-editor-office-toolbar__group"
-                      data-ribbon="insert"
-                      data-ribbon-label={t("presentation.insert.cameo")}
-                      role="group"
-                      aria-label={t("presentation.insert.cameo")}
-                      data-testid="presentation-ribbon-insert-cameo-group"
+                    <OfficeRibbonGroup
+                      ribbon="insert"
+                      label={t("presentation.insert.cameo")}
+                      testId="presentation-ribbon-insert-cameo-group"
                     >
                       <div className="note-editor-ribbon-hstack">
                         <OfficeHomeCommand
@@ -562,17 +551,14 @@ export function PresentationInsertRibbonTab({ ctl }: { ctl: PresentationInsertRi
                           testId="presentation-ribbon-insert-cameo"
                         />
                       </div>
-                    </div>
+                    </OfficeRibbonGroup>
 
-                    <div
-                      className="note-editor-office-toolbar__group"
-                      data-ribbon="insert"
-                      data-ribbon-label={t(
+                    <OfficeRibbonGroup
+                      ribbon="insert"
+                      label={t(
                         "toolbar.ribbonInsertIllustrations",
                       )}
-                      role="group"
-                      aria-label={t("toolbar.ribbonInsertIllustrations")}
-                      data-testid="presentation-ribbon-insert-illustrations-group"
+                      testId="presentation-ribbon-insert-illustrations-group"
                     >
                       <div className="note-editor-ribbon-hstack">
                         <DropdownMenu>
@@ -831,15 +817,12 @@ export function PresentationInsertRibbonTab({ ctl }: { ctl: PresentationInsertRi
                           />
                         ) : null}
                       </div>
-                    </div>
+                    </OfficeRibbonGroup>
 
-                    <div
-                      className="note-editor-office-toolbar__group"
-                      data-ribbon="insert"
-                      data-ribbon-label={t("toolbar.ribbonInsertLinks")}
-                      role="group"
-                      aria-label={t("toolbar.ribbonInsertLinks")}
-                      data-testid="presentation-ribbon-insert-link-group"
+                    <OfficeRibbonGroup
+                      ribbon="insert"
+                      label={t("toolbar.ribbonInsertLinks")}
+                      testId="presentation-ribbon-insert-link-group"
                     >
                       <div className="note-editor-ribbon-hstack">
                         <OfficeHomeCommand
@@ -882,15 +865,12 @@ export function PresentationInsertRibbonTab({ ctl }: { ctl: PresentationInsertRi
                           testId="presentation-ribbon-insert-action"
                         />
                       </div>
-                    </div>
+                    </OfficeRibbonGroup>
 
-                    <div
-                      className="note-editor-office-toolbar__group"
-                      data-ribbon="insert"
-                      data-ribbon-label={t("toolbar.ribbonInsertComment")}
-                      role="group"
-                      aria-label={t("toolbar.ribbonInsertComment")}
-                      data-testid="presentation-ribbon-insert-comment-group"
+                    <OfficeRibbonGroup
+                      ribbon="insert"
+                      label={t("toolbar.ribbonInsertComment")}
+                      testId="presentation-ribbon-insert-comment-group"
                     >
                       <div className="note-editor-ribbon-hstack">
                         <OfficeHomeCommand
@@ -908,15 +888,12 @@ export function PresentationInsertRibbonTab({ ctl }: { ctl: PresentationInsertRi
                           testId="presentation-ribbon-insert-comment"
                         />
                       </div>
-                    </div>
+                    </OfficeRibbonGroup>
 
-                    <div
-                      className="note-editor-office-toolbar__group"
-                      data-ribbon="insert"
-                      data-ribbon-label={t("toolbar.ribbonInsertText")}
-                      role="group"
-                      aria-label={t("toolbar.ribbonInsertText")}
-                      data-testid="presentation-ribbon-insert-text-group"
+                    <OfficeRibbonGroup
+                      ribbon="insert"
+                      label={t("toolbar.ribbonInsertText")}
+                      testId="presentation-ribbon-insert-text-group"
                     >
                       <div className="note-editor-ribbon-hstack">
                         <OfficeHomeSplitLayout
@@ -1086,15 +1063,12 @@ export function PresentationInsertRibbonTab({ ctl }: { ctl: PresentationInsertRi
                           testId="presentation-ribbon-insert-object"
                         />
                       </div>
-                    </div>
+                    </OfficeRibbonGroup>
 
-                    <div
-                      className="note-editor-office-toolbar__group"
-                      data-ribbon="insert"
-                      data-ribbon-label={t("toolbar.ribbonInsertSymbols")}
-                      role="group"
-                      aria-label={t("toolbar.ribbonInsertSymbols")}
-                      data-testid="presentation-ribbon-insert-symbols-group"
+                    <OfficeRibbonGroup
+                      ribbon="insert"
+                      label={t("toolbar.ribbonInsertSymbols")}
+                      testId="presentation-ribbon-insert-symbols-group"
                     >
                       <div className="note-editor-ribbon-hstack">
                         <PresentationEquationInsertButton
@@ -1126,15 +1100,12 @@ export function PresentationInsertRibbonTab({ ctl }: { ctl: PresentationInsertRi
                           testId="presentation-ribbon-insert-symbol"
                         />
                       </div>
-                    </div>
+                    </OfficeRibbonGroup>
 
-                    <div
-                      className="note-editor-office-toolbar__group"
-                      data-ribbon="insert"
-                      data-ribbon-label={t("presentation.insert.mediaGroup")}
-                      role="group"
-                      aria-label={t("presentation.insert.mediaGroup")}
-                      data-testid="presentation-ribbon-insert-media-group"
+                    <OfficeRibbonGroup
+                      ribbon="insert"
+                      label={t("presentation.insert.mediaGroup")}
+                      testId="presentation-ribbon-insert-media-group"
                     >
                       <div className="note-editor-ribbon-hstack">
                         <DropdownMenu>
@@ -1238,7 +1209,7 @@ export function PresentationInsertRibbonTab({ ctl }: { ctl: PresentationInsertRi
                           </DropdownMenuContent>
                         </DropdownMenu>
                       </div>
-                    </div>
+                    </OfficeRibbonGroup>
                   </>
   );
 }

@@ -40,6 +40,29 @@ export default function PublicWindowLinkButton({ pageId, notebookId, instance }:
 }) {
   const t = useTranslations("console-notebooks");
   const [open, setOpen] = useState(false);
+  const label = t("mrnoteWorkspace.publish.title");
+  return (
+    <>
+      <button type="button" className="wm-titlebar-btn" disabled={!instance} aria-label={label} title={label}
+        onClick={() => setOpen(true)} data-testid="vibe-window-public-link">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
+          <circle cx="12" cy="12" r="9" /><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18" />
+        </svg>
+      </button>
+      {open ? <PublicWindowLinkDialog pageId={pageId} notebookId={notebookId} instance={instance} onClose={() => setOpen(false)} /> : null}
+    </>
+  );
+}
+
+/** The 「生成公开链接」 sheet itself, for a window that offers it from elsewhere than its own button (an AI deck's
+ * 「更多」 menu). Mounted while open; `onClose` when the person closes it. */
+export function PublicWindowLinkDialog({ pageId, notebookId, instance, onClose }: {
+  readonly pageId: string;
+  readonly notebookId: string | null;
+  readonly instance: WindowInstance | null;
+  readonly onClose: () => void;
+}) {
+  const t = useTranslations("console-notebooks");
   const [code, setCode] = useState<string | null>(null);
   const [visitorAi, setVisitorAi] = useState(false);
   const [cap, setCap] = useState(DEFAULT_CAP);
@@ -81,15 +104,7 @@ export default function PublicWindowLinkButton({ pageId, notebookId, instance }:
   };
 
   return (
-    <>
-      <button type="button" className="wm-titlebar-btn" disabled={!instance} aria-label={label} title={label}
-        onClick={() => setOpen(true)} data-testid="vibe-window-public-link">
-        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
-          <circle cx="12" cy="12" r="9" /><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18" />
-        </svg>
-      </button>
-      {open ? (
-        <Dialog open onOpenChange={(next) => !next && setOpen(false)}>
+        <Dialog open onOpenChange={(next) => !next && onClose()}>
           <DialogContent data-testid="vibe-window-public-link-sheet">
             <DialogHeader>
               <DialogTitle>{label}</DialogTitle>
@@ -126,7 +141,5 @@ export default function PublicWindowLinkButton({ pageId, notebookId, instance }:
             </div>
           </DialogContent>
         </Dialog>
-      ) : null}
-    </>
   );
 }

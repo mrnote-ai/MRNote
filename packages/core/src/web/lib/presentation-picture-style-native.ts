@@ -17,6 +17,7 @@ import {
   normalizeImageBorderStyle,
   normalizeImageBorderWidth,
 } from "./presentation-image-effects";
+import { isPresentationOleObjectPreview } from "./presentation-picture-effects";
 import type { PresentationImageBlock } from "../components/console/editor/native-document/documentCommands";
 
 // The recipes and their path geometry are Office's, shared by every editor.
@@ -94,6 +95,8 @@ export function canApplyNativePictureStyle(
   block: PresentationImageBlock,
 ): boolean {
   if (block.officeGraphicKind === "svg") return false;
+  // An OLE object's preview: its frame is all the page writes.
+  if (isPresentationOleObjectPreview(block)) return false;
   const source = block.source as Record<string, unknown> | undefined;
   if (!source || (!source.slideId && !source.slidePart)) return true;
   return source.pictureStyleDisposition === "editable";

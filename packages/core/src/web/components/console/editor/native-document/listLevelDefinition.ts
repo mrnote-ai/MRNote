@@ -539,6 +539,13 @@ export function listDefinitionsEqual(
  * deeper level whose "restart after" is at or below L. Levels above an item
  * that never had one of their own read their start value, as Word draws them.
  */
+/** `globalThis.__docsListUnseenLevelsCountOff = true`: a level above an
+ * item that had no item of its own is shown at its start and not counted
+ * (the next item there reads its start again), as before (A/B). */
+function unseenLevelsCountOff(): boolean {
+  return (globalThis as { __docsListUnseenLevelsCountOff?: boolean }).__docsListUnseenLevelsCountOff === true;
+}
+
 export class ListCounterState {
   private readonly counters: Array<number | undefined> = new Array(
     LIST_DEFINITION_LEVELS,
@@ -592,6 +599,15 @@ export class ListCounterState {
     const startOf = (index: number) => definition?.levels[index].start ?? 1;
     const current = this.counters[safe];
     this.counters[safe] = current === undefined ? startOf(safe) : current + 1;
+    // A level above with no item of its own yet shows its start, and Word
+    // counts that as its count: the next item there reads one on ("2.1" ..
+    // "2.6" under no "2", then the level-0 item "3"; office-truth
+    // rr50-listcont C1, C6). `__docsListUnseenLevelsCountOff`: as before.
+    if (!unseenLevelsCountOff()) {
+      for (let above = 0; above < safe; above += 1) {
+        if (this.counters[above] === undefined) this.counters[above] = startOf(above);
+      }
+    }
     for (let deeper = safe + 1; deeper < LIST_DEFINITION_LEVELS; deeper += 1) {
       const restartAfter =
         definition?.levels[deeper].restartAfter ?? defaultRestartAfter(deeper);

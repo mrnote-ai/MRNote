@@ -120,6 +120,8 @@ const COPY_SOURCE_KEYS = [
   "nativeTextThemeSlots", "nativeTextThemeTokens", "nativeShapeConversion", "nativeStrokeDisposition",
   "nativeInheritedGeometryElement", "nativeKerning", "nativeLineBox", "nativeAutofitReceipt",
   "nativeShapeStyleReceipt",
+  // The outline ladder its bulleted rows hang on (PPT-D005): without it a copy drew the editor's half-inch ladder.
+  "nativeListIndents",
 ] as const;
 
 export function pageCopySource(

@@ -1776,6 +1776,28 @@ export function chartWithoutSeries(attrs: ChartBlockAttrsV2, seriesIndex: number
   return validateChartBlockAttrsV2(next).valid ? next : null;
 }
 
+
+
+
+
+
+
+
+
+
+
+function chartWithLayoutShowing(
+  attrs: ChartBlockAttrsV2,
+  key: "title" | "axisTitleX" | "axisTitleY",
+  shown: boolean,
+): ChartBlockAttrsV2 {
+  const layout = attrs.format?.layout;
+  if (!layout || typeof layout !== "object" || Array.isArray(layout)) return attrs;
+  const record = layout as unknown as Record<string, unknown>;
+  if (!(key in record) || record[key] === shown) return attrs;
+  return { ...attrs, format: { ...attrs.format, layout: { ...record, [key]: shown } as unknown as typeof layout } };
+}
+
 export function chartWithElementIntent(
   attrs: ChartBlockAttrsV2,
   intent: ChartElementIntent,
@@ -1806,7 +1828,8 @@ function chartWithElementIntentAlone(
         next.format = Object.keys(format).length ? format : undefined;
         if (!next.format) delete next.format;
       }
-      return validateChartBlockAttrsV2(next).valid ? next : null;
+      const titled = chartWithLayoutShowing(next, "title", Boolean(next.title));
+      return validateChartBlockAttrsV2(titled).valid ? titled : null;
     }
     case "axisTitle": {
       if (intent.axis === "z") {
@@ -1826,7 +1849,8 @@ function chartWithElementIntentAlone(
       const next: ChartBlockAttrsV2 = { ...attrs };
       if (intent.on) next[key] = clampChartText(intent.text.trim());
       else delete next[key];
-      return validateChartBlockAttrsV2(next).valid ? next : null;
+      const titled = chartWithLayoutShowing(next, key, intent.on);
+      return validateChartBlockAttrsV2(titled).valid ? titled : null;
     }
     case "axis":
       return chartWithAxis(attrs, intent.axis, intent.on);

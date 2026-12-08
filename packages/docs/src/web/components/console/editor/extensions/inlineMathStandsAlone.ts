@@ -7,6 +7,8 @@ import type { Node as ProseMirrorNode, ResolvedPos } from "@tiptap/pm/model";
 import { Plugin, PluginKey, type EditorState, type Transaction } from "@tiptap/pm/state";
 import { Decoration, DecorationSet } from "@tiptap/pm/view";
 
+import { oleMathBoxOf } from "@mrnote/core/web/components/console/editor/extensions/wordMathMetrics.ts";
+
 
 
 
@@ -30,6 +32,26 @@ const MARKERS = new Set(["bookmarkPoint", "sourcePageBreak"]);
 export const INLINE_MATH_ALONE_ATTR = "data-math-alone";
 const LIST_ITEMS = new Set(["listItem", "taskItem"]);
 
+/**
+ * An equation OBJECT (Equation Editor 3.0 / MathType, `w:object` with an
+ * `o:OLEObject`) is no Word equation: Word draws it as the inline picture of
+ * its preview, the size its `v:shape` states, on the line of the paragraph it
+ * stands in -- alone in that paragraph or not; only `m:oMath` turns display
+ * when it is all its paragraph holds. Read as a lone display equation, the
+ * object lost its box: corpus R548-D61's table header cell holds one
+ * Equation.3 "x̄" (11.25 x 12.75 pt, lowered 3 pt), which Word sets in a
+ * 12.9 pt row; drawn in display style it stood 15.2 pt and the row 15.7 pt,
+ * 2.8 pt that, with the page's other rows, left page 7's last line for page 8
+ * and the document a page longer than Word's.
+ * The object keeps its box while its formula is the one it was read with
+ * (`oleMathBoxOf`); edited, it is an equation like any other.
+ * `window.__docsOleLoneEquationInlineOff = true` reads it as before (A/B).
+ */
+function equationObjectStaysInline(child: ProseMirrorNode): boolean {
+  if (typeof window !== "undefined" && (window as Window & { __docsOleLoneEquationInlineOff?: boolean }).__docsOleLoneEquationInlineOff === true) return false;
+  return oleMathBoxOf(child.attrs.oleBox, String(child.attrs.latex ?? "")) !== null;
+}
+
 /** Whether the textblock `parent`, the node at depth `depth` of `$pos`, holds
  * one inline equation and nothing else that is content, outside a list. */
 export function textblockHoldsLoneEquation(parent: ProseMirrorNode, $pos: ResolvedPos, depth: number): boolean {
@@ -37,8 +59,10 @@ export function textblockHoldsLoneEquation(parent: ProseMirrorNode, $pos: Resolv
   let equations = 0;
   for (let i = 0; i < parent.childCount; i += 1) {
     const child = parent.child(i);
-    if (child.type.name === "inlineMath") equations += 1;
-    else if (!MARKERS.has(child.type.name)) return false;
+    if (child.type.name === "inlineMath") {
+      if (equationObjectStaysInline(child)) return false;
+      equations += 1;
+    } else if (!MARKERS.has(child.type.name)) return false;
   }
   if (equations !== 1 || parent.attrs.listKind) return false;
   return !(depth > 0 && LIST_ITEMS.has($pos.node(depth - 1).type.name));

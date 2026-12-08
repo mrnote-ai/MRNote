@@ -36,6 +36,15 @@ let lastHome: PictureHome | null = null;
 /** Drawers of a token no page read so far named, told when a page is read. */
 const waiting = new Set<() => void>();
 
+/**
+ * Pictures this tab holds a stand-in for until they are stored beside the page
+ * (lib/document-picture-objects-upload): a `data:` picture longer than a
+ * saved page may hold is named by a small placeholder of its own, and this tab
+ * draws the picture itself in its place. Keyed by the placeholder's `src`.
+ */
+const pendingPictures = new Map<string, string>();
+const PENDING_PICTURES_LIMIT = 64;
+
 function visit(node: unknown, found: Set<string>, depth: number): void {
   if (depth > 200 || !node || typeof node !== "object") return;
   if (Array.isArray(node)) {
@@ -135,14 +144,32 @@ export function drawDocumentPicture(img: HTMLImageElement, src: unknown): () => 
  */
 export function documentPictureDisplaySrc(src: unknown): string {
   const value = typeof src === "string" ? src : "";
+  const pending = pendingPictures.get(value);
+  if (pending !== undefined) return pending;
   const sha = pictureObjectTokenSha(value);
   if (!sha) return value;
   const home = homes.get(sha) ?? lastHome;
   return home ? pagePictureUrl(home.pageId, sha, home.workspaceId) : "";
 }
 
+/** Draw `original` wherever the page names `placeholder`, in this tab. */
+export function notePendingDocumentPicture(placeholder: string, original: string): void {
+  pendingPictures.delete(placeholder);
+  if (pendingPictures.size >= PENDING_PICTURES_LIMIT) {
+    const oldest = pendingPictures.keys().next().value;
+    if (oldest !== undefined) pendingPictures.delete(oldest);
+  }
+  pendingPictures.set(placeholder, original);
+}
+
+/** The picture a placeholder stands for in this tab, or null. */
+export function pendingDocumentPictureData(src: unknown): string | null {
+  return typeof src === "string" ? pendingPictures.get(src) ?? null : null;
+}
+
 /** Test seam: forget every registered page. */
 export function resetDocumentPictureReferencesForTests(): void {
+  pendingPictures.clear();
   homes.clear();
   lastHome = null;
   waiting.clear();

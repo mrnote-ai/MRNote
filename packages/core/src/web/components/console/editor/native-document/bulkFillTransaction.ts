@@ -46,3 +46,28 @@ export function mappedThroughBulkFill<T extends object>(set: T): T {
 export function rebuildsAfterFill(set: object): boolean {
   return mappedThroughFill.has(set);
 }
+
+
+
+
+
+
+
+
+
+
+
+
+export const BULK_FILL_REBUILD_META = "pagedBulkFillRebuild";
+export type BulkFillRebuilder = "tableBorders" | "documentFormatting" | "listDefinitionMarkers" | "kerning";
+export const BULK_FILL_REBUILDERS: readonly BulkFillRebuilder[] = ["tableBorders", "documentFormatting", "listDefinitionMarkers", "kerning"];
+
+export function bulkFillRebuildAsked(transaction: { getMeta(key: string): unknown }, who: BulkFillRebuilder): boolean {
+  return transaction.getMeta(BULK_FILL_REBUILD_META) === who;
+}
+
+/** `window.__docsBulkFillRebuildSplitOff = true`: a later part's last task
+ * carries no fill meta and every such set is built in it, as before. */
+export function bulkFillRebuildSplitOff(): boolean {
+  return typeof window !== "undefined" && (window as Window & { __docsBulkFillRebuildSplitOff?: boolean }).__docsBulkFillRebuildSplitOff === true;
+}

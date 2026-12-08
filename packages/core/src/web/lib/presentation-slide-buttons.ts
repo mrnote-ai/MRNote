@@ -374,7 +374,16 @@ export function presentationSlideNativeLayoutReceipt(slide: PresentationButtonSl
 
 export function presentationSlideLayoutCommandsAreWritable(
   slide: PresentationButtonSlide | undefined,
+  /** The deck's slides: a slide New Slide made, not yet in the file, takes
+   * another layout only where a package slide vouches for the deck's layouts
+   * (`pendingNativeSlideWithLayout`); otherwise Layout is greyed out, as for
+   * any slide that cannot take one. */
+  slides?: readonly PresentationButtonSlide[],
 ): boolean {
+  const insertion = parseNativeSlideInsertionReceipt(asRecord(slide?.source)?.nativeSlideInsertion);
+  if (slide && insertion?.kind === "new" && slides) {
+    return presentationNewSlideVouchingSlide(slides, slide) !== undefined;
+  }
   if (!presentationSlideHasNativePptxSource(slide)) return true;
   const receipt = presentationSlideNativeLayoutReceipt(slide);
   if (!receipt) return false;
@@ -510,6 +519,117 @@ export function slidesWithNewSlideFromLayout<S extends PresentationButtonSlide>(
   };
 }
 
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+/** A block's words: what a placeholder carries onto another layout. */
+const CARRIED_WORD_KEYS = ["text", "runs"] as const;
+
+/**
+ * ``fresh`` (the new layout's placeholders, empty) with what ``held`` holds
+ * carried over, as PowerPoint's Layout moves a slide's content: each
+ * placeholder's words into the next fresh placeholder of the same kind; the
+ * words of one with no such place stay where they stood as a text box of
+ * their own; an empty placeholder with no place goes; any other object stays
+ * as it is, after the placeholders.
+ */
+function carriedOntoLayout(
+  held: readonly unknown[],
+  fresh: readonly Record<string, unknown>[],
+): Record<string, unknown>[] {
+  const out = fresh.map((block) => ({ ...block }));
+  const used = new Set<number>();
+  const kept: Record<string, unknown>[] = [];
+  for (const raw of held) {
+    const block = asRecord(raw);
+    if (!block) continue;
+    if (!block.placeholder) {
+      kept.push(block);
+      continue;
+    }
+    const words = String(block.text ?? "").trim() !== "";
+    const at = out.findIndex((candidate, index) => !used.has(index) && candidate.placeholder === block.placeholder);
+    if (at >= 0) {
+      used.add(at);
+      if (!words) continue;
+      const target = out[at];
+      for (const key of CARRIED_WORD_KEYS) {
+        if (block[key] !== undefined) target[key] = block[key];
+      }
+      if (Array.isArray(block.paragraphs)) {
+        // The rows keep their words, level and own formats; the marker is the
+        // new place's (its prompt row says what its rows inherit).
+        const prompt = Array.isArray(target.paragraphs) ? asRecord(target.paragraphs[0]) : null;
+        const bullet = prompt?.bullet ?? "none";
+        target.paragraphs = block.paragraphs.map((row) => {
+          const rest: Record<string, unknown> = { ...(asRecord(row) ?? {}) };
+          delete rest.bulletChar;
+          delete rest.numberFormat;
+          return { ...rest, bullet };
+        });
+      } else {
+        delete target.paragraphs;
+      }
+      continue;
+    }
+    if (!words) continue;
+    // No place of its kind: the words stay where they stood, a text box of their own.
+    const box: Record<string, unknown> = { ...block, type: "text", kind: "textbox" };
+    delete box.placeholder;
+    delete box.role;
+    kept.push(box);
+  }
+  return [...out, ...kept];
+}
+
+export function pendingNativeSlideWithLayout<S extends PresentationButtonSlide>(
+  liveSlide: S,
+  layoutValue: string,
+  deck: { readonly slides: readonly S[]; readonly makeId: () => string } | undefined,
+  masters?: readonly SlideMaster[],
+): S | null | undefined {
+  const insertion = parseNativeSlideInsertionReceipt(asRecord(liveSlide.source)?.nativeSlideInsertion);
+  if (!insertion || insertion.kind !== "new") return undefined;
+  if (!deck) return null;
+  const blocks = Array.isArray(liveSlide.blocks) ? liveSlide.blocks : [];
+  const vouching = presentationNewSlideVouchingSlide(deck.slides, liveSlide);
+  const receipt = vouching ? presentationSlideNativeLayoutReceipt(vouching) : null;
+  if (!vouching || !receipt) return null;
+  const target = nativeLayoutCatalogEntryForValue(receipt, layoutValue);
+  if (!target) return null;
+  if (target.layoutPart === insertion.layoutPart) return liveSlide;
+  const nextReceipt = createNativeSlideInsertionReceipt(vouching, liveSlide.id, "new", layoutValue);
+  const nextBlocks = nativeLayoutInsertionBlocks(
+    vouching, layoutValue, deck.makeId, masters as unknown as NativeLayoutCatalogMasters | undefined,
+  );
+  if (!nextReceipt || nextBlocks === null) return null;
+  const layout = nativeLayoutModelLayoutId(target);
+  const next = {
+    ...liveSlide,
+    blocks: carriedOntoLayout(blocks, nextBlocks as unknown as Record<string, unknown>[]) as unknown as PresentationBlock[],
+    layoutId: nextReceipt.layoutPart,
+    masterId: nextReceipt.masterPart,
+    source: { ...asRecord(liveSlide.source), nativeSlideInsertion: nextReceipt },
+  } as unknown as S & { layout?: string };
+  // As New Slide states it: Blank with no placeholder says it is on Blank.
+  if (layout !== DEFAULT_LAYOUT_ID || next.blocks.length === 0) next.layout = layout;
+  else delete next.layout;
+  return next;
+}
+
 /**
  * Layout: the slide re-poured into `layoutValue`. An imported slide takes the
  * native layout through its layout-cascade receipt, or is refused (null); a
@@ -522,7 +642,13 @@ export function slideWithLayout<S extends PresentationButtonSlide>(
   /** The deck's masters, with the layout cards drawn so far: an imported
    * slide takes its new layout's graphics from them (`slideWithNativeLayoutGraphics`). */
   masters?: readonly SlideMaster[],
+  /** The deck's slides and an id maker: a slide New Slide made on an imported
+   * deck, not yet in its file, is made again on the new layout
+   * (`pendingNativeSlideWithLayout`). */
+  deck?: { readonly slides: readonly S[]; readonly makeId: () => string },
 ): S | null {
+  const pending = pendingNativeSlideWithLayout(liveSlide, layoutValue, deck, masters);
+  if (pending !== undefined) return pending;
   const liveSource = asRecord(liveSlide.source);
   const rawLayoutCascade = liveSource?.layoutCascade;
   const layoutCascade = parseNativeLayoutCascadeReceipt(rawLayoutCascade);

@@ -178,6 +178,7 @@ import {
   prelaunchEnabled,
 } from "./prelaunch";
 import { backgroundRestartAllowed, backgroundRestartArgs, noteReopenInBackground, takeReopenInBackground } from "./prelaunch-agent";
+import { EDITOR_HOST_ARG, EditorHostKeepAlive, isEditorHostLink, launchedForEditorHost } from "./editor-host-launch";
 import { destroyTray, keepInTrayOnClose, relabelTray, setKeepInTrayOnClose, showTray, trayAvailable } from "./tray";
 import { markQuitCancelled, markQuitUnderWay, quitUnderWay } from "../quit-state";
 import { LeavePrompts } from "../leave-prompt";
@@ -340,10 +341,46 @@ function appTrayActions(): Parameters<typeof showTray>[0] {
   };
 }
 
-/** Started at login to be ready in the background (./prelaunch.ts), with
- * nothing to open: the services only, no window until the app is opened. */
+/** Started at login to be ready in the background (./prelaunch.ts), or by
+ * an editor host's link (./editor-host-launch.ts), with nothing to open: the
+ * services only, no window until the app is opened. */
 function startedInBackground(): boolean {
-  return (launchedInBackground() || reopenedInBackground) && !pendingAtLaunch.length && !linksAtLaunch.length;
+  return (
+    ((launchedInBackground() || reopenedInBackground) && !pendingAtLaunch.length && !linksAtLaunch.length) ||
+    startedForEditorHost()
+  );
+}
+
+/** Started by an editor host's link alone (MR Office's Obsidian plugin): in
+ * the background, and it quits a while after the plugin stops using it,
+ * unless the person opens a window meanwhile (./editor-host-launch.ts). */
+function startedForEditorHost(): boolean {
+  return launchedForEditorHost({ argv: process.argv, links: linksAtLaunch, documents: pendingAtLaunch, scheme: CLASSIC_PROTOCOL });
+}
+
+/** What the editor hosts last said of their views (logged as it changes). */
+let editorHostViewsOpen = -1;
+const editorHostKeepAlive = new EditorHostKeepAlive({
+  // Unpackaged runs (the plugin's end-to-end checks) may wait less.
+  idleMs: !app.isPackaged ? Number(process.env.MRAI_CLASSIC_EDITOR_HOST_IDLE_MS) || undefined : undefined,
+});
+/** How often an app started for editor hosts looks whether it is still used. */
+const EDITOR_HOST_IDLE_CHECK_MS = !app.isPackaged && Number(process.env.MRAI_CLASSIC_EDITOR_HOST_IDLE_MS) ? 5_000 : 30_000;
+
+function watchEditorHostIdle(): void {
+  const timer = setInterval(() => {
+    if (!editorHostKeepAlive.serving) {
+      clearInterval(timer);
+      return;
+    }
+    // Something of the app on screen (the pairing prompt) or a quit under way: not now.
+    const busy = leavingNow() || BrowserWindow.getAllWindows().some((window) => !window.isDestroyed() && window.isVisible());
+    if (!editorHostKeepAlive.shouldQuit(busy)) return;
+    clearInterval(timer);
+    console.log("[classic] started for an editor host and no longer used: quitting");
+    app.quit();
+  }, EDITOR_HOST_IDLE_CHECK_MS);
+  timer.unref();
 }
 
 /** Windows: opened by an update's installer after an update installed while
@@ -510,7 +547,9 @@ const SPARE_AFTER_MS = 1_500;
 const SPARE_REFRESH_MS = 30 * 60_000;
 
 function prepareSpare(): void {
-  if (spare || spareTimer || leavingNow() || !ready) return;
+  // Started for an editor host alone: no home window waiting hidden (its
+  // memory), the app is not opened by the person and quits once unused.
+  if (spare || spareTimer || leavingNow() || !ready || editorHostKeepAlive.serving) return;
   spareTimer = setTimeout(() => {
     spareTimer = null;
     // A page window opened meanwhile. Only those: a helper window of the
@@ -665,6 +704,9 @@ function openWhatWaitedForQuit(): void {
 function checkLastWindow(): void {
   // After the window's own "closed" handlers (pageWindows forgets it there).
   setImmediate(() => {
+    // Started for an editor host alone (the pairing prompt closed): it stays
+    // as it is, and quits once unused (watchEditorHostIdle).
+    if (editorHostKeepAlive.serving) return;
     const pages = new Set(pageWindows.live());
     const othersShown = BrowserWindow.getAllWindows().some(
       (window) => !window.isDestroyed() && window !== splash && window.isVisible() && !pages.has(window),
@@ -695,6 +737,8 @@ function createWindow(route: string, documents: string[] = [], options: { load?:
   // Started in the background at login (./prelaunch.ts): the Dock icon comes
   // with the first window shown (the spare, hidden, brings it when taken).
   if (!options.spare) showDockIcon();
+  // Started for an editor host: the person opened the app, it stays from now on.
+  if (!options.spare) editorHostKeepAlive.opened();
   const state = readWindowState();
   // The app's page windows only: a hidden helper window (the AI's browser)
   // made the first page window a further one (./window-lifecycle.ts).
@@ -1649,6 +1693,17 @@ const aiScreen = registerAiScreen({
   writeFileAtomically,
   enabled: aiScreenEnabled,
   setEnabled: (on) => writeSettings({ aiScreen: on }),
+  // MR Office's plugins in other desktop apps open the person's files through this launch's services:
+  // once the API answers too (the windows come with the web server alone; a plugin that found the
+  // app at that moment, started for it in the background, was refused "could not open the file now").
+  editorHostLaunch: () => (launch && api ? { apiOrigin: launch.apiOrigin, webOrigin: launch.webOrigin, launchToken: launch.launchToken } : null),
+  // An app started for editor hosts alone quits a while after they stop using it (./editor-host-launch.ts).
+  used: () => editorHostKeepAlive.used(),
+  editorHostPresence: (open) => {
+    if (open !== editorHostViewsOpen) console.log(`[classic] editor host: ${open} view(s) open`);
+    editorHostViewsOpen = open;
+    editorHostKeepAlive.presence(open);
+  },
 });
 
 ipcMain.handle("mrai:ai-account", async (event) => {
@@ -1749,6 +1804,11 @@ function scheduleOndemandPrefetch(delayMs: number): void {
     ondemandTimer = null;
     if (!ondemand || ondemand.groups().every((group) => ondemand!.ready(group))) return;
     const idleSeconds = powerMonitor.getSystemIdleTime();
+    // Running for an editor host alone (it quits once unused, mid-download): at a launch of the person's.
+    if (editorHostKeepAlive.serving) {
+      scheduleOndemandPrefetch(10 * 60_000);
+      return;
+    }
     if (!electronNet.isOnline() || (idleSeconds < 20 && delayMs < 10 * 60_000)) {
       // Not now: try again in a while (the wait grows to ten minutes, then any time).
       scheduleOndemandPrefetch(Math.min(delayMs * 2, 10 * 60_000));
@@ -1861,6 +1921,12 @@ ipcMain.handle("mrai:update-set-beta", async (event, on: unknown) => {
 
  
 function handleLink(url: string): void {
+  // An editor host's start link (./editor-host-launch.ts) to a running app,
+  // or one starting for the person: a use, never a window brought forward.
+  if (isEditorHostLink(url, CLASSIC_PROTOCOL)) {
+    editorHostKeepAlive.used();
+    return;
+  }
   if (!ready) {
     linksAtLaunch.push(url);
     return;
@@ -2272,7 +2338,10 @@ function restartQuietly(): boolean {
     return false;
   }
   console.error("[classic] restarting in the background");
-  app.relaunch({ args: backgroundRestartArgs(process.argv, Boolean(process.defaultApp)) });
+  const args = backgroundRestartArgs(process.argv, Boolean(process.defaultApp));
+  // Started for an editor host alone: restarted so too, to quit once unused.
+  if (editorHostKeepAlive.serving && !args.includes(EDITOR_HOST_ARG)) args.push(EDITOR_HOST_ARG);
+  app.relaunch({ args });
   app.quit();
   return true;
 }
@@ -2486,6 +2555,21 @@ function pinOfficeSurface(ses: Session): void {
   });
   app.on("open-url", (event, url) => {
     event.preventDefault();
+    // macOS hands the link that started the app over before the app's
+    // ready: an editor host's start link then is this launch's reason (in
+    // the background, ./editor-host-launch.ts), its Dock icon hidden at
+    // once. Later, the app runs (or starts for the person): only a use.
+    if (isEditorHostLink(url, CLASSIC_PROTOCOL) && !app.isReady()) {
+      linksAtLaunch.push(url);
+      if (startedForEditorHost()) {
+        try {
+          app.dock?.hide();
+        } catch {
+          // Hidden at the ready instead.
+        }
+      }
+      return;
+    }
     handleLink(url);
   });
   app.on("second-instance", (_event, argv, _workingDirectory, handed) => {
@@ -2668,6 +2752,12 @@ function pinOfficeSurface(ses: Session): void {
     // Started at login to be ready in the background (./prelaunch.ts): the
     // services only, no window and no Dock icon until the app is opened.
     const background = startedInBackground();
+    // Started by an editor host's link alone: quits once unused (./editor-host-launch.ts).
+    if (startedForEditorHost()) {
+      editorHostKeepAlive.begin();
+      watchEditorHostIdle();
+      console.log("[classic] started for an editor host: in the background, no window");
+    }
     if (background && process.platform === "darwin") app.dock?.hide();
     // Windows: no window, so the tray says the app is there (and quits it).
     if (background && trayAvailable()) void showAppTray();
@@ -2791,11 +2881,14 @@ function pinOfficeSurface(ses: Session): void {
     // page, imported where it is, instead of a window made then that loads
     // the open route and the notebook (2-2.7 s of a first open before its
     
-    else void apiStarted.then(untilApiStartSettled).then(prepareSpare, () => undefined);
+    else if (!editorHostKeepAlive.serving) void apiStarted.then(untilApiStartSettled).then(prepareSpare, () => undefined);
     links.forEach(handleLink);
     // LibreOffice is fetched in the background once the app is up, so it is
     
-    setTimeout(() => prefetchLibreOffice(libreOfficeContext), 15_000);
+    // Not while the app runs for an editor host alone: it quits once unused, mid-download.
+    setTimeout(() => {
+      if (!editorHostKeepAlive.serving) prefetchLibreOffice(libreOfficeContext);
+    }, 15_000);
     
     // 网页版怎么开，本地版就怎么开): a switch turned on the site, or one a
     // release adds, reaches a running app within the half hour, applied live

@@ -15,12 +15,12 @@ import {
   type OfficePictureEffectKind,
   type OfficePictureEffectValues,
   type OfficePictureEffects,
-} from "@mrnote/core/web/lib/office-picture-effects.ts";
+} from "./office-picture-effects";
 import {
   isOfficePictureEffectPreset,
   officePictureEffectPresetLine,
-} from "@mrnote/core/web/lib/office-picture-effect-presets.ts";
-import { officePictureStyleEffectKinds } from "@mrnote/core/web/lib/office-picture-styles/native.ts";
+} from "./office-picture-effect-presets";
+import { officePictureStyleEffectKinds } from "./office-picture-styles/native";
 
 /** A picture, an SVG graphic or a video: whatever carries `pictureEffects`. */
 export interface PresentationPictureEffectsHost {
@@ -41,7 +41,23 @@ export function presentationPictureEffectsBlocker(
 ): "preserved" | null {
   const source = block.source as Record<string, unknown> | undefined;
   if (source?.pictureEffectsDisposition === "preserve-only") return "preserved";
+  if (isPresentationOleObjectPreview(block)) return "preserved";
   return null;
+}
+
+
+
+
+
+
+
+
+
+
+
+export function isPresentationOleObjectPreview(block: { readonly source?: unknown } | null | undefined): boolean {
+  const preview = (block?.source as Record<string, unknown> | null | undefined)?.oleObjectPreview;
+  return typeof preview === "object" && preview !== null;
 }
 
 /** The effects the picture's Picture Style draws. */
@@ -67,6 +83,9 @@ export function applyPresentationPictureEffect<
     kind,
     value,
     presentationPictureStyleEffects(block).has(kind),
+    // A Bevel / 3-D Rotation / 3-D Format over a Preset ends it, as the
+    
+    { presetEndsOn3d: true },
   );
   if (kind === "preset" && isOfficePictureEffectPreset(value)) return withPreset(block, value, effects);
   const clearsSwitch = kind === "shadow" && block.shadow !== undefined;

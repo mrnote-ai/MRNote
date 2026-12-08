@@ -49,6 +49,9 @@ export interface LocalFilePreviewEntry {
   /** The server import that is making the page, once it has said it read the
    * deck's first slides beside it (lib/document-import/pptx-first-slides). */
   readonly firstSlidesJob?: { readonly notebookId: string; readonly jobId: string } | null;
+  /** A Word file's first pages have arrived (lib/document-import/docx-first-pages):
+   * said through the store, so every view of the preview draws them at once. */
+  readonly firstPagesIn?: boolean;
 }
 
 type Listener = () => void;
@@ -129,7 +132,7 @@ export function createLocalFilePreview(input: {
 
 export function updateLocalFilePreview(
   id: string,
-  patch: Partial<Pick<LocalFilePreviewEntry, "status" | "pageId" | "pageType" | "failure" | "firstSlidesJob" | "sent">>,
+  patch: Partial<Pick<LocalFilePreviewEntry, "status" | "pageId" | "pageType" | "failure" | "firstSlidesJob" | "sent" | "firstPagesIn">>,
 ): void {
   const current = entries.get(id);
   if (!current) return;
@@ -140,6 +143,7 @@ export function updateLocalFilePreview(
     next.pageType === current.pageType &&
     next.failure === current.failure &&
     next.sent === current.sent &&
+    next.firstPagesIn === current.firstPagesIn &&
     next.firstSlidesJob?.jobId === current.firstSlidesJob?.jobId
   ) {
     return;

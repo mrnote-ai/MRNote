@@ -5,14 +5,14 @@
  * Licensed under the GNU AGPL v3 with the additional terms in NOTICE.md.
  */
 import { registerLiveEditor, type LivePdfEditor } from "@mrnote/core/web/lib/live-editor-registry.ts";
-import { openingPagePaint, type OpeningPagePaint } from "../../../lib/pdf/first-page-paint";
+import { openingPagePaint, type OpeningPagePaint } from "@mrnote/core/web/lib/pdf/first-page-paint.ts";
 import { pdfSourcePolicyRefusal } from "../../../lib/pdf/source-policy-refusal";
 import { pdfDevErrorText } from "../../../lib/pdf/dev-error-text";
 import { reloadPage } from "@mrnote/core/web/lib/reload-reason.ts";
 import type { PdfArmedTextKind } from "@mrnote/core/web/lib/pdf/text-box-create.ts";
 import { resolveManagedTextBoxPreviewAnnotationId } from "../../../lib/pdf/native-text-box-roundtrip";
 import { refuseStrayNativeDrag } from "@mrnote/core/web/lib/native-drag-guard.ts";
-import { documentPageForOriginal, pageStructureIsHeld, pdfDocumentPageMap, PdfStructuredDeletedPageError, structuredDocumentMap, wrapStructuredPdfDocument, type PdfDocumentPageStructure } from "../../../lib/pdf/structured-document";
+import { documentPageForOriginal, pageStructureIsHeld, pdfDocumentPageMap, PdfStructuredDeletedPageError, structuredDocumentMap, structuredReaderMap, withInsertedReaderPages, wrapStructuredPdfDocument, type PdfDocumentPageStructure } from "@mrnote/core/web/lib/pdf/structured-document.ts";
 import {
   isNativePdfFreeTextRecord,
   nativePdfFreeTextListRows,
@@ -56,7 +56,7 @@ import {
 } from "../../../lib/pdf/native-vector-drag-backdrop";
 import { usePdfNativeTextContinuation, joinPdfNativeTextActivation, isPdfNativeTextCaretClick, type PdfNativeTextActivationStatus, type PdfNativeTextPressWait } from "../../../lib/pdf/native-text-continuation";
 import { notePdfNativeTextPress } from "../../../lib/pdf/native-text-press";
-import { queuePdfNativeTextRebuildClick, type PdfNativeTextRebuildClickHandle } from "../../../lib/pdf/native-text-rebuild-click";
+import { lastPdfNativeTextPressSeq, nextPdfNativeTextPressSeq, pdfNativeTextKeptClickTakenByEditor, pdfNativeTextLineOpenForKeptClick, pdfNativeTextPressInLineEditor, pdfNativeTextPressRepeatsClick, queuePdfNativeTextRebuildClick, type PdfNativeTextRebuildClickHandle } from "../../../lib/pdf/native-text-rebuild-click";
 import { holdPdfNativeTextGestures } from "../../../lib/pdf/native-text-gesture-hold";
 import { keepPdfNativeTextClickOfRemovedPress, type PdfNativeTextPressKept } from "../../../lib/pdf/native-text-lost-click";
 import { pdfNativeTextEditFrameClientRect } from "../../../lib/pdf/native-text-edit-frame-rect";
@@ -1103,6 +1103,7 @@ import {
   type PdfRotation,
 } from "@mrnote/core/web/lib/pdf/page-ops.ts";
 import {
+  isInsertedReaderPage,
   onInsertedReaderPages,
   pdfInsertedReaderPages,
   pdfVisiblePageOrdinals,
@@ -1924,7 +1925,8 @@ function CanvasObjectGhostFollower({
  * holding the page's structure is read as the upload); null for a page
  * deleted from it. */
 function shownDocumentFilePage(document: unknown, pageNumber: number): number | null {
-  const map = structuredDocumentMap(document);
+  // (A saved inserted page under its reader number: that page of the file.)
+  const map = structuredReaderMap(document);
   return map ? documentPageForOriginal(map, pageNumber) : pageNumber;
 }
 
@@ -2487,12 +2489,14 @@ export default function PDFViewer({ url: savedUrl, filename, downloadUrl, renewD
   // element also names the file's page it draws (data-file-page-number),
   // which the host's edits address; the host is told the map.
   const structuredPageMap = useMemo(() => structuredDocumentMap(pdfDoc), [pdfDoc]);
-  const filePageNumberFor = useCallback((pageNumber: number) =>
-    structuredPageMap ? documentPageForOriginal(structuredPageMap, pageNumber) ?? undefined : pageNumber,
-  [structuredPageMap]);
+  // (A saved inserted page, drawn under its reader number: that page of the
+  // file, structuredReaderMap.)
+  const filePageNumberFor = useCallback((pageNumber: number) => {
+    const map = structuredPageMap ? structuredReaderMap(pdfDoc) ?? structuredPageMap : null;
+    return map ? documentPageForOriginal(map, pageNumber) ?? undefined : pageNumber;
+  }, [pdfDoc, structuredPageMap]);
   const onDocumentPageMapChangeRef = useRef(onDocumentPageMapChange);
   onDocumentPageMapChangeRef.current = onDocumentPageMapChange;
-  useLayoutEffect(() => { onDocumentPageMapChangeRef.current?.(structuredPageMap); }, [structuredPageMap]);
   useEffect(() => () => onDocumentPageMapChangeRef.current?.(null), []);
   // What the page's held edits replace (AutoSave off). Once Save has written
   // them (`retired`), only on the document that was showing then: the saved
@@ -8364,8 +8368,15 @@ export default function PDFViewer({ url: savedUrl, filename, downloadUrl, renewD
   const nativeListSelectionRevisionRef = useRef(0);
   const nativeTextPointerGestureOwnerRef =
     useRef<PdfNativeTextPointerGestureOwner | null>(null);
-  const nativeTextEditCurrentPageRef = useRef(currentPage);
-  nativeTextEditCurrentPageRef.current = currentPage;
+  // Edit Content's page: the page shown (`currentPage`), or a saved inserted
+  // page in view or pressed (its reader number, lib/pdf/inserted-page-identity):
+  // its lines are edited as the current page's are, while `currentPage` --
+  // which every page command, the page box and the host read -- stays an
+  // upload page (the scroll owner never makes an inserted page current).
+  const [insertedTextEditPage, setInsertedTextEditPage] = useState<number | null>(null);
+  const nativeTextEditPage = insertedTextEditPage ?? currentPage;
+  const nativeTextEditCurrentPageRef = useRef(nativeTextEditPage);
+  nativeTextEditCurrentPageRef.current = nativeTextEditPage;
   const nativeTextEditBoxRefusalReasonsRef = useRef<Map<string, string>>(
     new Map(),
   );
@@ -8447,7 +8458,7 @@ export default function PDFViewer({ url: savedUrl, filename, downloadUrl, renewD
     annotationContextWritable &&
     Boolean(onEditContent) &&
     !loading &&
-    (!activeTextSourceHandoff || activeTextSourceHandoff.pageNumber === currentPage) &&
+    (!activeTextSourceHandoff || activeTextSourceHandoff.pageNumber === nativeTextEditPage) &&
     !editContentModeDisabledReason;
   // Dev diagnostics only: which gate holds the boxes when a click is kept.
   const nativeTextEditBoxGateRef = useRef<Record<string, unknown>>({});
@@ -8482,7 +8493,7 @@ export default function PDFViewer({ url: savedUrl, filename, downloadUrl, renewD
   // `tool`: made while a tool that takes the page's presses was armed (添加
   // 链接 draws its frame by a drag; a shape, a stamp, the eraser): the press
   // and the click that ends it are the tool's, whatever lies under them.
-  const nativeTextLastPressRef = useRef<Readonly<{ clientX: number; clientY: number; at?: number; own?: boolean; tool?: boolean }> | null>(null);
+  const nativeTextLastPressRef = useRef<Readonly<{ clientX: number; clientY: number; at?: number; seq?: number; own?: boolean; tool?: boolean; inEditor?: boolean }> | null>(null);
   /** A tool that takes the page's presses is armed (panToolArmed, below). */
   const pageToolTakesPressesRef = useRef(false);
   const nativeTextPressKeptRef = useRef<PdfNativeTextPressKept | null>(null);
@@ -8496,8 +8507,10 @@ export default function PDFViewer({ url: savedUrl, filename, downloadUrl, renewD
   useEffect(() => {
     const record = (event: PointerEvent) => {
       nativeTextLastPressRef.current = event.button === 0
-        ? { clientX: event.clientX, clientY: event.clientY, at: event.timeStamp,
-          own: pdfReaderAnnotationPressOf(event.target) === "object", tool: pageToolTakesPressesRef.current } : null;
+        ? { clientX: event.clientX, clientY: event.clientY, at: event.timeStamp, seq: nextPdfNativeTextPressSeq(),
+          own: pdfReaderAnnotationPressOf(event.target) === "object", tool: pageToolTakesPressesRef.current,
+          // (In an open line's editor: pdfNativeTextKeptClickTakenByEditor.)
+          inEditor: pdfNativeTextPressInLineEditor(event.target) } : null;
     };
     const recordKey = () => { nativeTextLastKeyAtRef.current = Date.now(); };
     window.addEventListener("pointerdown", record, true);
@@ -8674,9 +8687,9 @@ export default function PDFViewer({ url: savedUrl, filename, downloadUrl, renewD
     ) {
       onlyPages = new Set(paintedPages);
       onlyPages.add(lastPass.currentPage);
-      onlyPages.add(currentPage);
+      onlyPages.add(nativeTextEditPage);
     }
-    nativeTextBoxPassRef.current = { key: passKey, currentPage, pulse: findTextLayerPulse };
+    nativeTextBoxPassRef.current = { key: passKey, currentPage: nativeTextEditPage, pulse: findTextLayerPulse };
     if (activeTextSourceHandoffRef.current?.active &&
       preparedTextRevisionUrlRef.current !== activeTextSourceHandoffRef.current.url) {
       nativeTextBoxPassRef.current = null;
@@ -8807,7 +8820,7 @@ export default function PDFViewer({ url: savedUrl, filename, downloadUrl, renewD
     }
   }, [
     orderTextLayerEditedBoxes,
-    currentPage,
+    nativeTextEditPage,
     editContentModeDisabledReason,
     nativeTextEditBoxesInteractive,
     contentEditModeLive,
@@ -9933,6 +9946,15 @@ export default function PDFViewer({ url: savedUrl, filename, downloadUrl, renewD
   );
   const insertedReaderPagesRef = useRef(insertedReaderPages);
   insertedReaderPagesRef.current = insertedReaderPages;
+  // The host is told the shown file's map as the reader numbers its pages: a
+  // saved inserted page, drawn as a page of the file under its reader
+  // number, is edited through it as any other (its words opened in Edit
+  // Content's line editor), on that page of the file.
+  const hostDocumentPageMap = useMemo(
+    () => (structuredPageMap ? withInsertedReaderPages(structuredPageMap, insertedReaderPages.readerPageOf) : null),
+    [insertedReaderPages, structuredPageMap],
+  );
+  useLayoutEffect(() => { onDocumentPageMapChangeRef.current?.(hostDocumentPageMap); }, [hostDocumentPageMap]);
   const visiblePageItems = useMemo(() => {
     const items: Array<
       | { kind: "original"; page: PageRecord }
@@ -10798,7 +10820,8 @@ export default function PDFViewer({ url: savedUrl, filename, downloadUrl, renewD
         const structure = documentPageStructureRef.current.structure;
         const map = structure ? pdfDocumentPageMap(structure, stagedDocument.numPages) : null;
         if (!map || map.documentPages.join() !== previousMap.documentPages.join()) { await discard(); return null; }
-        shownStaged = wrapStructuredPdfDocument(stagedDocument, map);
+        shownStaged = wrapStructuredPdfDocument(stagedDocument, map,
+          { readerPageOf: () => insertedReaderPagesRef.current.readerPageOf });
       }
       if (!ownerIsCurrent() || shownStaged.numPages !== previousDoc.numPages) { await discard(); return null; }
       const records: PageRecord[] = [];
@@ -11864,7 +11887,10 @@ export default function PDFViewer({ url: savedUrl, filename, downloadUrl, renewD
         // save while this one loads) is not read with it, never rejected for
         // good.
         if (structureOfThisFile && !structuredMap) onDocumentPageStructureRejectedRef.current?.();
-        const doc = structuredMap ? wrapStructuredPdfDocument(loadedDoc, structuredMap) : loadedDoc;
+        const doc = structuredMap
+          ? wrapStructuredPdfDocument(loadedDoc, structuredMap,
+            { readerPageOf: () => insertedReaderPagesRef.current.readerPageOf })
+          : loadedDoc;
         // The session's document is the one shown: the loaded identity, the
         // retained bytes and the teardown all name it (a wrapped one is
         // destroyed through to the file's own).
@@ -13221,6 +13247,10 @@ export default function PDFViewer({ url: savedUrl, filename, downloadUrl, renewD
         page = await activePdfDoc.getPage(pageNumber);
       } catch (error) {
         advanceDeskewCanvasBitmapEpoch();
+        // The page left the shown file while its paint was queued (a page
+        // deleted): there is nothing to draw, and nobody waits for the paint
+        // to hear of it (it surfaced as an uncaught rejection).
+        if (error instanceof PdfStructuredDeletedPageError) return;
         throw error;
       }
       if (estimatedPagesRef.current.delete(pageNumber)) {
@@ -14799,6 +14829,10 @@ export default function PDFViewer({ url: savedUrl, filename, downloadUrl, renewD
         setCurrentVisibleOrdinal(owner);
         setPageInput(String(owner));
         const item = visiblePageItems[owner - 1];
+        // An inserted page in view is Edit Content's page (its reader
+        // number); the current page stays the upload page before it.
+        setInsertedTextEditPage(item?.kind === "inserted"
+          ? insertedReaderPagesRef.current.readerPageOf.get(item.page.id) ?? null : null);
         if (
           item?.kind === "original" &&
           item.page.pageNumber !== currentPageRef.current
@@ -16722,6 +16756,19 @@ export default function PDFViewer({ url: savedUrl, filename, downloadUrl, renewD
             };
           });
         }
+      }
+      // Words selected on a saved inserted page are copied and edited (Edit
+      // Content takes the selection above) but not marked: a highlight,
+      // comment or link is a record named by its page's number, and the
+      // page's number here is the reader's (lib/pdf/inserted-page-identity),
+      // which is no page to store. Its records name it by its id; markup
+      // does not yet.
+      if (
+        (pageNumber !== null && isInsertedReaderPage(pageNumber)) ||
+        pageParts?.some((part) => isInsertedReaderPage(part.pageNumber))
+      ) {
+        setSelection(null);
+        return;
       }
       setSelection({
         text,
@@ -26049,6 +26096,11 @@ export default function PDFViewer({ url: savedUrl, filename, downloadUrl, renewD
     if (!heldLineAnnotate || nativeTextEditingActive) return;
     setHeldLineAnnotate(null);
     const { kind, page, rect } = heldLineAnnotate;
+    // A note or a link is a record named by its page's number: a line of a
+    // saved inserted page is under the reader's number, no page to store
+    // (lib/pdf/inserted-page-identity), and takes neither, as that page's
+    // own presses do not (PdfViewerPages pageKeepsRecords).
+    if (isInsertedReaderPage(page)) return;
     if (kind === "note") {
       if (!dataItemId) return;
       const payload = buildNotePayload({
@@ -30652,7 +30704,17 @@ export default function PDFViewer({ url: savedUrl, filename, downloadUrl, renewD
               return page === undefined ? [] : [{ ...ink, page, insertedPageId: undefined }];
             }),
             redactions: onFilePages(annotations.redactions),
-            textBoxes: onFilePages(annotations.textBoxes),
+            // A text box there too (Insert › Text on an inserted page).
+            textBoxes: annotations.textBoxes?.flatMap((box) => {
+              if (!box.insertedPageId) {
+                const page = filePageOf(box.page);
+                return page === null ? [] : [{ ...box, page }];
+              }
+              const page = heldStructure
+                ? pdfVisiblePageOrdinals(heldStructure, exportMap.originalPageCount).ofInserted.get(box.insertedPageId)
+                : undefined;
+              return page === undefined ? [] : [{ ...box, page, insertedPageId: undefined }];
+            }),
             images: onFilePages(annotations.images),
             shapes: onFilePages(annotations.shapes),
             signatures: onFilePages(annotations.signatures),
@@ -38155,9 +38217,23 @@ export default function PDFViewer({ url: savedUrl, filename, downloadUrl, renewD
     ],
   );
   /** Makes a rendered original page the current page the way the scroll
-   * owner would (ordinal, page input, host page change), without scrolling. */
+   * owner would (ordinal, page input, host page change), without scrolling.
+   * A saved inserted page (its reader number) becomes Edit Content's page
+   * only: shown as the page in view, `currentPage` left an upload page. */
   const adoptNativeTextEditPage = useCallback(
     (pageNumber: number): boolean => {
+      if (isInsertedReaderPage(pageNumber)) {
+        const inserted = insertedReaderPagesRef.current.insertedAt.get(pageNumber);
+        const at = inserted ? visiblePageItemsRef.current.findIndex(
+          (item) => item.kind === "inserted" && item.page.id === inserted.id) + 1 : 0;
+        if (at <= 0) return false;
+        currentVisibleOrdinalRef.current = at;
+        setCurrentVisibleOrdinal(at);
+        setPageInput(String(at));
+        nativeTextEditCurrentPageRef.current = pageNumber;
+        setInsertedTextEditPage(pageNumber);
+        return true;
+      }
       const ordinal =
         visiblePageItemsRef.current.findIndex(
           (item) =>
@@ -38169,6 +38245,7 @@ export default function PDFViewer({ url: savedUrl, filename, downloadUrl, renewD
       setPageInput(String(ordinal));
       currentPageRef.current = pageNumber;
       nativeTextEditCurrentPageRef.current = pageNumber;
+      setInsertedTextEditPage(null);
       setCurrentPage(pageNumber);
       onPageChange?.(pageNumber);
       return true;
@@ -38298,7 +38375,7 @@ export default function PDFViewer({ url: savedUrl, filename, downloadUrl, renewD
         !prepareOnly &&
         !snapshotting &&
         Number.isSafeInteger(pageNumber) &&
-        pageNumber !== currentPage &&
+        pageNumber !== nativeTextEditPage &&
         span.getAttribute(PDF_NATIVE_TEXT_OTHER_PAGE_ATTR) === "true" &&
         adoptNativeTextEditPage(pageNumber)
       ) {
@@ -38338,7 +38415,7 @@ export default function PDFViewer({ url: savedUrl, filename, downloadUrl, renewD
       const loaded = loadedPdfSourceIdentityRef.current;
       if (
         !Number.isSafeInteger(pageNumber) ||
-        pageNumber !== currentPage ||
+        pageNumber !== nativeTextEditPage ||
         !Number.isSafeInteger(itemIndex) ||
         itemIndex < 0 ||
         !item ||
@@ -38358,7 +38435,7 @@ export default function PDFViewer({ url: savedUrl, filename, downloadUrl, renewD
         retained.sha256 !== editOpeningSourceSha256
       ) {
         if (snapshotting) markPdfTextLatency("open.snapshot-skipped", { reason: "identity", why: [
-          pageNumber !== currentPage && "page", !item && "item", item && (paragraph ? !paragraph.editable : span.textContent !== item.str) && "text",
+          pageNumber !== nativeTextEditPage && "page", !item && "item", item && (paragraph ? !paragraph.editable : span.textContent !== item.str) && "text",
           !retained && "retained", !loaded && "loaded", retained && loaded && retained.document !== loaded.document && "retainedDoc",
           loaded && loaded.document !== pdfDocRef.current && "loadedDoc", loaded && loaded.url !== url && "url",
           loaded && loaded.byteGenerationKey !== expectedSourceByteGenerationKey && "key",
@@ -38974,7 +39051,7 @@ export default function PDFViewer({ url: savedUrl, filename, downloadUrl, renewD
     },
     [
       adoptNativeTextEditPage,
-      currentPage,
+      nativeTextEditPage,
       dataItemId,
       executeEditContentActivation,
       expectedSourceByteGenerationKey,
@@ -39000,7 +39077,7 @@ export default function PDFViewer({ url: savedUrl, filename, downloadUrl, renewD
   // for the new current page by the time this runs.
   useEffect(() => {
     const pending = pendingNativeTextEditActivationRef.current;
-    if (!pending || pending.pageNumber !== currentPage) return;
+    if (!pending || pending.pageNumber !== nativeTextEditPage) return;
     pendingNativeTextEditActivationRef.current = null;
     if (!pending.span.isConnected || !contentEditModeLiveRef.current) {
       pending.onSettled?.("transient-refusal");
@@ -39017,7 +39094,7 @@ export default function PDFViewer({ url: savedUrl, filename, downloadUrl, renewD
     ) {
       pending.onSettled?.("transient-refusal");
     }
-  }, [activateNativeTextEditBox, currentPage]);
+  }, [activateNativeTextEditBox, nativeTextEditPage]);
   const activateNativeTextEditBoxRef = useRef(activateNativeTextEditBox);
   activateNativeTextEditBoxRef.current = activateNativeTextEditBox;
   
@@ -39063,13 +39140,13 @@ export default function PDFViewer({ url: savedUrl, filename, downloadUrl, renewD
       }
       const sha = retainedPdfPrintSourceBytesRef.current?.sha256;
       const page = viewerRootRef.current?.querySelector<HTMLElement>(
-        `.pdf-viewer__page[data-page-number="${currentPage}"]`);
+        `.pdf-viewer__page[data-page-number="${nativeTextEditPage}"]`);
       if (!sha || !page || warmedOnPage >= 32) return;
       // The document as opened warms the page; a head a save made, the six
       // lines nearest the pointer.
       nativeTextWarmFirstShaRef.current ??= sha;
       if (sha !== nativeTextWarmFirstShaRef.current && (warmedBySha.get(sha) ?? 0) >= 6) return;
-      const keyOf = (span: HTMLElement) => [sha, currentPage,
+      const keyOf = (span: HTMLElement) => [sha, nativeTextEditPage,
         span.getAttribute(PDF_NATIVE_TEXT_PARAGRAPH_ID_ATTR) ?? span.getAttribute(PDF_NATIVE_TEXT_ITEM_INDEX_ATTR),
         span.getAttribute("data-pdf-native-text-layout-id") ?? ""].join(":");
       const candidates = Array.from(page.querySelectorAll<HTMLElement>(
@@ -39114,7 +39191,7 @@ export default function PDFViewer({ url: savedUrl, filename, downloadUrl, renewD
       document.removeEventListener("wheel", noteInput, { capture: true });
       document.removeEventListener("pointermove", notePointer, { capture: true });
     };
-  }, [currentPage, nativeTextEditBoxesInteractive, nativeTextEditingActive, onWarmNativeTextEdit]);
+  }, [nativeTextEditPage, nativeTextEditBoxesInteractive, nativeTextEditingActive, onWarmNativeTextEdit]);
   const nativeTextWarmTargetRef = useRef<HTMLElement | null>(null);
   const nativeTextWarmTimerRef = useRef<number | null>(null);
   useEffect(() => {
@@ -39124,7 +39201,7 @@ export default function PDFViewer({ url: savedUrl, filename, downloadUrl, renewD
       nativeTextWarmTimerRef.current = null;
     };
   }, [
-    currentPage, expectedSourceByteGenerationKey, nativeTextEditBoxesInteractive, nativeTextEditingActive,
+    nativeTextEditPage, expectedSourceByteGenerationKey, nativeTextEditBoxesInteractive, nativeTextEditingActive,
   ]);
   const prepareNativeTextTarget = useCallback((target: EventTarget | null) => {
     const span = target instanceof Element
@@ -39145,7 +39222,7 @@ export default function PDFViewer({ url: savedUrl, filename, downloadUrl, renewD
   useEffect(() => {
     setExtraNativeTextTargets(EMPTY_NATIVE_TEXT_RUN_TARGETS);
   }, [
-    currentPage,
+    nativeTextEditPage,
     dataItemId,
     expectedSourceByteGenerationKey,
     nativeTextEditModeActive,
@@ -39186,7 +39263,8 @@ export default function PDFViewer({ url: savedUrl, filename, downloadUrl, renewD
   }, [t]);
   useEffect(() => () => { nativeTextPressWaitToastRef.current?.dismiss(); }, []);
   usePdfNativeTextContinuation({
-    rootRef: viewerRootRef, currentPage, dataItemId, onPressWait: onNativeTextPressWait,
+    // (Edit Content's page: a saved inserted page's reader number too.)
+    rootRef: viewerRootRef, currentPage: nativeTextEditPage, dataItemId, onPressWait: onNativeTextPressWait,
     sourceRevision: expectedSourceDocumentRevision,
     workingSource,
     modeActive: nativeTextEditModeActive, writable: annotationContextWritable,
@@ -39527,6 +39605,10 @@ export default function PDFViewer({ url: savedUrl, filename, downloadUrl, renewD
           };
           if (drag) markPdfTextLatency("open.kept-drag", { dx: Math.round(drag.dx), dy: Math.round(drag.dy) });
           const clickKeptAt = Date.now();
+          const clickTimeStamp = event.timeStamp;
+          // (The presses dispatched before this click: its own. A later one
+          // can carry its very timeStamp -- pdfNativeTextPressRepeatsClick.)
+          const clickPressSeq = lastPdfNativeTextPressSeq();
           // A click kept behind a save that takes a while (a busy server
           // holds the page's write for seconds, a minute at worst) says so,
           // and opens its line when the save is done: it used to be dropped
@@ -39551,8 +39633,18 @@ export default function PDFViewer({ url: savedUrl, filename, downloadUrl, renewD
             // landing, this click put the caret back where it was made, and the
             // words typed after End went into the middle of the line.
             // (And one kept past a moment never moves the caret of a line open since.)
-            isSuperseded: () => nativeTextEditingActiveRef.current &&
-              (nativeTextLastKeyAtRef.current > clickKeptAt || Date.now() - clickKeptAt > 12_000),
+            isSuperseded: () => (nativeTextEditingActiveRef.current &&
+              (nativeTextLastKeyAtRef.current > clickKeptAt || Date.now() - clickKeptAt > 12_000)) ||
+              // (Or its second press went into the editor of the line the first
+              // one opened, which put the caret there.)
+              (!drag && pdfNativeTextKeptClickTakenByEditor(nativeTextLastPressRef.current,
+                { clientX: event.clientX, clientY: event.clientY, timeStamp: clickTimeStamp, pressSeq: clickPressSeq },
+                pdfNativeTextLineOpenForKeptClick(nativeTextEditingActiveRef.current, root.ownerDocument))),
+            // The second press of a double click lands in the editor the first
+            // press opened, and only the window's own press record sees it.
+            repeated: !drag && event.detail >= 2,
+            pressedAgain: drag ? undefined : () => pdfNativeTextPressRepeatsClick(nativeTextLastPressRef.current,
+              { clientX: event.clientX, clientY: event.clientY, timeStamp: clickTimeStamp, pressSeq: clickPressSeq }),
             root, pageNumber: Number(pageElement.dataset.pageNumber),
             clientX: drag ? press!.clientX : event.clientX, clientY: drag ? press!.clientY : event.clientY,
             activate: (target, point, repeated) =>
@@ -39630,8 +39722,9 @@ export default function PDFViewer({ url: savedUrl, filename, downloadUrl, renewD
       // nothing of it is kept for a line -- pdfReaderAnnotationPressOf.)
       const stackPress = pdfReaderAnnotationPressOf(event.target);
       nativeTextLastPressRef.current = event.button === 0
-        ? { clientX: event.clientX, clientY: event.clientY, at: event.timeStamp, own: stackPress === "object",
-          tool: pageToolTakesPressesRef.current } : null;
+        ? { clientX: event.clientX, clientY: event.clientY, at: event.timeStamp, seq: nextPdfNativeTextPressSeq(), own: stackPress === "object",
+          tool: pageToolTakesPressesRef.current,
+          inEditor: pdfNativeTextPressInLineEditor(event.target) } : null;
       // A revision going up while the mouse is held replaces the element
       // pressed, and the browser sends no click for it (native-text-lost-click).
       nativeTextPressKeptRef.current?.cancel();
@@ -42037,6 +42130,42 @@ export default function PDFViewer({ url: savedUrl, filename, downloadUrl, renewD
     },
     [armLinkMode, clearSelectedLinkContext, linkMode],
   );
+  // Escape from the page puts the link tool away, as it does the text box,
+  // comment and ink tools (Word: Esc ends a placement mode). Left armed, every
+  // press on the page's text after it began a link drag and no line opened
+  
+  // An Escape in a menu, a dialog (the link's destination) or a field is
+  // theirs.
+  useEffect(() => {
+    if (!linkMode) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.defaultPrevented || isTypingTarget(event.target)) return;
+      const root = viewerRootRef.current;
+      const target = event.target;
+      if (
+        !root ||
+        (target !== document && target !== document.body &&
+          (!(target instanceof Node) || !root.contains(target)))
+      ) {
+        return;
+      }
+      if (target instanceof Element && target.closest(
+        '[role="menu"], [role="listbox"], [role="dialog"], [data-radix-popper-content-wrapper]',
+      )) {
+        return;
+      }
+      event.preventDefault();
+      clearSelectedLinkContext(false);
+      linkDragRef.current = null;
+      setDrawingLink(null);
+      setLinkMode(false);
+    };
+    // Heard first (capture): the armed tool is the innermost level, so this
+    // Escape is not also the one that steps out of Edit Content (that step
+    // skips an Escape already taken); the next one does.
+    document.addEventListener("keydown", onKeyDown, true);
+    return () => document.removeEventListener("keydown", onKeyDown, true);
+  }, [clearSelectedLinkContext, linkMode]);
 
   const selectRibbonTab = useCallback(
     (nextTab: PdfRibbonTab) => {
@@ -43500,7 +43629,9 @@ export default function PDFViewer({ url: savedUrl, filename, downloadUrl, renewD
         ".pdf-viewer__page[data-page-number]",
       );
       const pageNumber = Number(pageWrapper?.dataset.pageNumber);
-      if (!textSpan || !pageWrapper || !Number.isSafeInteger(pageNumber)) {
+      // (A saved inserted page's reader number is no page a mark is stored
+      // under: see the selection's markup.)
+      if (!textSpan || !pageWrapper || !Number.isSafeInteger(pageNumber) || isInsertedReaderPage(pageNumber)) {
         return false;
       }
       const wrapperRect = pageWrapper.getBoundingClientRect();

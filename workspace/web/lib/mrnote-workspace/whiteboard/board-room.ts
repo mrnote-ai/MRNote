@@ -14,6 +14,18 @@ import {
 import type { BoardElement, XYWH } from "./model";
 import type { BoardStore } from "./store";
 import { trackRealtimeSocket, whenRealtimeTurn } from "@/lib/realtime-gate";
+import { noteDeskPeerPointer } from "@/lib/collaboration-windows/peer-pointer-glide";
+import {
+  BOARD_POINTER_KEEP_MS,
+  forgetBoardPeerPointer,
+  forgetBoardPeerPointers,
+  noteBoardPeerPointer,
+  provideBoardPointerSender,
+} from "./events";
+
+
+
+const POINTER_SEND_INTERVAL_MS = LIVE_FRAME_SEND_INTERVAL_MS;
 
 export interface BoardRoomTicket {
   ticket: string;
@@ -95,13 +107,68 @@ export class BoardRoom {
 
   start(): void {
     this.stopped = false;
+    provideBoardPointerSender(this.sendPointer);
     void this.connect();
   }
 
+  // ---- this page's pointer on the board, told to the others -------------------------------
+
+  private pointerAt: { x: number; y: number } | null = null;
+  private pointerSentAt = 0;
+  private pointerTimer: ReturnType<typeof setTimeout> | null = null;
+  private pointerKeep: ReturnType<typeof setInterval> | null = null;
+  private pointerTold = false;
+
+  private flushPointer = (): void => {
+    this.pointerTimer = null;
+    const socket = this.socket;
+    if (!socket || socket.readyState !== 1) return;
+    const at = this.pointerAt;
+    if (at === null) {
+      if (!this.pointerTold) return;
+      this.pointerTold = false;
+      socket.send(JSON.stringify({ t: "board-pointer", gone: true }));
+      return;
+    }
+    this.pointerTold = true;
+    this.pointerSentAt = performance.now();
+    socket.send(JSON.stringify({ t: "board-pointer", x: Math.round(at.x * 10) / 10, y: Math.round(at.y * 10) / 10 }));
+  };
+
+  /** Where this page's pointer is on the board (world coordinates), or null when it is off it. */
+  sendPointer = (at: { x: number; y: number } | null): void => {
+    if (this.stopped) return;
+    this.pointerAt = at;
+    if (at === null) {
+      if (this.pointerTimer) clearTimeout(this.pointerTimer);
+      this.pointerTimer = null;
+      if (this.pointerKeep) clearInterval(this.pointerKeep);
+      this.pointerKeep = null;
+      this.flushPointer();
+      return;
+    }
+    // a resting pointer is said again now and then, so it stays for the others (events.BOARD_POINTER_STALE_MS)
+    if (!this.pointerKeep) this.pointerKeep = setInterval(() => { if (this.pointerAt) this.flushPointer(); }, BOARD_POINTER_KEEP_MS);
+    if (this.pointerTimer) return;
+    const wait = this.pointerSentAt + POINTER_SEND_INTERVAL_MS - performance.now();
+    if (wait <= 0) this.flushPointer();
+    else this.pointerTimer = setTimeout(this.flushPointer, wait);
+  };
+
   stop(): void {
     this.stopped = true;
+    // a connect still waiting for its ticket is no longer this room's (see connect)
+    this.attempt += 1;
     if (this.retry) clearTimeout(this.retry);
     this.retry = null;
+    provideBoardPointerSender(null);
+    if (this.pointerTimer) clearTimeout(this.pointerTimer);
+    this.pointerTimer = null;
+    if (this.pointerKeep) clearInterval(this.pointerKeep);
+    this.pointerKeep = null;
+    this.pointerAt = null;
+    this.pointerTold = false;
+    forgetBoardPeerPointers();
     this.socket?.close(1000, "left");
     this.socket = null;
     for (const pending of this.pendingSend.values()) clearTimeout(pending.timer);
@@ -126,8 +193,23 @@ export class BoardRoom {
     }, wait);
   }
 
+  
+
+
+
+
+
+
+
+
+
+
+  private attempt = 0;
+
   private async connect(): Promise<void> {
     if (this.stopped) return;
+    this.attempt += 1;
+    const attempt = this.attempt;
     const origin = this.deps.origin();
     if (!origin) {
       this.setStatus("unavailable");
@@ -148,15 +230,26 @@ export class BoardRoom {
       this.schedule();
       return;
     }
-    if (this.stopped) return;
+    if (this.stopped || attempt !== this.attempt) return;
+    // never a second socket beside one the room still holds
+    const held = this.socket;
+    if (held) {
+      this.socket = null;
+      held.close(1000, "replaced");
+    }
     const url = `${origin}/api/v1/mrnote-workspace/ws/canvas-board/${encodeURIComponent(this.store.notebookId)}?ticket=${encodeURIComponent(ticket.ticket)}`;
     const socket = this.deps.socket(url);
     this.socket = socket;
-    socket.onmessage = (event) => this.receive(typeof event.data === "string" ? event.data : "");
+    socket.onmessage = (event) => {
+      if (this.socket === socket) this.receive(typeof event.data === "string" ? event.data : "");
+    };
     socket.onclose = (event) => {
       if (this.socket !== socket) return;
       this.socket = null;
       for (const id of [...this.frames.keys()]) this.settle(id);
+      // nobody's pointer is heard of without the room
+      forgetBoardPeerPointers();
+      this.pointerTold = false;
       if (this.stopped) return;
       if (TERMINAL_CODES.has(event.code)) {
         this.setStatus("unavailable");
@@ -179,6 +272,7 @@ export class BoardRoom {
     if (message.t === "ready") {
       this.backoff = 1000;
       this.setStatus("live");
+      if (this.pointerAt) this.flushPointer();
       // anything committed between the last read and the socket's opening
       void this.store.sync();
       return;
@@ -194,6 +288,20 @@ export class BoardRoom {
       }
       this.store.merge({ revision, elements });
       for (const element of elements) this.settle(element.id);
+      return;
+    }
+    if (message.t === "board-pointer") {
+      const by = String(message.by ?? "");
+      if (!by) return;
+      const x = Number(message.x);
+      const y = Number(message.y);
+      if (message.gone === true || !Number.isFinite(x) || !Number.isFinite(y)) {
+        forgetBoardPeerPointer(by);
+        return;
+      }
+      // who is drawn (events) and where the drawn pointer eases to (the pointer feed the desk layer reads)
+      noteBoardPeerPointer(by, x, y);
+      noteDeskPeerPointer(by, x, y);
       return;
     }
     if (message.t === "board-frame") {

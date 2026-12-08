@@ -122,7 +122,8 @@ export function officeArabicDots(text: string, arabic: OfficeArabicTable, ppem: 
  * widths wrap them; the printer's dots read back stood 1-2% narrower), as the
  * API's writer wraps such a cell (notebooks.py complex_advance, arabic_screen).
  */
-export function officeArabicWrapAdvances(text: string, family: string, bold: boolean, sizePt: number): number[] | undefined {
+export function officeArabicWrapAdvances(text: string, family: string, bold: boolean, sizePt: number,
+  other?: (character: string) => number | undefined): number[] | undefined {
   const arabic = officeArabicFace(family, bold);
   if (!arabic || !(sizePt > 0) || /[\ud800-\udfff]/.test(text)) return undefined;
   const ppem = Math.floor(sizePt * 96 / 72 + 0.5);
@@ -130,9 +131,36 @@ export function officeArabicWrapAdvances(text: string, family: string, bold: boo
   for (const word of text.matchAll(/\S+|\s/g)) {
     const at = word.index ?? 0;
     if (word[0] === "\n") continue;
-    const pixels = officeArabicDots(word[0], arabic, ppem);
-    if (pixels === undefined) return undefined;
+    // A character the table lacks (the Latin letters, digits and marks of a
+    // mixed line: "Honorific: firstborn-son's-name أب") at `other`'s
+    // advance, the cell face's own hinted width, as the run wrap sets a Latin
+    // run of a complex cell (officeHintedWrapRunLines; the API's writer
+    // measures each piece of such a line in its own face, R549-X07's J/K
+    // notes); the table's characters joined and kerned among themselves.
+    let pixels = 0;
+    for (const piece of splitByTable(word[0], arabic)) {
+      const width = piece.table ? officeArabicDots(piece.text, arabic, ppem)
+        : other ? [...piece.text].reduce<number | undefined>((sum, character) => {
+          const advance = other(character);
+          return sum === undefined || advance === undefined ? undefined : sum + advance;
+        }, 0) : undefined;
+      if (width === undefined) return undefined;
+      pixels += width;
+    }
     out[at] = pixels;
   }
   return out;
+}
+
+/** `word` cut into the stretches the Arabic table holds (its marks with
+ * them) and the stretches it lacks. */
+function splitByTable(word: string, arabic: OfficeArabicTable): Array<{ text: string; table: boolean }> {
+  const pieces: Array<{ text: string; table: boolean }> = [];
+  for (const character of word) {
+    const table = arabic.chars[codeKey(character)] !== undefined;
+    const last = pieces[pieces.length - 1];
+    if (last && last.table === table) last.text += character;
+    else pieces.push({ text: character, table });
+  }
+  return pieces;
 }

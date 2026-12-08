@@ -6,9 +6,11 @@
  * Licensed under the GNU AGPL v3 with the additional terms in NOTICE.md.
  */
 // Side effect: no paragraph is ever wrapped in an in-line object to fit (WUA 077).
+import { noteRemovedBlocks } from "@mrnote/core/web/lib/document-part-removals.ts";
 import { isPictureRecolorPreset } from "./pictureRecolorFilter";
 import "./blockWrappingInline";
 import { normalizeCellShadingPattern } from "@mrnote/core/web/components/console/editor/native-document/tableShading.ts";
+import { keepEmptyLineForTableInsert, splitParagraphTailForTableInsert } from "./documentTableInsertCommand";
 
 /** The registry's translate function (next-intl's `t`). */
 type Translator = (key: string, values?: Record<string, string | number | Date>) => string;
@@ -29,6 +31,8 @@ import { JoinedParagraphStyleRuns } from "@mrnote/core/web/components/console/ed
 import { linkMarkInclusive, linkRunsPastMarkPlugin } from "./linkRunsPastMark";
 import { FloatAnchorsFollowParagraphs } from "./floatAnchorsFollowParagraphs";
 import { JoinedParagraphFieldSpans } from "./joinedParagraphFieldSpans";
+import { HalfFieldKeys, HalfFieldSelection } from "./halfFieldSelection";
+import { SectionMarkDeletion } from "./sectionMarkDeletion";
 import { PasteSelectionEnd } from "./pasteSelectionEnd";
 import { PasteIntoList } from "./pasteIntoList";
 import { PlainTextBlankLines } from "./plainTextPaste";
@@ -38,8 +42,9 @@ import ParagraphEndCaretAnchor from "./paragraphEndCaretAnchor";
 import { FloatingTableAnchor } from "@mrnote/core/web/components/console/editor/native-document/floatingTableAnchor.ts";
 import { CellPictureHost } from "./cellPictureHost";
 import { SectionLineGrid } from "@mrnote/core/web/components/console/editor/native-document/sectionLineGrid.ts";
-import type { AnyExtension, NodeViewRendererProps } from "@tiptap/core";
+import type { AnyExtension, CommandProps, NodeViewRendererProps, RawCommands } from "@tiptap/core";
 import { followLinkHint, normalizePictureLinkHref, normalizePictureSourceLink } from "@mrnote/core/web/components/console/editor/native-document/pictureLink.ts";
+import { documentLinkFollowPlugin, linkElementScreenTip, linkMarkView } from "./documentLinkFollow";
 import { isMacPlatform } from "@mrnote/core/web/lib/mac-platform.ts";
 import { normalizeFloatAnchor } from "@mrnote/core/web/lib/office-float-anchor.ts";
 import { isSavableDocumentUrl } from "@mrnote/core/web/lib/document-url-rules.ts";
@@ -129,7 +134,7 @@ import {
   type DocumentTableDesignState,
 } from "@mrnote/core/web/lib/document-table-design-authority.ts";
 import { MrnoteBlockIdExtension } from "@mrnote/core/web/components/console/editor/native-document/blockIds.ts";
-import { SourceHardBreakTail } from "@mrnote/core/web/components/console/editor/native-document/sourceHardBreakTail.ts";
+import { SourceBreakPieceKeys, SourceHardBreakTail } from "@mrnote/core/web/components/console/editor/native-document/sourceHardBreakTail.ts";
 import { WordHorizontalRule } from "@mrnote/core/web/components/console/editor/native-document/wordHorizontalRule.ts";
 import {
   clampImageWidthPercentFree,
@@ -283,6 +288,7 @@ import { PageSpanExtension } from "@mrnote/core/web/components/console/editor/na
 import { AtomRowSlices } from "./paged/atomRowSliceExtension";
 import { NoteSliceIntegrity } from "@mrnote/core/web/components/console/editor/native-document/paged/noteSliceIntegrity.ts";
 import { editsStayInsideTextblocks } from "@mrnote/core/web/components/console/editor/native-document/textblockOnlyEdits.ts";
+import { SheetFact } from "@mrnote/core/web/lib/editor/sheet-facts.ts";
 import { GeneratedListPageNumbers } from "./generatedListPageNumbers";
 import { NewPictureFit } from "./newPictureFit";
 import {
@@ -657,22 +663,36 @@ function verticalCellFlow(cell: HTMLElement): HTMLElement {
  * One visible reason per burst: a refused command may dispatch (and be
  * refused) several times for a single user action.
  */
-function createGridFillerRefusalNotice(
-  translate: (key: string) => string,
-): (reason: "content" | "structure") => void {
+/**
+ * A refusal said once in a light notice (a toast, never a dialog), not again
+ * for the keystrokes that follow it within a moment and are refused too.
+ */
+function createRefusalNotice(translate: (key: string) => string): (key: string) => void {
   let lastShownAt = 0;
-  return (reason) => {
+  return (key) => {
     const now = Date.now();
     if (now - lastShownAt < 1500) return;
     lastShownAt = now;
-    toast({
-      title: translate(
-        reason === "structure"
-          ? "document.tableGridFiller.structureUnwritable"
-          : "document.tableGridFiller.notACell",
-      ),
-    });
+    toast({ title: translate(key) });
   };
+}
+
+function createGridFillerRefusalNotice(
+  translate: (key: string) => string,
+): (reason: "content" | "structure") => void {
+  const notice = createRefusalNotice(translate);
+  return (reason) =>
+    notice(
+      reason === "structure"
+        ? "document.tableGridFiller.structureUnwritable"
+        : "document.tableGridFiller.notACell",
+    );
+}
+
+/** Word's status bar when an edit outside the regions anyone may edit is refused. */
+function createSelectionLockedNotice(translate: (key: string) => string): () => void {
+  const notice = createRefusalNotice(translate);
+  return () => notice("document.rangePermission.selectionLocked");
 }
 
 /**
@@ -772,6 +792,27 @@ interface NativeDocumentPluginRegistryOptions {
   getLocale?: () => string;
 }
 
+/** Sheets holding a code block, asked once per sheet node. */
+const HOLDS_CODE_BLOCK = new SheetFact((node) => node.type.name === "codeBlock");
+
+/** On unless `window.__docsCodeBlockAbsentOff = true` (A/B). */
+function codeBlockAbsentOn(): boolean {
+  return typeof window === "undefined" || (window as Window & { __docsCodeBlockAbsentOff?: boolean }).__docsCodeBlockAbsentOff !== true;
+}
+
+
+
+
+
+
+
+
+
+export function codeBlocksAbsentFrom(name: string, before: ProseMirrorNode, after: ProseMirrorNode): boolean {
+  if (name !== "codeBlock" || !codeBlockAbsentOn()) return false;
+  return !HOLDS_CODE_BLOCK.inDoc(before) && !HOLDS_CODE_BLOCK.inDoc(after);
+}
+
 function createCodeBlockExtension(lowlight: Lowlight): AnyExtension {
   return CodeBlockLowlight.extend({
     // The highlighting plugin found every code block of the old and the new
@@ -788,6 +829,7 @@ function createCodeBlockExtension(lowlight: Lowlight): AnyExtension {
         const apply = state.apply;
         state.apply = function (tr, value, oldState, newState) {
           if (!tr.docChanged) return value;
+          if (codeBlocksAbsentFrom(name, oldState.doc, newState.doc)) return (value as DecorationSet).map(tr.mapping, tr.doc);
           if (
             oldState.selection.$head.parent.type.name !== name &&
             newState.selection.$head.parent.type.name !== name &&
@@ -2414,6 +2456,9 @@ export function createNativeDocumentPluginRegistry({ lowlight, pageId, placehold
   const resolveNotebookId = (): string | null =>
     getNotebookId ? getNotebookId() : (notebookId ?? null);
   const equationCopy = equationRibbonCopy(translate);
+  // Word's "Ctrl+Click to follow link" (⌘ on a Mac): a linked picture's and
+  // a text link's hover text alike.
+  const followLinkHintText = followLinkHint(translate("editor.imageLinkHint"), isMacPlatform());
   // One label set for both picture placements (block `image`, `inlineImage`).
   const imageRuntimeLabels: ImageRuntimeStatusLabels = {
     loading: translate("editor.imageLoading"),
@@ -2439,7 +2484,7 @@ export function createNativeDocumentPluginRegistry({ lowlight, pageId, placehold
       w: translate("editor.imageCrop.w"),
     },
     rotate: translate("presentation.rotateHandle"),
-    followLink: followLinkHint(translate("editor.imageLinkHint"), isMacPlatform()),
+    followLink: followLinkHintText,
     drawing: translate("editor.imageDrawing"),
     webPicture: {
       embed: translate("editor.webPictureEmbed"),
@@ -2547,6 +2592,7 @@ export function createNativeDocumentPluginRegistry({ lowlight, pageId, placehold
         DocumentScrollAnchor,
         MrnoteBlockIdExtension,
         SourceHardBreakTail,
+        SourceBreakPieceKeys,
         WordHorizontalRule,
         HeadingAnchorIdExtension,
         // Word-style gray highlight over the selected range while a toolbar
@@ -2611,6 +2657,10 @@ export function createNativeDocumentPluginRegistry({ lowlight, pageId, placehold
         DocumentInlineAtomRoomMarks,
         // The caret after a field or cross-reference is drawn.
         DocumentInlineAtomCaret,
+        // A range deleted across a section mark, as Word deletes it (every way
+        // of deleting: keys, typing over, cut, paste, drag), before the joins
+        // below and the section chains read the batch.
+        SectionMarkDeletion,
         // Keep Source Formatting pastes a paragraph's formatting with its mark.
         PasteParagraphFormat,
         // Two paragraphs joined: the second's words take the first's style look.
@@ -2620,6 +2670,11 @@ export function createNativeDocumentPluginRegistry({ lowlight, pageId, placehold
         FloatAnchorsFollowParagraphs,
         // Two paragraphs joined: the field end (and next begin) at the second's end stay on the merged one.
         JoinedParagraphFieldSpans,
+        // A field is deleted whole: a selection over one of a cross-paragraph
+        // field's marks takes the field, Backspace after a field selects it,
+        // Delete before one deletes it (after the join above, which it reads).
+        HalfFieldSelection,
+        HalfFieldKeys,
         // A paste ends at what it put in, never on an object after it.
         PasteSelectionEnd,
         // A pasted document's headings and tables stay out of the list
@@ -2823,7 +2878,12 @@ export function createNativeDocumentPluginRegistry({ lowlight, pageId, placehold
                     ? null
                     : append.call(plugin, transactions, oldState, newState),
               });
-            }), linkRunsPastMarkPlugin(this.name)];
+            }), linkRunsPastMarkPlugin(this.name), documentLinkFollowPlugin()];
+          },
+          // Word's hover text on a link: its ScreenTip or address, then
+          // "Ctrl+Click to follow link" (⌘ on a Mac), as a linked picture has.
+          addMarkView() {
+            return ({ mark, inline }) => linkMarkView(mark, inline, followLinkHintText);
           },
           // The stock exit (`exitable`) TYPED a space after a link that ends
           // its paragraph so Right could step out of it: one arrow press
@@ -2872,7 +2932,7 @@ export function createNativeDocumentPluginRegistry({ lowlight, pageId, placehold
               title: {
                 default: null as string | null,
                 parseHTML: (element) =>
-                  normalizeLinkTitle(element.getAttribute("title")),
+                  normalizeLinkTitle(linkElementScreenTip(element, followLinkHintText)),
                 renderHTML: (attributes) => {
                   const title = normalizeLinkTitle(
                     (attributes as { title?: unknown }).title,
@@ -2959,7 +3019,7 @@ export function createNativeDocumentPluginRegistry({ lowlight, pageId, placehold
         
         // document inside its regions only (rangePermissions.ts).
         RangePermission,
-        RangePermissionLane,
+        RangePermissionLane.configure({ onLocked: createSelectionLockedNotice(translate) }),
         // Document Index (Word/WPS "Mark Index Entry" XE + "Insert Index"). ADDITIVE:
         // registers ONE inline "indexEntry" mark carrying a sanitized term. It
         // round-trips through the document schema's open `marks` passthrough (see
@@ -3144,6 +3204,21 @@ export function createNativeDocumentPluginRegistry({ lowlight, pageId, placehold
             const parent = this.parent?.() ?? {};
             return {
               ...parent,
+              // Insert Table at the end of a paragraph's text leaves the
+              // paragraph's empty tail after the table, as Word does (see
+              // splitParagraphTailForTableInsert): a cell or the body no
+              // longer ends with the table the saved file cannot end with.
+              insertTable:
+                (options?: { rows?: number; cols?: number; withHeaderRow?: boolean }) =>
+                (props: CommandProps) => {
+                  if (props.dispatch) {
+                    splitParagraphTailForTableInsert(props.tr, props.editor.extensionManager.attributes);
+                    // An empty line anchoring floats or ending a section stays after the table, as in Word.
+                    keepEmptyLineForTableInsert(props.tr, props.editor.extensionManager.attributes);
+                  }
+                  const parentInsertTable = (parent as Partial<RawCommands>).insertTable;
+                  return parentInsertTable ? parentInsertTable(options)(props) : false;
+                },
               // Table Design > Header Row: the first row's cells become
               // header cells or ordinary ones, all of them unless the FIRST
               // COLUMN is a header column too. prosemirror-tables judges that
@@ -3310,6 +3385,17 @@ export function createNativeDocumentPluginRegistry({ lowlight, pageId, placehold
                   readTableCellMarginsFromElement(element),
                 renderHTML: (attrs: Record<string, unknown>) =>
                   tableCellMarginsAttributes(attrs.tableCellMargin),
+              },
+              // What the Word table's style gives a run of the table that
+              // states none (face, size, colour; reading 558, DQ-1428).
+              // Display only: tableAttributeMirror paints it on the cells
+              // (tableBorders.ts) and the save never writes it. Not carried
+              // through HTML: a pasted copy is a table the save writes
+              // without the source's style, so it shows none of it either.
+              tableStyleRunDefaults: {
+                default: null,
+                parseHTML: () => null,
+                renderHTML: () => ({}),
               },
               tableCaption: {
                 default: null,
@@ -3607,7 +3693,25 @@ export function createNativeDocumentPluginRegistry({ lowlight, pageId, placehold
         // An inserted, pasted or dropped picture is stored beside the page
         // and named by digest (lib/document-picture-objects-upload), so a
         // page of photos never outgrows the page budget and stops saving.
-        ...(guestMode ? [] : [createDocumentPictureObjectsExtension({ getPageId: () => pageId, canWrite: getWriteAllowed })]),
+        // A picture longer than a saved page may hold is named by a
+        // placeholder until it is stored, and the page saves meanwhile; one
+        // that could not be stored is said, once, never left unsaid.
+        ...(guestMode
+          ? []
+          : [
+              createDocumentPictureObjectsExtension({
+                getPageId: () => pageId,
+                canWrite: getWriteAllowed,
+                onPendingPictureFailed: ({ permanent }) =>
+                  toast({
+                    title: translate("editor.pendingPictureNotStored"),
+                    description: translate(
+                      permanent ? "editor.pendingPictureNotStoredPermanent" : "editor.pendingPictureNotStoredRetry",
+                    ),
+                    variant: "destructive",
+                  }),
+              }),
+            ]),
         // A picture pasted from a web page names its address: the paste
         // fetches it into the page; one the page already names is fetched by
         // its own "Embed picture" button (documentWebPictures).
@@ -3628,6 +3732,17 @@ export function createNativeDocumentPluginRegistry({ lowlight, pageId, placehold
         // The editor's last document versions, so a transaction made on one
         // of them is rebased rather than refused (lib/editor/prosemirror-resilience).
         Extension.create({ name: "staleTransactionRebase", addProseMirrorPlugins: () => [staleTransactionRebasePlugin()] }),
+        // The blocks an edit takes out, by id: a later part's save may leave out
+        // only those, or blocks moved to another part (lib/document-part-removals).
+        Extension.create({
+          name: "documentPartRemovals",
+          addProseMirrorPlugins: () => [new Plugin({
+            appendTransaction: (transactions) => {
+              if (!guestMode && pageId) for (const tr of transactions) noteRemovedBlocks(pageId, tr);
+              return null;
+            },
+          })],
+        }),
         // guestMode short-circuits each block's authed calls (upload/convert/
         // attachment fetch, task complete, deck add) on the public demo; default
         // false leaves the console path byte-for-byte unchanged.

@@ -131,11 +131,13 @@
   transform-origin: 0 0;
 }
 
-/* While the zoom moves (WindowCanvas markZoomMoving): one compositor layer,
+/* While the zoom moves (WindowCanvas markZoomMoving), or the view flies to a
+   place (WindowCanvas flyViewTo, moved by a transform): one compositor layer,
    so each step scales what was already drawn instead of drawing every window
    again at the new scale; the attribute goes once the zoom rests and the
    desk is drawn sharp at the scale it settled on. */
-.wm-canvas-zoom-layer[data-zooming] {
+.wm-canvas-zoom-layer[data-zooming],
+.wm-canvas-zoom-layer[data-flying] {
   will-change: transform;
 }
 
@@ -1743,6 +1745,7 @@ button.wm-titlebar-readonly-status {
    accessible status while giving the document name priority. */
 @container window-titlebar (max-width: 520px) {
   .wm-titlebar-collab-button,
+  .wm-titlebar-labelled-button,
   .wm-titlebar-connection-status {
     width: 32px;
     padding: 0;
@@ -1750,6 +1753,7 @@ button.wm-titlebar-readonly-status {
   }
 
   .wm-titlebar-collab-button > span,
+  .wm-titlebar-labelled-button > span,
   .wm-titlebar-connection-status > span,
   .wm-titlebar-presence .wm-titlebar-agent-presence > span,
   .wm-titlebar-presence .wm-titlebar-owner-name {
@@ -1773,6 +1777,7 @@ button.wm-titlebar-readonly-status {
 @container touch-shell (min-width: 0px) {
   @container window-titlebar (max-width: 650px) {
     .wm-titlebar-collab-button,
+    .wm-titlebar-labelled-button,
     .wm-titlebar-connection-status {
       width: 32px;
       padding: 0;
@@ -1780,6 +1785,7 @@ button.wm-titlebar-readonly-status {
     }
   
     .wm-titlebar-collab-button > span,
+    .wm-titlebar-labelled-button > span,
     .wm-titlebar-connection-status > span,
     .wm-titlebar-presence .wm-titlebar-agent-presence > span,
     .wm-titlebar-presence .wm-titlebar-owner-name {
@@ -1829,6 +1835,8 @@ button.wm-titlebar-readonly-status {
   overflow: auto;
   min-height: 0;
   background: var(--bg-base, #ffffff);
+   
+  overscroll-behavior: none;
 }
 
 /* Out of sight (off the view, or under other windows: WindowCanvas,
@@ -2281,6 +2289,24 @@ button.wm-titlebar-readonly-status {
   position: relative;
   display: grid;
   place-items: center;
+}
+
+/* the AI deck's tile (CreatePageMenu tiles): the AI tile's picture box (OfficeHome .aiArt), a warm stage wash */
+.native-create-page-tile__art--ai-deck {
+  width: var(--office-home-scene-w, 112px);
+  height: var(--office-home-scene-h, 52px);
+  border-radius: 12px;
+  background: linear-gradient(135deg, #fdeedd 0%, #ece8fd 100%);
+  color: #5b4bd6;
+}
+
+:is([data-theme-mode="dark"], [data-theme-mode="high-contrast"]) .native-create-page-tile__art--ai-deck {
+  background: linear-gradient(
+    135deg,
+    color-mix(in srgb, #f59e0b 20%, var(--console-surface, #151a22)) 0%,
+    color-mix(in srgb, #8b5cf6 22%, var(--console-surface, #151a22)) 100%
+  );
+  color: #c4b5fd;
 }
 
 .native-create-page-tile__busy {

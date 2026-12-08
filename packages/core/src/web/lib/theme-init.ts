@@ -15,15 +15,19 @@ import { productSurfaceInitStatements } from "./product-surface";
 
 export const THEME_KEY = "app-theme-choice";
 
-/**
- * CSP source hash of {@link themeInitScript}. The root layout is rendered
- * statically, so it cannot read the per-request nonce the production CSP
- * (proxy.ts) issues; without this hash the bootstrap was refused
- * ("Executing inline script violates ... script-src 'self' 'nonce-…'
- * 'strict-dynamic'") and the stored theme was not applied before paint.
- * tests/unit/proxy-auth.test.ts recomputes it from the script.
- */
-export const THEME_INIT_SCRIPT_SHA256 = "CAPYASEe9lMJXSIDe4GfISSrNjK9lEI2K7gX3xZp5r8=";
+
+
+
+
+
+
+
+
+
+
+
+export const THEME_INIT_SCRIPT_SHA256 =
+  "Y7ZWGYJMouQZTY8jnQgzSt9jZtD4kO2CJSvwfdmCwv4=";
 
 /**
  * Inline IIFE string injected before React hydration so there is no flash of

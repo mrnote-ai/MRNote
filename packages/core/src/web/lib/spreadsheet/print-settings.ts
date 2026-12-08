@@ -1755,6 +1755,14 @@ export interface PaginateInput {
    * leaves the 7 spare dots but not the floor's 8 more). Fit To fits in the
    * stated margins' room. Absent: no floor. The API's writer ``col_spare``. */
   marginLeft?: number;
+  /** Repeated print titles whose last row the file marks thickBot stand the
+   * body 8 printer dots below them (OFFICE_TITLE_THICK_GAP_DOTS), points:
+   * Windows Excel takes that room from every page they repeat on, except one
+   * whose body opens right after them or before them (``gaplessRowStarts``,
+   * positions; lookwin lw251 x26, R552-X26). The API's paginate_axis
+   * ``title_gap`` / ``gapless_starts``. */
+  titleGapRows?: number;
+  gaplessRowStarts?: readonly number[];
   /** Parsed printSettings for this sheet. */
   settings: PrintSettings;
 }
@@ -1769,6 +1777,8 @@ function paginateAxis(
   hiddenLed?: ReadonlySet<number>,
   hiddenTail = false,
   blankTail = false,
+  titleGap = 0,
+  gaplessStarts?: ReadonlySet<number>,
 ): Array<[number, number]> {
   const sizeAt = (index: number) => {
     const candidate = sizes?.[index];
@@ -1794,18 +1804,23 @@ function paginateAxis(
     // the page) before a line wider than the page stand a band of their own,
     // its pages blank (lookwin R466-X78: A:B hidden before a 120-character C,
     // 8 blank pages). The API's paginate_axis ``hidden_led``.
-    if (hiddenLed?.has(start) && overflowed && sizeAt(start) > available) ranges.push([start, start - 1]);
+    // Repeated titles ending on a thickBot row take their gap from the page
+    // (``titleGap``), unless its body opens right after or before them.
+    const pageAvailable = titleGap > 0 && !gaplessStarts?.has(start)
+      ? Math.max(available - titleGap, fallbackSize)
+      : available;
+    if (hiddenLed?.has(start) && overflowed && sizeAt(start) > pageAvailable) ranges.push([start, start - 1]);
     let end = start;
     let used = 0;
     while (end < total) {
       if (end > start && forced.has(end)) break;
       const size = sizeAt(end);
-      if (end > start && used + size > available) break;
+      if (end > start && used + size > pageAvailable) break;
       used += size;
       end += 1;
     }
     ranges.push([start, Math.max(start, end - 1)]);
-    overflowed = used > available;
+    overflowed = used > pageAvailable;
     start = Math.max(start + 1, end);
   }
   // Hidden lines the range runs on into past its last shown one, after a band
@@ -1867,6 +1882,11 @@ export function paginateSheet(input: PaginateInput): PageBreakResult {
     rowHeight,
     rowSizes,
     printManualBreaksApply(settings.scaling, "row") ? settings.manualRowBreaks : undefined,
+    undefined,
+    false,
+    false,
+    Number.isFinite(input.titleGapRows) && repeatRowCount > 0 ? Math.max(0, input.titleGapRows!) : 0,
+    input.gaplessRowStarts?.length ? new Set(input.gaplessRowStarts) : undefined,
   );
   const colRanges = paginateAxis(
     totalCols,

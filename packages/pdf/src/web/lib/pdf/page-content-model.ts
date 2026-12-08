@@ -639,6 +639,9 @@ export function getTextBoxEdits(
         id: String(item.id || ""),
         sourceText: readPdfSourceTextBoxBinding(item.sourceText) ?? undefined,
         page: Number.isInteger(page) && page >= 0 ? page : -1,
+        // On a page inserted in MR Office (lib/pdf/inserted-page-identity):
+        // dropped here, a reload put the box on the page before it.
+        insertedPageId: sanitizeInsertedPageId(item.insertedPageId) ?? undefined,
         x: Number(item.x) || 0,
         y: Number(item.y) || 0,
         width: Number(item.width) || 0,
@@ -1012,6 +1015,36 @@ export function setPdfPageSizes(
     });
   }
   return [...byPage.values()].sort((left, right) => left.page - right.page);
+}
+
+
+
+
+
+
+
+
+
+
+
+export function pdfPageSizesChangeNothing(
+  before: readonly PdfPageSizeEntry[],
+  after: readonly PdfPageSizeEntry[],
+  pages: readonly number[],
+  sourceSizes: Readonly<Record<number, FlattenPageSize>>,
+): boolean {
+  const same = (a: number, b: number) => Math.abs(a - b) < 0.01;
+  const box = (entries: readonly PdfPageSizeEntry[], page: number) => {
+    const entry = entries.find((candidate) => candidate.page === page);
+    if (entry) return { width: entry.width, height: entry.height };
+    const source = sourceSizes[page];
+    return source ? { width: source.width, height: source.height } : null;
+  };
+  return pages.every((page) => {
+    const was = box(before, page);
+    const now = box(after, page);
+    return Boolean(was && now && same(was.width, now.width) && same(was.height, now.height));
+  });
 }
 
 export function getPdfDocumentDecorations(

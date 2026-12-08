@@ -3,6 +3,7 @@
  * Copyright (C) 2026 MRNote. SPDX-License-Identifier: AGPL-3.0-only
  * Licensed under the GNU AGPL v3 with the additional terms in NOTICE.md.
  */
+import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
 import { EMU_PER_PT, WORD_LINE_MULTIPLE_MAX, WORD_LINE_MULTIPLE_MIN } from "../../../../lib/office-units";
 
 /**
@@ -36,6 +37,50 @@ import { EMU_PER_PT, WORD_LINE_MULTIPLE_MAX, WORD_LINE_MULTIPLE_MIN } from "../.
 
 /** The inline mark name. Kept in a constant so the extension + tests agree. */
 export const FOOTNOTE_MARK_NAME = "footnoteRef";
+
+/** A note reference or a section break, by its place from the start of the
+ * top-level node holding it. */
+interface NoteMarkerEntry { node: ProseMirrorNode; pos: number }
+const noteMarkersByChild = new WeakMap<ProseMirrorNode, readonly NoteMarkerEntry[]>();
+
+function noteMarkersOf(child: ProseMirrorNode): readonly NoteMarkerEntry[] {
+  const kept = noteMarkersByChild.get(child);
+  if (kept) return kept;
+  const found: NoteMarkerEntry[] = [];
+  const at = (node: ProseMirrorNode, pos: number) => {
+    if (node.type.name === FOOTNOTE_MARK_NAME || node.type.name === "sectionBreak") found.push({ node, pos });
+  };
+  at(child, 0);
+  child.descendants((node, pos) => {
+    at(node, pos + 1);
+    return true;
+  });
+  noteMarkersByChild.set(child, found);
+  return found;
+}
+
+
+
+
+
+
+
+
+
+
+
+export function forEachNoteMarker(doc: ProseMirrorNode, visit: (node: ProseMirrorNode, pos: number) => void): void {
+  if (typeof window !== "undefined" && (window as Window & { __docsNoteMarkerMemoOff?: boolean }).__docsNoteMarkerMemoOff === true) {
+    doc.descendants((node, pos) => {
+      if (node.type.name === FOOTNOTE_MARK_NAME || node.type.name === "sectionBreak") visit(node, pos);
+      return true;
+    });
+    return;
+  }
+  doc.forEach((child, offset) => {
+    for (const entry of noteMarkersOf(child)) visit(entry.node, offset + entry.pos);
+  });
+}
 
 /** The two placement modes Word/WPS offer for the note list. */
 export const FOOTNOTE_MODES = ["footnote", "endnote"] as const;
@@ -90,6 +135,130 @@ export interface FootnoteRun {
   math?: string;
   /** The formula is a display equation (`m:oMathPara`, on its own line). */
   mathDisplay?: true;
+  /**
+   * The note's tracked changes on this run (an imported Word note's `w:ins`
+   * / `w:del` / `w:rPrChange`, reading 551): struck words are words of the
+   * note, as in the body. Review > Accept All / Reject All settles them in the
+   * store (`settleFootnoteRevisions`); the save writes them as Word does.
+   */
+  trackInsertion?: FootnoteRevision;
+  trackDeletion?: FootnoteRevision;
+  trackFormatting?: FootnoteFormatRevision;
+}
+
+/** One tracked change of a note run: the body's change attributes. */
+export interface FootnoteRevision {
+  revisionId: string;
+  author: string | null;
+  timestamp: number | null;
+  /**
+   * A tracked move's name (reading 553): a deletion naming it is the move's
+   * source, an insertion its destination. Word accepts or rejects the two
+   * ends together.
+   */
+  moveName?: string;
+}
+
+/**
+ * A note paragraph's mark inserted or deleted where Accept All (a deleted
+ * mark) or Reject All (an inserted one) joins the paragraph to the next,
+ * as Word does (reading 553).
+ */
+export interface FootnoteMarkRevision extends FootnoteRevision {
+  kind: "insertion" | "deletion";
+  /** The white space where the two paragraphs meet (the store trims it at
+   * each paragraph's edge); the joined paragraph holds it. */
+  gap?: string;
+}
+
+/** The formatting a formatting change records as before (whitelisted flags). */
+export type FootnoteRecordedFormat = Partial<Record<FootnoteMarkFlag, true>> & {
+  highlight?: string;
+};
+
+/** A note run's tracked formatting change, with what it records as before. */
+export interface FootnoteFormatRevision extends FootnoteRevision {
+  previous: FootnoteRecordedFormat;
+}
+
+/** The tracked-change fields of a note run. */
+export const FOOTNOTE_REVISION_FIELDS = ["trackInsertion", "trackDeletion", "trackFormatting"] as const;
+
+const NOTE_REVISION_ID_RE = /^[0-9]{1,10}$/;
+const NOTE_MOVE_NAME_RE = /^[A-Za-z0-9_.-]{1,64}$/;
+const NOTE_MARK_GAP_RE = /^[ \t\u00a0\u3000]{1,16}$/;
+const NOTE_REVISION_AUTHOR_LIMIT = 255;
+const NOTE_REVISION_AUTHOR_CONTROL_RE = /[\u0000-\u001f\u007f-\u009f]+/g;
+
+/** A note run's tracked change, or undefined when it is not one. */
+export function sanitizeFootnoteRevision(value: unknown): FootnoteRevision | undefined {
+  if (!value || typeof value !== "object") return undefined;
+  const record = value as Record<string, unknown>;
+  const revisionId = typeof record.revisionId === "string" ? record.revisionId : "";
+  if (!NOTE_REVISION_ID_RE.test(revisionId)) return undefined;
+  const author =
+    typeof record.author === "string"
+      ? record.author
+          .replace(NOTE_REVISION_AUTHOR_CONTROL_RE, " ")
+          .replace(/\s+/g, " ")
+          .trim()
+          .slice(0, NOTE_REVISION_AUTHOR_LIMIT) || null
+      : null;
+  const timestamp =
+    typeof record.timestamp === "number" && Number.isFinite(record.timestamp) && record.timestamp >= 0
+      ? Math.floor(record.timestamp)
+      : null;
+  const moveName =
+    typeof record.moveName === "string" && NOTE_MOVE_NAME_RE.test(record.moveName) ? record.moveName : undefined;
+  return moveName ? { revisionId, author, timestamp, moveName } : { revisionId, author, timestamp };
+}
+
+/**
+ * A note's `markRevisions`, one per rich paragraph (reading 553), or
+ * undefined when the value is not that -- a list of another length no
+ * longer stands for the note's paragraphs (an edit added or took one).
+ */
+export function sanitizeFootnoteMarkRevisions(
+  value: unknown,
+  paragraphs: number,
+): (FootnoteMarkRevision | null)[] | undefined {
+  if (!Array.isArray(value) || value.length !== paragraphs) return undefined;
+  const out: (FootnoteMarkRevision | null)[] = [];
+  for (const item of value) {
+    const kind = (item as Record<string, unknown> | null)?.kind;
+    const revision = kind === "insertion" || kind === "deletion" ? sanitizeFootnoteRevision(item) : undefined;
+    if (!revision) {
+      out.push(null);
+      continue;
+    }
+    const { moveName: _move, ...rest } = revision;
+    void _move;
+    const gap = (item as Record<string, unknown>).gap;
+    out.push({
+      ...rest,
+      kind: kind as FootnoteMarkRevision["kind"],
+      ...(typeof gap === "string" && NOTE_MARK_GAP_RE.test(gap) ? { gap } : {}),
+    });
+  }
+  return out.some((item) => item !== null) ? out : undefined;
+}
+
+/** A note run's tracked formatting change, or undefined when it is not one. */
+export function sanitizeFootnoteFormatRevision(value: unknown): FootnoteFormatRevision | undefined {
+  const revision = sanitizeFootnoteRevision(value);
+  const raw = (value as Record<string, unknown> | null)?.previous;
+  if (!revision || !raw || typeof raw !== "object") return undefined;
+  const recorded = raw as Record<string, unknown>;
+  const previous: FootnoteRecordedFormat = {};
+  for (const flag of FOOTNOTE_RUN_FLAGS) if (recorded[flag] === true) previous[flag] = true;
+  const highlight = sanitizeNoteHighlight(recorded.highlight);
+  if (highlight) previous.highlight = highlight;
+  return { ...revision, previous };
+}
+
+/** Whether a note run carries a tracked change. */
+export function footnoteRunHasRevision(run: FootnoteRun): boolean {
+  return FOOTNOTE_REVISION_FIELDS.some((field) => run[field] !== undefined);
 }
 
 /** The character a note formula stands as (U+FFFC OBJECT REPLACEMENT). */
@@ -172,6 +341,24 @@ export interface FootnoteEntry {
   paragraphFormat?: FootnoteParagraphFormat;
   /** Each paragraph's own Exactly / At least line (null: the note's line). */
   paragraphLines?: (FootnoteParagraphLine | null)[];
+  /**
+   * The note's runs carry its tracked changes (reading 551). Kept with them:
+   * a store rewritten without it (an older editor) tells the save its note's
+   * changes were not seen, so they are kept in the file, never decided.
+   */
+  revisionsRead?: true;
+  /**
+   * Each rich paragraph's mark inserted or deleted where Accept All /
+   * Reject All joins it to the next (reading 553), null where none; settled
+   * with the note's words. Kept only while it has one item per paragraph.
+   */
+  markRevisions?: (FootnoteMarkRevision | null)[];
+  /**
+   * The store keeps the note's joining paragraph marks (reading 553): a
+   * store rewritten without it tells the save they were not seen, so they
+   * stay in the file, never decided.
+   */
+  markRevisionsRead?: true;
 }
 
 /** A note paragraph's own Exactly / At least line. */
@@ -445,6 +632,13 @@ export function sanitizeFootnoteRichBody(
         run.highlight = highlight;
         sawFormatting = true;
       }
+      const inserted = sanitizeFootnoteRevision(record.trackInsertion);
+      const deleted = sanitizeFootnoteRevision(record.trackDeletion);
+      const formatting = sanitizeFootnoteFormatRevision(record.trackFormatting);
+      if (inserted) run.trackInsertion = inserted;
+      if (deleted) run.trackDeletion = deleted;
+      if (formatting) run.trackFormatting = formatting;
+      if (inserted || deleted || formatting) sawFormatting = true;
       runs.push(run);
     }
     paragraphs.push(runs);
@@ -478,6 +672,11 @@ function runFlags(run: FootnoteRun): Omit<FootnoteRun, "text"> {
   }
   if (typeof run.href === "string") flags.href = run.href;
   if (typeof run.highlight === "string") flags.highlight = run.highlight;
+  // A note's tracked changes go with its words through every slice and
+  // splice (a note cut by a page; reading 551).
+  if (run.trackInsertion) flags.trackInsertion = run.trackInsertion;
+  if (run.trackDeletion) flags.trackDeletion = run.trackDeletion;
+  if (run.trackFormatting) flags.trackFormatting = run.trackFormatting;
   return flags;
 }
 
@@ -515,7 +714,10 @@ function sameRunFlags(
     left.href === right.href &&
     left.highlight === right.highlight &&
     left.math === right.math &&
-    left.mathDisplay === right.mathDisplay
+    left.mathDisplay === right.mathDisplay &&
+    FOOTNOTE_REVISION_FIELDS.every(
+      (key) => JSON.stringify(left[key] ?? null) === JSON.stringify(right[key] ?? null),
+    )
   );
 }
 
@@ -704,6 +906,7 @@ export function normalizeFootnote(value: unknown): FootnoteEntry | null {
     : undefined;
   const paragraphFormat = sanitizeFootnoteParagraphFormat(record.paragraphFormat);
   const paragraphLines = sanitizeFootnoteParagraphLines(record.paragraphLines);
+  const markRevisions = rich ? sanitizeFootnoteMarkRevisions(record.markRevisions, rich.length) : undefined;
   return {
     ...entry,
     ...(markFlags ? { markFlags } : {}),
@@ -711,6 +914,9 @@ export function normalizeFootnote(value: unknown): FootnoteEntry | null {
     ...(pictures ? { sourceMediaPictures: pictures } : {}),
     ...(paragraphFormat ? { paragraphFormat } : {}),
     ...(paragraphLines ? { paragraphLines } : {}),
+    ...(record.revisionsRead === true ? { revisionsRead: true as const } : {}),
+    ...(markRevisions ? { markRevisions } : {}),
+    ...(record.markRevisionsRead === true ? { markRevisionsRead: true as const } : {}),
   };
 }
 
@@ -858,6 +1064,235 @@ function withFootnoteMarkFlags(
     ),
   );
   return sanitizeFootnoteRichBody(applied);
+}
+
+/** Whether any note of the store carries a tracked change. */
+export function footnotesHoldRevisions(notes: readonly FootnoteEntry[]): boolean {
+  return notes.some((note) => noteHoldsRevisions(note));
+}
+
+function noteHoldsRevisions(note: FootnoteEntry): boolean {
+  return Boolean(note.rich?.some((runs) => runs.some(footnoteRunHasRevision)) || note.markRevisions?.length);
+}
+
+/** How one of a note's tracked changes is settled. */
+export type FootnoteRevisionDecision = "accept" | "reject";
+
+/** What a note's tracked change is: words typed, struck, formatted, or a paragraph mark typed or struck. */
+export type FootnoteRevisionKind = "insertion" | "deletion" | "formatting";
+
+/**
+ * Which of a note's tracked changes a review command settles, and how: the
+ * decision for one change, null to leave it as it is.
+ */
+export type FootnoteRevisionPick = (
+  revision: FootnoteRevision,
+  kind: FootnoteRevisionKind,
+  note: FootnoteEntry,
+) => FootnoteRevisionDecision | null;
+
+/**
+ * The store with every note's tracked changes settled as Review > Accept All
+ * (`accept`) or Reject All does in Word: an accepted insertion's words stay,
+ * a rejected one's go; an accepted deletion's words go, a rejected one's
+ * stay; words one reviewer typed and another struck go either way; a
+ * formatting change accepted keeps the run's formatting, rejected gives it
+ * back what the change records. A NEW array; the same one when nothing
+ * changed.
+ */
+export function settleFootnoteRevisions(
+  notes: FootnoteEntry[],
+  accept: boolean,
+): FootnoteEntry[] {
+  const decision: FootnoteRevisionDecision = accept ? "accept" : "reject";
+  return settleFootnoteRevisionsWhere(notes, () => decision);
+}
+
+/**
+ * The store with the tracked changes `pick` names settled each its own way
+ * (Word's Accept / Reject on one change, Accept / Reject All Shown: the
+ * reviewers shown), the others left as they are: an insertion rejected or a
+ * deletion accepted takes its words away; words one reviewer typed and
+ * another struck go when either decision takes them, and keep the change
+ * left undecided otherwise; a formatting change rejected gives the run back
+ * what it records. A paragraph mark whose decision takes it away runs its
+ * paragraph on into the next, as Word joins them (reading 553). A NEW array;
+ * the same one when nothing is settled.
+ */
+export function settleFootnoteRevisionsWhere(
+  notes: FootnoteEntry[],
+  pick: FootnoteRevisionPick,
+): FootnoteEntry[] {
+  let changed = false;
+  const next = notes.map((note) => {
+    if (!note.rich || !noteHoldsRevisions(note)) return note;
+    let settledAny = false;
+    const decide = (revision: FootnoteRevision | undefined, kind: FootnoteRevisionKind) => {
+      if (!revision) return null;
+      const decision = pick(revision, kind, note);
+      if (decision) settledAny = true;
+      return decision;
+    };
+    const resolved = note.rich.map((runs) =>
+      runs.flatMap((run): FootnoteRun[] => {
+        if (!footnoteRunHasRevision(run)) return [run];
+        const inserted = decide(run.trackInsertion, "insertion");
+        const deleted = decide(run.trackDeletion, "deletion");
+        const formatted = decide(run.trackFormatting, "formatting");
+        if (inserted === "reject" || deleted === "accept") return [];
+        const { trackInsertion, trackDeletion, trackFormatting, ...rest } = run;
+        const kept: FootnoteRun = { ...rest };
+        if (trackInsertion && !inserted) kept.trackInsertion = trackInsertion;
+        if (trackDeletion && !deleted) kept.trackDeletion = trackDeletion;
+        if (!trackFormatting || formatted === "accept") return [kept];
+        if (!formatted) return [{ ...kept, trackFormatting }];
+        const plain: FootnoteRun = { ...kept };
+        for (const flag of FOOTNOTE_RUN_FLAGS) delete plain[flag];
+        delete plain.highlight;
+        return [{ ...plain, ...trackFormatting.previous }];
+      }),
+    );
+    // A paragraph whose mark goes (an accepted deleted mark, a rejected
+    // inserted one) runs on into the next paragraph, as Word joins them
+    // (reading 553); its words left after the settling go first. The joined
+    // paragraph keeps the next one's mark, and a mark left undecided stays.
+    const marks = note.markRevisions?.length === resolved.length ? note.markRevisions : undefined;
+    const rich: FootnoteRun[][] = [];
+    const keptMarks: (FootnoteMarkRevision | null)[] = [];
+    let carried: FootnoteRun[] = [];
+    for (let index = 0; index < resolved.length; index += 1) {
+      const joined: FootnoteRun[] = [...carried, ...resolved[index]];
+      carried = [];
+      const mark = marks?.[index] ?? null;
+      const decision = mark ? decide(mark, mark.kind) : null;
+      const goes = decision ? (decision === "accept" ? mark?.kind === "deletion" : mark?.kind === "insertion") : false;
+      if (goes && index < resolved.length - 1) {
+        carried = mark?.gap ? [...joined, { text: mark.gap }] : joined;
+        continue;
+      }
+      rich.push(joined);
+      keptMarks.push(decision ? null : mark);
+    }
+    if (!settledAny) return note;
+    changed = true;
+    const settled = sanitizeFootnoteRichBody(rich);
+    const body = sanitizeFootnoteBody(footnoteRichBodyText(settled ?? rich));
+    const { rich: _old, markRevisions: _marks, ...rest } = note;
+    void _old;
+    void _marks;
+    const left = settled && keptMarks.length === settled.length && keptMarks.some((mark) => mark !== null) ? keptMarks : undefined;
+    return settled ? { ...rest, body, rich: settled, ...(left ? { markRevisions: left } : {}) } : { ...rest, body };
+  });
+  return changed ? next : notes;
+}
+
+/** One tracked change of a footnote or endnote, as the Reviewing pane lists it. */
+export interface FootnoteTrackedChange {
+  story: NoteStream;
+  noteId: string;
+  kind: FootnoteRevisionKind | "move";
+  /** The change's revision (a move: its source's). */
+  revisionId: string;
+  /** A tracked move's name: its two ends are one change (reading 553). */
+  moveName?: string;
+  /** The change is a paragraph's own mark (its ¶), not any of its words. */
+  paragraphMark?: true;
+  author: string | null;
+  timestamp: number | null;
+  snippet: string;
+  truncated: boolean;
+}
+
+const NOTE_CHANGE_SNIPPET_LENGTH = 120;
+const NOTE_CHANGE_CONTROL_RE = /[\u0000-\u001f\u007f-\u009f]+/g;
+
+/**
+ * Every tracked change of the note store, note by note in `orderedIds`
+ * order (the order the notes' references stand in the body; notes no
+ * reference names are not listed), footnotes first and then endnotes, as
+ * Word's Reviewing pane lists a document's footnote and endnote changes
+ * after its main text's. A change's runs make one entry; a move's two ends
+ * make one.
+ */
+export function listFootnoteTrackedChanges(
+  notes: readonly FootnoteEntry[],
+  orderedIds: readonly string[],
+  mode: FootnoteMode,
+): FootnoteTrackedChange[] {
+  const byId = new Map(notes.map((note) => [note.id, note]));
+  const seen = new Set<string>();
+  const streams: Record<NoteStream, FootnoteTrackedChange[]> = { footnote: [], endnote: [] };
+  for (const rawId of orderedIds) {
+    const note = byId.get(rawId);
+    if (!note || seen.has(note.id) || !note.rich || !noteHoldsRevisions(note)) continue;
+    seen.add(note.id);
+    const story = noteStreamOf(note.id, mode);
+    const entries = new Map<string, FootnoteTrackedChange & { text: string }>();
+    const add = (
+      revision: FootnoteRevision,
+      kind: FootnoteRevisionKind,
+      text: string,
+      paragraphMark?: boolean,
+    ) => {
+      const key = revision.moveName ? `move:${revision.moveName}` : `${kind}:${revision.revisionId}${paragraphMark ? ":mark" : ""}`;
+      const found = entries.get(key);
+      if (found) {
+        if (!(revision.moveName && kind === "insertion")) found.text += text;
+        if (revision.moveName && kind === "deletion") found.revisionId = revision.revisionId;
+        return;
+      }
+      entries.set(key, {
+        story,
+        noteId: note.id,
+        kind: revision.moveName ? "move" : kind,
+        revisionId: revision.revisionId,
+        ...(revision.moveName ? { moveName: revision.moveName } : {}),
+        ...(paragraphMark ? { paragraphMark: true as const } : {}),
+        author: revision.author,
+        timestamp: revision.timestamp,
+        snippet: "",
+        truncated: false,
+        text,
+      });
+    };
+    const marks = note.markRevisions?.length === note.rich.length ? note.markRevisions : undefined;
+    note.rich.forEach((runs, index) => {
+      for (const run of runs) {
+        const text = isNoteMathRun(run) ? NOTE_MATH_CHAR : run.text;
+        if (run.trackInsertion) add(run.trackInsertion, "insertion", text);
+        if (run.trackDeletion) add(run.trackDeletion, "deletion", text);
+        if (run.trackFormatting) add(run.trackFormatting, "formatting", text);
+      }
+      const mark = marks?.[index];
+      if (mark) add(mark, mark.kind, "¶", true);
+    });
+    for (const { text, ...entry } of entries.values()) {
+      const raw = text.replace(NOTE_CHANGE_CONTROL_RE, " ").replace(/\s+/g, " ").trim();
+      streams[story].push({
+        ...entry,
+        snippet: raw.slice(0, NOTE_CHANGE_SNIPPET_LENGTH),
+        truncated: raw.length > NOTE_CHANGE_SNIPPET_LENGTH,
+      });
+    }
+  }
+  return [...streams.footnote, ...streams.endnote];
+}
+
+/**
+ * The pick that settles one listed note change (Word: Accept / Reject on a
+ * footnote's change settles that one only; a move's two ends together).
+ */
+export function footnoteChangePick(
+  change: Pick<FootnoteTrackedChange, "noteId" | "revisionId" | "moveName" | "kind" | "paragraphMark">,
+  decision: FootnoteRevisionDecision,
+): FootnoteRevisionPick {
+  return (revision, kind, note) => {
+    if (note.id !== change.noteId) return null;
+    if (change.moveName) return revision.moveName === change.moveName ? decision : null;
+    if (revision.moveName || revision.revisionId !== change.revisionId) return null;
+    if (change.kind === "formatting" ? kind !== "formatting" : kind === "formatting") return null;
+    return decision;
+  };
 }
 
 /**

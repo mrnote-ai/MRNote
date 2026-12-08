@@ -1030,7 +1030,7 @@ function drawElement(element: HTMLElement): boolean {
       const place = characterPlace(charRects[0], own, box, L, axisAligned, toLocal, codePoint);
       if (!place) continue;
       const { left, baseline } = place;
-      const resolved = resolveFace(families, weight, italic, codePoint === 0xa0 ? 0x20 : codePoint, true, false);
+      const resolved = resolveFace(families, weight, italic, codePoint === 0xa0 ? 0x20 : codePoint, true, false, true);
       if (resolved === "pending") {
         waiting = true;
         continue;
@@ -1279,7 +1279,7 @@ function svgTitleGlyphs(
   for (const grapheme of measured.graphemes) {
     const codePoint = grapheme.text.codePointAt(0)!;
     if (grapheme.text.trim()) {
-      const resolved = resolveFace(families, weight, italic, codePoint === 0xa0 ? 0x20 : codePoint, true, false);
+      const resolved = resolveFace(families, weight, italic, codePoint === 0xa0 ? 0x20 : codePoint, true, false, true);
       if (typeof resolved === "string" || !resolved.face.url) return null;
       const wght = drawnWeight(resolved.face, resolved.metrics, weight);
       if (wght === null) return null;
@@ -1344,7 +1344,7 @@ function canvasGlyphs(context: CanvasRenderingContext2D, text: string): { placed
     prefix += segment;
     if (!segment.trim()) continue;
     const codePoint = segment.codePointAt(0)!;
-    const resolved = resolveFace(families, font.weight, font.italic, codePoint === 0xa0 ? 0x20 : codePoint, true, false);
+    const resolved = resolveFace(families, font.weight, font.italic, codePoint === 0xa0 ? 0x20 : codePoint, true, false, true);
     if (typeof resolved === "string" || !resolved.face.url) return null;
     const served = drawsServedFile(resolved);
     if (served === "pending") return null;
@@ -1414,7 +1414,7 @@ setOfficeTextOutlineCanvasBand(canvasBand, canvasFill);
 setOfficeTextOutlineGlyphLookup((text, family, weight, italic, sizePx) => {
   if (!text.trim() || SHAPED.test(text)) return null;
   const codePoint = text.codePointAt(0)!;
-  const resolved = resolveFace(splitFamilyList(family), weight, italic, codePoint === 0xa0 ? 0x20 : codePoint, true, false);
+  const resolved = resolveFace(splitFamilyList(family), weight, italic, codePoint === 0xa0 ? 0x20 : codePoint, true, false, true);
   if (resolved === "pending") return "pending";
   if (typeof resolved === "string" || !resolved.face.url) return null;
   const wght = drawnWeight(resolved.face, resolved.metrics, weight);

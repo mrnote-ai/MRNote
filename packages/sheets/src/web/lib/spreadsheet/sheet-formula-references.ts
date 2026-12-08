@@ -57,6 +57,12 @@ export interface SheetFormulaReferenceOptions {
   /** The rewrite a defined name's `ref` takes instead of `rewrite` (its
    * formula is stored without the `=` a cell's has). */
   nameRewrite?: FormulaRewrite;
+  /**
+   * Where a held result's input on `sheet` reads from after the rewrite: the
+   * sheet's new name, null when the sheet is gone (the result is then dropped,
+   * as a line edit drops one whose area it erases), or the name unchanged.
+   */
+  keptInputSheet?: (sheet: string) => string | null;
 }
 
 function isRecord(value: unknown): value is JsonRecord {
@@ -115,7 +121,44 @@ function rewriteArray(
   return changed ? next : items;
 }
 
-function rewriteCells(cells: unknown, rewrite: FormulaRewrite): unknown {
+
+
+
+
+
+
+
+
+
+
+
+function keptResultFollowingRewrite(
+  kept: unknown,
+  formula: string,
+  next: string,
+  keptInputSheet: ((sheet: string) => string | null) | undefined,
+): unknown {
+  if ((globalThis as { __sheetKeptResultRenameOff?: boolean }).__sheetKeptResultRenameOff) return kept;
+  if (!isRecord(kept) || kept.formula !== formula) return kept;
+  if (!Array.isArray(kept.inputs) || !keptInputSheet) return { ...kept, formula: next };
+  const inputs: unknown[] = [];
+  for (const input of kept.inputs) {
+    if (!isRecord(input) || typeof input.sheet !== "string") {
+      inputs.push(input);
+      continue;
+    }
+    const sheet = keptInputSheet(input.sheet);
+    if (sheet === null) return undefined;
+    inputs.push(sheet === input.sheet ? input : { ...input, sheet });
+  }
+  return { ...kept, formula: next, inputs };
+}
+
+function rewriteCells(
+  cells: unknown,
+  rewrite: FormulaRewrite,
+  keptInputSheet?: (sheet: string) => string | null,
+): unknown {
   if (!isRecord(cells)) return cells;
   let changed = false;
   const next: JsonRecord = {};
@@ -135,6 +178,16 @@ function rewriteCells(cells: unknown, rewrite: FormulaRewrite): unknown {
         if (rewritten === value) continue;
         if (nextCell === cell) nextCell = { ...cell };
         (nextCell as JsonRecord)[field] = rewritten;
+      }
+      const formula = cell.formula;
+      const rewrittenFormula = (nextCell as JsonRecord).formula;
+      if (
+        nextCell !== cell && cell.keptResult !== undefined &&
+        typeof formula === "string" && typeof rewrittenFormula === "string" && rewrittenFormula !== formula
+      ) {
+        const kept = keptResultFollowingRewrite(cell.keptResult, formula, rewrittenFormula, keptInputSheet);
+        if (kept === undefined) delete (nextCell as JsonRecord).keptResult;
+        else (nextCell as JsonRecord).keptResult = kept;
       }
     }
     if (nextCell !== cell) changed = true;
@@ -295,7 +348,7 @@ export function rewriteSheetFormulaReferences<T extends object>(
     if (next === source) next = { ...source };
     next[field] = value;
   };
-  assign("cells", rewriteCells(source.cells, rewrite));
+  assign("cells", rewriteCells(source.cells, rewrite, options.keptInputSheet));
   if (!options.skipNamedRanges) {
     const nameRewrite = options.nameRewrite ?? rewrite;
     assign(
@@ -362,7 +415,10 @@ export function renameSheetReferences<T extends object>(
   return rewriteSheetFormulaReferences(
     sheet,
     (formula) => renameSheetInFormula(formula, oldName, newName),
-    options,
+    {
+      keptInputSheet: (name) => (name.toUpperCase() === oldName.toUpperCase() ? newName : name),
+      ...options,
+    },
   );
 }
 
@@ -399,6 +455,8 @@ export function invalidateDeletedSheetReferences<T extends object>(
       sheetOrder,
     );
   const rewritten = rewriteSheetFormulaReferences(sheet, invalidate, {
+    // A held result that read the deleted sheet is of inputs that are gone.
+    keptInputSheet: (name) => (name.toUpperCase() === deletedName.toUpperCase() ? null : name),
     // A chart's series reference to the deleted sheet is the bare #REF!
     // Excel writes (`<c:f>#REF!</c:f>`, Excel 16 Mac, evidence/xprobe-misc7;
     

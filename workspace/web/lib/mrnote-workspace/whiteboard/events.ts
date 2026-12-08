@@ -737,3 +737,76 @@ export function subscribeBoardOutline(listener: () => void): () => void {
   outlineListeners.add(listener);
   return () => outlineListeners.delete(listener);
 }
+
+
+
+/** A member's pointer on the board, in world coordinates. */
+export interface BoardPeerPointer {
+  readonly userId: string;
+  readonly worldX: number;
+  readonly worldY: number;
+}
+
+/** A pointer not heard of for this long is gone (its page sends where it is every BOARD_POINTER_KEEP_MS while it rests). */
+export const BOARD_POINTER_STALE_MS = 6_000;
+export const BOARD_POINTER_KEEP_MS = 2_000;
+
+let boardPointerSender: ((at: { x: number; y: number } | null) => void) | null = null;
+const boardPeers = new Map<string, { worldX: number; worldY: number; at: number }>();
+const boardPeerListeners = new Set<() => void>();
+let boardPeerSnapshot: readonly BoardPeerPointer[] = [];
+let boardPeerSweep: ReturnType<typeof setInterval> | null = null;
+const peerClock = (): number => (typeof performance !== "undefined" ? performance.now() : Date.now());
+
+function tellBoardPeers(): void {
+  boardPeerSnapshot = [...boardPeers].map(([userId, at]) => ({ userId, worldX: at.worldX, worldY: at.worldY }));
+  boardPeerListeners.forEach((listener) => listener());
+  if (boardPeers.size === 0 && boardPeerSweep !== null) {
+    clearInterval(boardPeerSweep);
+    boardPeerSweep = null;
+  } else if (boardPeers.size > 0 && boardPeerSweep === null) {
+    boardPeerSweep = setInterval(() => {
+      const now = peerClock();
+      let dropped = false;
+      for (const [userId, at] of boardPeers) {
+        if (now - at.at > BOARD_POINTER_STALE_MS) dropped = boardPeers.delete(userId) || dropped;
+      }
+      if (dropped) tellBoardPeers();
+    }, BOARD_POINTER_KEEP_MS);
+  }
+}
+
+/** The board room says where this page's pointer is (null: off the board); the canvas calls it as the pointer moves. */
+export function provideBoardPointerSender(send: ((at: { x: number; y: number } | null) => void) | null): void {
+  boardPointerSender = send;
+}
+
+export function tellBoardPointer(at: { x: number; y: number } | null): void {
+  boardPointerSender?.(at);
+}
+
+/** A member's pointer was heard of: who is drawn changes only when someone appears (moves go to the pointer feed). */
+export function noteBoardPeerPointer(userId: string, worldX: number, worldY: number): void {
+  const known = boardPeers.has(userId);
+  boardPeers.set(userId, { worldX, worldY, at: peerClock() });
+  if (!known) tellBoardPeers();
+}
+
+export function forgetBoardPeerPointer(userId: string): void {
+  if (boardPeers.delete(userId)) tellBoardPeers();
+}
+
+export function forgetBoardPeerPointers(): void {
+  if (boardPeers.size === 0) return;
+  boardPeers.clear();
+  tellBoardPeers();
+}
+
+export function boardPeerPointers(): readonly BoardPeerPointer[] {
+  return boardPeerSnapshot;
+}
+
+export function subscribeBoardPeerPointers(listener: () => void): () => void {
+  boardPeerListeners.add(listener);
+  return () => boardPeerListeners.delete(listener);
+}

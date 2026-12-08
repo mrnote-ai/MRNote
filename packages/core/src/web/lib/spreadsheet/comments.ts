@@ -486,15 +486,36 @@ export function toggleNoteVisible(
   return { ...comment, visible: true };
 }
 
+
+
+
+
+
+
+const THREAD_PLACEHOLDER_AUTHOR = /^tc=\{[0-9a-f-]+\}$/i;
+
 /** Clipboard copies are new remarks: keep content/person, strip package IDs. */
 export function cloneCellCommentForPaste(
   comment: CellComment | undefined,
 ): CellComment | undefined {
   if (isNoteComment(comment)) {
+    // A thread's placeholder note the page holds as a note (its thread graph
+    // in native custody, `thread_graph_unsupported`) is pasted as the note it
+    // shows, without the source thread's id for an author: written verbatim,
+    // the save's `tc=` note named a thread the pasted cell does not have, and
+    
+    // E13/E14: A1:B3 copied to V1 and to another sheet's A48).
+    const author =
+      comment.author &&
+      THREAD_PLACEHOLDER_AUTHOR.test(comment.author) &&
+      !(globalThis as { __sheetPastedPlaceholderAuthorOff?: boolean })
+        .__sheetPastedPlaceholderAuthorOff
+        ? undefined
+        : comment.author;
     return {
       kind: "note",
       text: comment.text,
-      ...(comment.author ? { author: comment.author } : {}),
+      ...(author ? { author } : {}),
       // Excel's copy of a shown note is shown too (measured in Excel 16).
       ...(comment.visible === true ? { visible: true as const } : {}),
     };

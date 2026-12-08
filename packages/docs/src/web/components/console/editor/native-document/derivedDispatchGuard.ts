@@ -88,6 +88,73 @@ interface DropBook {
   nudgeFrame: number | null;
 }
 
+/**
+ * Diagnostic counts (`window.__docsDerivedDispatchGuardCounts`, read by the
+ * layout harness): every read-back a derived transaction forced, every
+ * replay, and every drop -- by the transaction's writer (its layout meta, or
+ * its meta keys) and by the DOM writer whose unread change forced the read
+ * (the element the first unread records touched). With no one typing, a
+ * read-back at all means a layout writer changed the editor's DOM without
+ * pausing the view's observer (`measureOutsideEditorObservation`): each
+ * `domWriters` key names one. Plain integer bumps; the record description is
+ * made only when unread changes were found.
+ */
+export interface DerivedDispatchGuardCounts {
+  reads: number;
+  replayed: number;
+  dropped: number;
+  droppedBy: Record<string, number>;
+  domWriters: Record<string, number>;
+  droppedDomWriters: Record<string, number>;
+}
+
+const COUNTS_KEY = "__docsDerivedDispatchGuardCounts";
+
+function guardCounts(view: EditorView): DerivedDispatchGuardCounts | null {
+  const win = view.dom.ownerDocument.defaultView as (Window & { [COUNTS_KEY]?: DerivedDispatchGuardCounts }) | null;
+  if (!win) return null;
+  let counts = win[COUNTS_KEY];
+  if (!counts || typeof counts !== "object") {
+    counts = { reads: 0, replayed: 0, dropped: 0, droppedBy: {}, domWriters: {}, droppedDomWriters: {} };
+    try {
+      win[COUNTS_KEY] = counts;
+    } catch {
+      return null;
+    }
+  }
+  return counts;
+}
+
+function bump(book: Record<string, number>, key: string): void {
+  book[key] = (book[key] ?? 0) + 1;
+}
+
+/** The writer of a derived transaction: its layout meta, else its meta keys. */
+export function derivedTransactionWriter(tr: Transaction): string {
+  const layout = LAYOUT_STEP_METAS.find((key) => tr.getMeta(key) === true);
+  if (layout) return layout;
+  const meta = (tr as unknown as { meta?: Record<string, unknown> }).meta;
+  const keys = meta ? Object.keys(meta).filter((key) => key !== "addToHistory").sort() : [];
+  return `${tr.steps.length > 0 ? "steps" : "stepless"}:${keys.join("+") || "-"}`;
+}
+
+/** The DOM writer an unread mutation record points at: the touched element
+ * (a text node's parent), its tag, first class and data-* attribute names, and
+ * what changed. */
+export function describeDomWriter(record: MutationRecord, root: Element): string {
+  const node = record.target;
+  const element = node.nodeType === 1 ? (node as Element) : node.parentElement;
+  if (!element) return `${record.type}:?`;
+  const className = typeof element.className === "string" ? element.className.trim().split(/\s+/)[0] ?? "" : "";
+  const data: string[] = [];
+  for (const attr of Array.from(element.attributes)) {
+    if (attr.name.startsWith("data-") && data.length < 3) data.push(attr.name);
+  }
+  const what = record.type === "attributes" ? `@${record.attributeName ?? "?"}` : record.type === "childList" ? "children" : "text";
+  const nested = element.closest(".ProseMirror") !== root ? "nested>" : "";
+  return `${nested}${element.tagName.toLowerCase()}${className ? `.${className.slice(0, 40)}` : ""}${data.length ? `[${data.join(",")}]` : ""}${what}`;
+}
+
 /** Views reading back their DOM now, and the mapping of what that read applied. */
 const reading = new WeakMap<EditorView, Mapping>();
 const drops = new WeakMap<EditorView, DropBook>();
@@ -117,6 +184,27 @@ function unreadDomChanges(observer: PendingDomInput): number {
   return queue.length;
 }
 
+/** The DOM writers of the unread records (the first few), for the counts. */
+function unreadDomWriters(observer: PendingDomInput, root: Element): string[] {
+  const queue = observer.queue;
+  if (!Array.isArray(queue)) return [];
+  const writers = new Set<string>();
+  for (const record of queue.slice(0, 6)) {
+    // The root's own attributes (its focus class, contenteditable) the view
+    // never reads as content.
+    if (record.type === "attributes" && record.target === root) continue;
+    try {
+      writers.add(describeDomWriter(record, root));
+    } catch {
+      // A record whose target is gone names nothing.
+    }
+  }
+  return [...writers];
+}
+
+/** DOM writers of the read-back readPendingDomInput last did on a view. */
+const lastReadWriters = new WeakMap<EditorView, string[]>();
+
 /**
  * Have the view read back the DOM changes it has not read yet (typed text,
  * and the selection with it). The mapping of what that applied when it changed
@@ -129,6 +217,13 @@ export function readPendingDomInput(view: EditorView): Mapping | null {
   const observer = (view as EditorView & { domObserver?: PendingDomInput }).domObserver;
   if (!observer || typeof observer.flush !== "function") return null;
   if (unreadDomChanges(observer) === 0) return null;
+  const counts = guardCounts(view);
+  if (counts) {
+    counts.reads += 1;
+    const writers = unreadDomWriters(observer, view.dom);
+    lastReadWriters.set(view, writers);
+    for (const writer of writers) bump(counts.domWriters, writer);
+  }
   const before = view.state;
   const mapping = new Mapping();
   reading.set(view, mapping);
@@ -228,7 +323,16 @@ export function guardDerivedTransaction(view: EditorView, tr: Transaction): Tran
   // is read, its redraw replaces nothing unread. One with steps applies only
   // to the document it was made for.
   const replayed = tr.steps.length === 0 || current.doc.eq(tr.before) ? replayOn(tr, current, mapping) : null;
-  if (replayed) return replayed;
+  const counts = guardCounts(view);
+  if (replayed) {
+    if (counts) counts.replayed += 1;
+    return replayed;
+  }
+  if (counts) {
+    counts.dropped += 1;
+    bump(counts.droppedBy, derivedTransactionWriter(tr));
+    for (const writer of lastReadWriters.get(view) ?? []) bump(counts.droppedDomWriters, writer);
+  }
   noteDropped(view);
   return null;
 }

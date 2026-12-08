@@ -198,13 +198,31 @@ export function measureOutsideEditorObservation<T>(view: EditorView | null | und
   } catch {
     // A view torn down mid-call measures unobserved anyway.
   }
-  observer?.stop();
+  // Nested calls (a layout pass run unobserved that measures unobserved
+  // again inside) stop and start the observer once, at the outermost: the
+  // inner start() reconnected it in the middle of the outer pass, and every
+  
+  const depth = observer ? unobservedDepth.get(observer) ?? 0 : 0;
+  if (observer) {
+    if (depth === 0) observer.stop();
+    unobservedDepth.set(observer, depth + 1);
+  }
   try {
     return measure();
   } finally {
-    observer?.start();
+    if (observer) {
+      if (depth === 0) {
+        unobservedDepth.delete(observer);
+        // Not on a view the measurement tore down: start() connects the
+        // selection listener again, and the document keeps the editor.
+        if (!view?.isDestroyed) observer.start();
+      } else unobservedDepth.set(observer, depth);
+    }
   }
 }
+
+/** How deep each view's observer is in measureOutsideEditorObservation. */
+const unobservedDepth = new WeakMap<object, number>();
 
 const IMPORTED_FROM_SOURCE = new SheetFact((node) => node.attrs.source?.adapter === "docx");
 /** The hook starts after hydration. Absence of a loading flag is therefore

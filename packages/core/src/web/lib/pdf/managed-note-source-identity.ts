@@ -4,6 +4,7 @@
  * Licensed under the GNU AGPL v3 with the additional terms in NOTICE.md.
  */
 import { nativeNoteIdToken } from "./native-note-roundtrip";
+import { originalForDocumentPage, structuredDocumentMap, type PdfDocumentPageMap } from "./structured-document";
 
 export type PdfManagedNoteSourceIdentity =
   | { readonly kind: "managed"; readonly id: string; readonly text: string | null }
@@ -80,17 +81,42 @@ export async function readManagedPdfTextNoteIdentities(
   } catch { return null; }
 }
 
+
+
+
+
+
+
+
+export function managedNoteIdentitiesOnReaderPages(
+  index: PdfManagedNoteIdentityIndex,
+  map: PdfDocumentPageMap,
+): PdfManagedNoteIdentityIndex {
+  const onReaderPages = new Map<string, PdfManagedNoteSourceIdentity>();
+  for (const [key, identity] of index) {
+    const at = key.indexOf(":");
+    const original = originalForDocumentPage(map, Number(key.slice(0, at)));
+    if (original !== null) onReaderPages.set(pdfNoteSourceKey(original, key.slice(at + 1)), identity);
+  }
+  return onReaderPages;
+}
+
 interface PdfDataSource { getData(): Promise<Uint8Array>; }
 const identitiesByDocument = new WeakMap<PdfDataSource, Promise<PdfManagedNoteIdentityIndex | null>>();
 
-/** One bounded read per PDF.js document incarnation. The caller must still
- * check its active document/render identity after awaiting this result. */
+/** One bounded read per PDF.js document incarnation, keyed by the pages as
+ * that document numbers them (a document shown with its upload's page
+ * numbers: managedNoteIdentitiesOnReaderPages). The caller must still check
+ * its active document/render identity after awaiting this result. */
 export function managedPdfTextNoteIdentitiesForDocument(
   document: PdfDataSource,
 ): Promise<PdfManagedNoteIdentityIndex | null> {
   let pending = identitiesByDocument.get(document);
   if (!pending) {
-    pending = document.getData().then(readManagedPdfTextNoteIdentities).catch(() => null);
+    const map = structuredDocumentMap(document);
+    pending = document.getData().then(readManagedPdfTextNoteIdentities)
+      .then((index) => (index && map ? managedNoteIdentitiesOnReaderPages(index, map) : index))
+      .catch(() => null);
     identitiesByDocument.set(document, pending);
   }
   return pending;

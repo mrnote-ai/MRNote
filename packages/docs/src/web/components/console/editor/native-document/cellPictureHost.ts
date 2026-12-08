@@ -72,15 +72,24 @@ function hostsInlinePicture(paragraph: ProseMirrorNode, next: ProseMirrorNode | 
 
 const HOLDS_FLOWING_CELLS = new SheetFact((node) => node.type.name === "table" && (node.attrs.source as { cellParagraphFlow?: unknown } | null | undefined)?.cellParagraphFlow === 1);
 
-export function cellPictureHostDecorations(doc: ProseMirrorNode): DecorationSet {
-  const decorations: Decoration[] = [];
-  HOLDS_FLOWING_CELLS.descendants(doc, (node, pos) => {
-    if (node.type.name !== "table") return true;
-    const source = node.attrs.source as { cellParagraphFlow?: unknown } | null | undefined;
-    if (!source || source.cellParagraphFlow !== 1) return false;
-    node.descendants((cell, cellOffset) => {
+
+
+
+
+
+function rowMemoOff(): boolean {
+  return typeof window !== "undefined" && (window as Window & { __docsCellPictureRowMemoOff?: boolean }).__docsCellPictureRowMemoOff === true;
+}
+
+type HostItem = readonly [from: number, to: number, attrs: Record<string, string>];
+const rowItemsMemo = new WeakMap<ProseMirrorNode, readonly HostItem[]>();
+
+/** A row's (or, switch off, a table's) items, relative to the start of `container`. */
+function hostItems(container: ProseMirrorNode): HostItem[] {
+  const items: HostItem[] = [];
+  container.descendants((cell, cellOffset) => {
       if (!CELL_TYPES.has(cell.type.name)) return true;
-      const cellPos = pos + 1 + cellOffset;
+      const cellPos = cellOffset;
       let childPos = cellPos + 1;
       for (let index = 0; index < cell.childCount; index += 1) {
         const child = cell.child(index);
@@ -88,24 +97,44 @@ export function cellPictureHostDecorations(doc: ProseMirrorNode): DecorationSet 
         if (next && hostsInlinePicture(child, next)) {
           const before = points(child.attrs.spaceBefore);
           const after = points(child.attrs.spaceAfter);
-          decorations.push(
-            Decoration.node(childPos, childPos + child.nodeSize, {
-              [CELL_PICTURE_HOST_ATTR]: "true",
-              style: "height:0;min-height:0;margin-top:0;margin-bottom:0;padding-top:0;padding-bottom:0;line-height:0;overflow:hidden",
-            }),
-          );
+          items.push([childPos, childPos + child.nodeSize, {
+            [CELL_PICTURE_HOST_ATTR]: "true",
+            style: "height:0;min-height:0;margin-top:0;margin-bottom:0;padding-top:0;padding-bottom:0;line-height:0;overflow:hidden",
+          }]);
           const imagePos = childPos + child.nodeSize;
           if (before || after) {
-            decorations.push(
-              Decoration.node(imagePos, imagePos + next.nodeSize, {
-                style: `${before ? `margin-top:${before}pt;` : ""}${after ? `margin-bottom:${after}pt;` : ""}`,
-              }),
-            );
+            items.push([imagePos, imagePos + next.nodeSize, {
+              style: `${before ? `margin-top:${before}pt;` : ""}${after ? `margin-bottom:${after}pt;` : ""}`,
+            }]);
           }
         }
         childPos += child.nodeSize;
       }
       return false;
+  });
+  return items;
+}
+
+export function cellPictureHostDecorations(doc: ProseMirrorNode): DecorationSet {
+  const decorations: Decoration[] = [];
+  const push = (items: readonly HostItem[], base: number) => {
+    for (const [from, to, attrs] of items) decorations.push(Decoration.node(base + from, base + to, attrs));
+  };
+  HOLDS_FLOWING_CELLS.descendants(doc, (node, pos) => {
+    if (node.type.name !== "table") return true;
+    const source = node.attrs.source as { cellParagraphFlow?: unknown } | null | undefined;
+    if (!source || source.cellParagraphFlow !== 1) return false;
+    if (rowMemoOff()) {
+      push(hostItems(node), pos + 1);
+      return false;
+    }
+    node.forEach((row, rowOffset) => {
+      let items = rowItemsMemo.get(row);
+      if (!items) {
+        items = hostItems(row);
+        rowItemsMemo.set(row, items);
+      }
+      push(items, pos + 1 + rowOffset + 1);
     });
     return false;
   });

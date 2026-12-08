@@ -1001,6 +1001,12 @@ export interface FlattenRedaction {
 
 export interface FlattenTextBox {
   page: number;
+  /**
+   * On a page inserted in MR Office (lib/pdf/inserted-page-identity): baked
+   * on that page once the page operations have put it in the file
+   * (flattenPdf), as an ink stroke there is; `page` is then ignored.
+   */
+  insertedPageId?: string;
   /** Box top-left + size in page-relative percent (top-left origin) [0..100]. */
   x: number;
   y: number;

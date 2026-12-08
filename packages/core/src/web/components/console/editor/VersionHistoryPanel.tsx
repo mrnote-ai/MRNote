@@ -68,6 +68,17 @@ function restoreReceiptMatchesCommit(
  * autosaving over it.
  */
 /**
+ * The name of a change to merge in the list: an edit of the first slides the
+ * import's whole read rewrote (`deck_first_part_rewritten`, the page room's
+ * fold) is named for that -- what the bar that pointed here said -- not as
+ * changes kept when the page closed.
+ */
+export function holdLabelKey(hold: Pick<PageSaveHoldItem, "origin" | "refusal_code">): string {
+  if (hold.refusal_code === "deck_first_part_rewritten") return "versions.changesToMergeFirstSlides";
+  return hold.origin === "room" ? "versions.changesToMergeFromRoom" : "versions.changesToMerge";
+}
+
+/**
  * A failure line with its reason, when the error carries one the user can act
  * on (the server's localized refusal, a save the editor could not make):
  * 「回退失败」 alone left the reader guessing whether to sign in again, wait,
@@ -512,7 +523,12 @@ export default function VersionHistoryPanel({
       case "room_recovery":
         return t("versions.sourceRoomRecovery");
       case "autosave":
+      // an AI window's own saves are recorded as autosaves are (page_version_autosave)
+      case "window_save":
+      case "window_self_save":
         return t("versions.sourceAutosave");
+      case "window_ai":
+        return t("versions.sourceWindowAi");
       case "ai-proposal":
         return t("versions.sourceAiProposal");
       case "pre_consolidation":
@@ -600,7 +616,7 @@ export default function VersionHistoryPanel({
           }}
         >
           <span style={{ minWidth: 0, flex: "1 1 auto" }}>
-            {t(hold.origin === "room" ? "versions.changesToMergeFromRoom" : "versions.changesToMerge", { time: heldTime(hold.created_at) })}
+            {t(holdLabelKey(hold), { time: heldTime(hold.created_at) })}
           </span>
           <span style={{ display: "flex", alignItems: "center", gap: 6, marginLeft: "auto", flex: "0 0 auto" }}>
             <button

@@ -76,6 +76,8 @@ export function normalizeDocxBreakRunMarks(value: unknown): JSONContent[] | null
     // (TextStyling's themeColor) recolours text runs on a theme change, and
     // the carrier stays the formatting-only contract the API accepts.
     if (type === "textColor") delete attrs.themeColor;
+    // Likewise a theme font's reference (TextStyling's font marks' `theme`).
+    if (type === "fontFamily" || type === "fontCjkFamily" || type === "fontComplexFamily") delete attrs.theme;
     const allowed = fields[type] ?? [];
     if ((type === "bold" || type === "italic") && attrs.value != null && typeof attrs.value !== "boolean") return fail();
     if (Object.keys(attrs).some(k => !allowed.includes(k))) return fail();

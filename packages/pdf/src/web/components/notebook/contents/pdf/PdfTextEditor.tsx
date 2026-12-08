@@ -164,7 +164,7 @@ import { pdfTextBoxListWithBox } from "./window/textBoxChangeQueue";
 import PdfImageOverlay, { type PdfImageOverlayItem } from "./PdfImageOverlay";
 import PdfInkOverlay, { type PdfInkStroke } from "./PdfInkOverlay";
 import type { PdfInkEraseResult, PdfInkEraserKind } from "../../../../lib/pdf/ink-erase";
-import { pdfDocumentPageMap, structuredDocumentMap, wrapStructuredPdfDocument, type PdfDocumentPageMap, type PdfDocumentPageStructure } from "../../../../lib/pdf/structured-document";
+import { pdfDocumentPageMap, structuredDocumentMap, wrapStructuredPdfDocument, type PdfDocumentPageMap, type PdfDocumentPageStructure } from "@mrnote/core/web/lib/pdf/structured-document.ts";
 
 const TEXT_EDITOR_TARGET_CLASS =
   "min-h-11 min-w-11 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1";

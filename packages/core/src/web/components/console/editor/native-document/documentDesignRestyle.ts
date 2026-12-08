@@ -25,6 +25,7 @@ import {
   DEFAULT_DOCUMENT_DESIGN,
   documentDesignBase,
   documentDesignColors,
+  documentDesignThemeFontFace,
   wordThemeColorHex,
   documentDesignStyleRecipe,
   normalizeDocumentDesign,
@@ -550,7 +551,7 @@ export function restyleDocumentDesign(
       spaceBeforePt: base.defaultParagraphSpaceBefore,
       spaceAfterPt: base.defaultParagraphSpaceAfter,
       lineSpacing: { rule: "multiple", multiple: Number(base.defaultLineHeight) },
-    });
+    }, "designSpacing");
     return tr;
   }
   if (themeAxes && documentKeepsOwnStyles(doc) && !documentWearsDesignBase(doc, previous)) {
@@ -560,7 +561,10 @@ export function restyleDocumentDesign(
     // set's and Paragraph Spacing's work). Body text that follows the theme's
     // body font takes the new one; text coloured from the theme takes the
     // new colours. The rest stays as the document has it.
-    if (themeAxes.includes("fonts")) tr.setDocAttribute("defaultFontFamily", base.defaultFontFamily);
+    if (themeAxes.includes("fonts")) {
+      tr.setDocAttribute("defaultFontFamily", base.defaultFontFamily);
+      refontThemeFonts(tr, next);
+    }
     if (themeAxes.includes("colors")) {
       if (doc.attrs.designColorSet != null) tr.setDocAttribute("designColorSet", null);
       if (doc.attrs.documentThemeColors != null) tr.setDocAttribute("documentThemeColors", null);
@@ -597,6 +601,7 @@ export function restyleDocumentDesign(
     }
   }
   recolorThemeTextColors(tr, next);
+  refontThemeFonts(tr, next);
   return tr;
 }
 
@@ -691,6 +696,37 @@ export function restyleFromRecipeStyleSets(tr: Transaction): Transaction | null 
     changed = true;
   }
   return changed ? tr : null;
+}
+
+/**
+ * Text set in a theme font follows the theme, as Word's runs bound by
+ * `w:asciiTheme` / `w:eastAsiaTheme` / `w:cstheme` do: each font mark that
+ * keeps the reference (`theme`) takes the face it names under the new fonts
+ * (a run in `majorBidi` under Century Gothic-Palatino Linotype is Tahoma,
+ * corpus R549-D58). A face picked by name stays, as does a reference the new
+ * theme leaves empty.
+ */
+export function refontThemeFonts(tr: Transaction, design: DocumentDesign): void {
+  const types = ["fontFamily", "fontCjkFamily", "fontComplexFamily"]
+    .map((name) => tr.doc.type.schema.marks[name])
+    .filter((type): type is MarkType => Boolean(type));
+  if (types.length === 0) return;
+  const changes: { from: number; to: number; mark: Mark }[] = [];
+  tr.doc.descendants((node, pos) => {
+    if (!node.isText) return true;
+    for (const mark of node.marks) {
+      if (!types.includes(mark.type) || !mark.attrs.theme) continue;
+      const face = documentDesignThemeFontFace(design, mark.attrs.theme);
+      if (!face || face === mark.attrs.family) continue;
+      // The name, not an installed face's identity: that was the old face's.
+      changes.push({ from: pos, to: pos + node.nodeSize, mark: mark.type.create({ ...mark.attrs, family: face, face: undefined }) });
+    }
+    return false;
+  });
+  for (const { from, to, mark } of changes) {
+    tr.removeMark(from, to, mark.type);
+    tr.addMark(from, to, mark);
+  }
 }
 
 /**

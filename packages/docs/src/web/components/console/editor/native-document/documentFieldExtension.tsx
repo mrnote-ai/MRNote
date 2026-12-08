@@ -20,8 +20,8 @@ import {
 } from "@mrnote/core/web/components/console/editor/native-document/legacyFormFields.ts";
 import { Extension, Node, mergeAttributes } from "@tiptap/core";
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
-import { NodeSelection, type Transaction } from "@tiptap/pm/state";
-import type { NodeView } from "@tiptap/pm/view";
+import { NodeSelection, Plugin, PluginKey, TextSelection, type Transaction } from "@tiptap/pm/state";
+import type { EditorView, NodeView } from "@tiptap/pm/view";
 import type { NodeViewProps } from "@tiptap/react";
 import { NodeViewWrapper } from "@tiptap/react";
 import { reactNodeViewWithLivePosition } from "@mrnote/core/web/components/console/editor/extensions/reactNodeViewPosition.tsx";
@@ -621,6 +621,52 @@ function createPlainFieldView(
   };
 }
 
+const documentFieldClickKey = new PluginKey("documentFieldClick");
+
+/** The side of the field the point (x, y) is nearer: before it, or after it. */
+function fieldSideAt(view: EditorView, nodePos: number, node: ProseMirrorNode, x: number, y: number): number {
+  const dom = view.nodeDOM(nodePos);
+  const rects = dom instanceof Element ? Array.from(dom.getClientRects()) : [];
+  if (rects.length === 0) return nodePos;
+  // The line box pressed (a result wrapping over lines has one per line).
+  const line = rects.find((rect) => y >= rect.top && y <= rect.bottom) ?? rects[rects.length - 1]!;
+  const first = rects[0]!;
+  const last = rects[rects.length - 1]!;
+  if (line !== first && line !== last) return y < (first.bottom + last.top) / 2 ? nodePos : nodePos + node.nodeSize;
+  if (line === first && line !== last) return x < (first.left + first.right) / 2 ? nodePos : nodePos + node.nodeSize;
+  return x < (line.left + line.right) / 2 ? nodePos : nodePos + node.nodeSize;
+}
+
+/**
+ * A click on a field's result puts the insertion point beside it, the side
+ * nearer the press, as Word puts it into the result (the field shading lights,
+ * the field is not selected); a double-click selects the whole field, as
+ * Word's does. Selected by a single click, the field was replaced by the next
+ * key typed (R507-D23's cover table lost its field, sp43). A field drawing
+ * controls (a form field, an index) keeps its own clicks.
+ */
+function createDocumentFieldClickPlugin(): Plugin {
+  return new Plugin({
+    key: documentFieldClickKey,
+    props: {
+      handleClickOn(view, _pos, node, nodePos, event, direct) {
+        if (!direct || node.type.name !== DOCUMENT_FIELD_NODE_NAME || fieldDrawsControls(node.attrs)) return false;
+        if (event.shiftKey || event.ctrlKey || event.metaKey || event.altKey || event.button !== 0) return false;
+        const at = fieldSideAt(view, nodePos, node, event.clientX, event.clientY);
+        if (!view.state.doc.resolve(at).parent.inlineContent) return false;
+        view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, at)));
+        if (!view.hasFocus()) view.focus();
+        return true;
+      },
+      handleDoubleClickOn(view, _pos, node, nodePos, _event, direct) {
+        if (!direct || node.type.name !== DOCUMENT_FIELD_NODE_NAME || fieldDrawsControls(node.attrs)) return false;
+        view.dispatch(view.state.tr.setSelection(NodeSelection.create(view.state.doc, nodePos)));
+        return true;
+      },
+    },
+  });
+}
+
 /** Shift+F9 and Option+F9 answer at once; everything else waits for the edit. */
 function showsFieldCodesAsked(transaction: Transaction): boolean {
   return transaction.getMeta(documentFieldCodesKey) !== undefined;
@@ -1000,7 +1046,7 @@ const DocumentField = Node.create<DocumentFieldExtensionOptions>({
 
   addProseMirrorPlugins() {
     // An unmarked field result takes its paragraph style's run formatting.
-    return [createDocumentFieldStyleRunPlugin(), createDocumentFieldCodesPlugin()];
+    return [createDocumentFieldStyleRunPlugin(), createDocumentFieldCodesPlugin(), createDocumentFieldClickPlugin()];
   },
 });
 

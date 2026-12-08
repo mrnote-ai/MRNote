@@ -22,7 +22,10 @@ import {
   OfficeHomeSplitLayout,
   type OfficeHomeGroupSize,
 } from "@mrnote/core/web/components/office-ribbon/OfficeHomeRibbon.tsx";
-import type { OfficeRibbonGroupLauncher } from "@mrnote/core/web/components/office-ribbon/OfficeRibbonChassis.tsx";
+import {
+  OfficeRibbonGroup,
+  type OfficeRibbonGroupLauncher,
+} from "@mrnote/core/web/components/office-ribbon/OfficeRibbonChassis.tsx";
 import {
   officeFormatPreviewHandlers,
   useOfficeFormatPreview,
@@ -57,15 +60,12 @@ export function PresentationHomeAwareGroup({
       </OfficeHomeRibbonGroup>
     );
   }
+  // The shared group, as on Home: it folds when the band is short of room
+  // (officeRibbonFit) and is named for assistive tech.
   return (
-    <div
-      className={`note-editor-office-toolbar__group${
-        legacyClassName ? ` ${legacyClassName}` : ""
-      }`}
-      data-ribbon-label={label}
-    >
+    <OfficeRibbonGroup className={legacyClassName} label={label}>
       {children}
-    </div>
+    </OfficeRibbonGroup>
   );
 }
 

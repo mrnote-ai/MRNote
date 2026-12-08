@@ -12,6 +12,7 @@
  * remains outside the adapter and editor-specific by design.
  */
 
+import { resizeKeepsAspect } from "./office-resize-aspect";
 import { isBlockKeptReadOnly, isLockedFor } from "./presentation-text-case";
 import {
   duplicatePresentationSlideAt,
@@ -141,6 +142,7 @@ import {
 } from "./presentation-motion-path-step";
 import { presentationClipDurationMs } from "./presentation-video-file";
 import { PRESENTATION_OBJECT_GEOMETRY_MAX_EMU } from "./presentation-geometry-limit";
+import { isPresentationOleObjectPreview } from "./presentation-picture-effects";
 
 export const DUPLICATE_SLIDE_COMMAND_ID = "slides.duplicate" as const;
 export const SLIDE_VISIBILITY_FEATURE_ID = "slides.toggleHidden" as const;
@@ -3497,6 +3499,12 @@ export function createPresentationPictureSizeCommandAdapter<
           return null;
         const angle = ((initial.block.rotation ?? 0) * Math.PI) / 180;
         if (!Number.isFinite(angle)) return null;
+        // An SVG graphic (Insert > Icons) by PowerPoint's grips, the board's too (`resizeKeepsAspect`): its corners
+        
+        // stretched). A picture keeps the ratio it locks from every grip, as before.
+        const keepsRatio = initial.block.officeGraphicKind === "svg"
+          ? resizeKeepsAspect(handle, initial.receipt.aspectLocked, modifiers?.lockAspect === true)
+          : initial.receipt.aspectLocked || modifiers?.lockAspect === true;
         const cos = Math.cos(angle),
           sin = Math.sin(angle);
         const flipX = initial.block.flipH ? -1 : 1;
@@ -3512,7 +3520,7 @@ export function createPresentationPictureSizeCommandAdapter<
           bounds,
           {
             ...modifiers,
-            lockAspect: initial.receipt.aspectLocked || modifiers?.lockAspect,
+            lockAspect: keepsRatio,
           },
           PRESENTATION_PICTURE_SIZE_MIN_EMU,
         );
@@ -3520,7 +3528,7 @@ export function createPresentationPictureSizeCommandAdapter<
         // Generic geometry rounds independently. Canonicalize to the exact native
         // ratio (including one-EMU rounding) before preview AND before saving.
         const axis = handle === "n" || handle === "s" ? "height" : "width";
-        const size = initial.receipt.aspectLocked
+        const size = initial.receipt.aspectLocked && keepsRatio
           ? resizedPictureExtents(initial.receipt, axis, raw[axis])
           : { width: raw.width, height: raw.height };
         if (
@@ -4518,11 +4526,7 @@ export function createPresentationPictureArrangeCommandAdapter<
 
 
 function pictureCropIsPreserveOnly(block: { source?: Record<string, unknown> | null }): boolean {
-  const source = block.source;
-  return (
-    source?.pictureCropDisposition === "preserve-only" ||
-    (typeof source?.oleObjectPreview === "object" && source.oleObjectPreview !== null)
-  );
+  return block.source?.pictureCropDisposition === "preserve-only" || isPresentationOleObjectPreview(block);
 }
 
 /**

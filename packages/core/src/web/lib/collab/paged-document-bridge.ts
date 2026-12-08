@@ -33,7 +33,7 @@ import { MAX_DRAWN_CARETS, PeerCaretOverlay, type PeerCaret } from "./peer-caret
 import { canonicalDocumentJson, canonicalDocumentSchema, canonicalReadBlocksOf, canonicalReadRepairOf, firstUnreadableNodePath, passesThroughCanonicalRead, isBareTopLevelInlineNode, parseCanonicalDocumentJson, projectPagedDocument, withoutBareTopLevelInlineNodes, withoutUnsetPaginationRuntimeAttributes, wrapCanonicalDocument } from "./paged-document-projection";
 import { reportClientError } from "../errors/report-beacon";
 import { provisionalPagesMinBlocks } from "../../components/console/editor/native-document/paged/provisionalPages";
-import { markRestoredLayout } from "../../components/console/editor/native-document/paged/restoredLayoutMark";
+import { markRestoredLayout, restoredSnapshotOf } from "../../components/console/editor/native-document/paged/restoredLayoutMark";
 import { forgetOpenedProjectionContent, paginationProjectionRefusal, rememberOpenedProjectionContent, restorePaginationProjection } from "../../components/console/editor/native-document/paged/paginationProjectionReceipt";
 import { withProjectionJsonMemo } from "../../components/console/editor/native-document/paged/projectionJsonMemo";
 import { traceDocsLayoutReceipt, tracingDocsLayoutReceipt } from "../docs-layout-receipt-cache";
@@ -124,6 +124,36 @@ const LEGACY_ROOM_UPGRADE_SETTLE_MS = 2500;
 // How long the keys rest before the room is read back after this view's own writes.
 const CANONICAL_VERIFY_PAUSE_MS = 750;
 const REBALANCE_META = "structuralRebalance";
+
+/** How long an edit of the writer's own may stand in the view unpublished
+ * before the bridge publishes it itself (checkUnpublished). */
+export const UNPUBLISHED_EDIT_GUARD_MS = 10_000;
+
+function unpublishedEditGuardOff(): boolean {
+  return typeof window !== "undefined" &&
+    (window as Window & { __docsUnpublishedEditGuardOff?: boolean }).__docsUnpublishedEditGuardOff === true;
+}
+
+/** `window.__docsUnpublishedEdits`: how often the guard found an edit the
+ * room did not carry ("repaired"), formatting alone ("format"), or a room
+ * that had moved meanwhile ("room-moved"). */
+function noteUnpublishedEdit(kind: "repaired" | "format" | "room-moved") {
+  if (typeof window === "undefined") return;
+  const holder = window as Window & { __docsUnpublishedEdits?: Record<string, number> };
+  const counts = (holder.__docsUnpublishedEdits ??= {});
+  counts[kind] = (counts[kind] ?? 0) + 1;
+}
+
+/** Whether a transaction adds or removes text (a replace step whose slice or
+ * replaced range holds characters). */
+function changesText(tr: Transaction): boolean {
+  return tr.steps.some((step, index) => {
+    if (!(step instanceof ReplaceStep)) return false;
+    const { from, to, slice } = step as unknown as { from: number; to: number; slice: Slice };
+    if (slice.content.size && slice.content.textBetween(0, slice.content.size, "", "\ufffc").length > 0) return true;
+    return to > from && tr.docs[index].textBetween(from, to, "", "\ufffc").length > 0;
+  });
+}
 const HISTORY_META = "mrnotePagedCanonicalHistory";
 /** How long the hand has to be off the keys before the first edit is prepared for. */
 const FIRST_EDIT_WARM_LOOK_MS = 2500;
@@ -603,6 +633,10 @@ export class PagedDocumentBridge {
     canonical: ProseMirrorNode; block: { from: number; to: number };
   } | null = null;
   private compositionHold: CompositionHold | null = null;
+  /** Since when the writer's own text edit stands in the view without the
+   * room having been seen to carry it (unpublishedEditGuard). */
+  private unpublishedSince: number | null = null;
+  private unpublishedTimer: ReturnType<typeof setTimeout> | null = null;
   /** Whether the reader has been in the editor yet: it had focus, or a
    * transaction of the view's own placed a caret. */
   private readerWasHere = false;
@@ -703,6 +737,12 @@ export class PagedDocumentBridge {
             const drawsAtomMarks = !remote &&
               (tr.getMeta(INLINE_ATOM_RUN_STYLE_META) === true || tr.getMeta(INLINE_ATOM_ROOM_MARKS_META) === true) &&
               tr.steps.every((step) => !(step instanceof AttrStep));
+            // A text edit of the writer's own (its words, not a layout pass, a
+            // room update or a view-only derivation): watched until the room
+            // is seen to carry it (unpublishedEditGuard).
+            if (!remote && tr.docChanged && tr.getMeta(REBALANCE_META) !== true && addsToHistory(tr) && changesText(tr)) {
+              this.unpublishedSince ??= Date.now();
+            }
             let textEdit = startsBatch ? null : previous.textEdit;
             if (!remote && tr.getMeta(REBALANCE_META) !== true && !oldState.doc.content.eq(tr.doc.content)) {
               textEdit = (startsBatch || !previous.changed) && addsToHistory(tr)
@@ -1481,6 +1521,7 @@ export class PagedDocumentBridge {
 
   private onLocalUpdate(view: EditorView, previous: EditorState) {
     if (this.closed) return;
+    if (this.unpublishedSince !== null) this.scheduleUnpublishedCheck();
     this.lastViewState = view.state;
     if (this.applying) { this.checkLayoutOnlyUpdates(previous.doc); return; }
     // The view no longer shows the room's document: what is composed goes
@@ -2025,12 +2066,27 @@ export class PagedDocumentBridge {
       const start = map.canonical.content.findDiffStart(this.canonical.content);
       const end = map.canonical.content.findDiffEnd(this.canonical.content);
       let fitted = false;
+      /** This change is a fill that restored a kept layout itself. */
+      let filledRestored = false;
       // Filling an empty view with a long document: one fitted step would put
       // every block on one sheet, laid out whole before its first page could
       // show. The wrapped document opens as provisional sheets instead, which
       // the page ledger composes progressively (provisionalPages).
-      const bulkFill = map.canonical.childCount <= 1 && map.canonical.textContent === "" &&
-        this.canonical.childCount >= provisionalPagesMinBlocks();
+      const emptyView = map.canonical.childCount <= 1 && map.canonical.textContent === "";
+      let bulkFill = emptyView && this.canonical.childCount >= provisionalPagesMinBlocks();
+      // A shorter document the page kept a layout for opens on it too, as a
+      // longer one does: filled in one step it stood on a single sheet, and
+      // the kept layout, restored by the page's own read a moment later or
+      // not, was refused for it (R545-D85, 156 blocks: every reopen "1
+      // sheets for a row of 10", laid out cold). Without a kept layout it
+      // is filled in one step as before.
+      // `window.__docsKeptShortFillOff = true`: as before.
+      const shortEmpty = !bulkFill && emptyView && this.canonical.childCount > 1 && !keptShortFillOff();
+      let keptShort: ProseMirrorNode | null = null;
+      if (shortEmpty && !this.options.initialLayoutReceiptPending?.()) {
+        keptShort = this.restoredLayout(view);
+        if (keptShort) bulkFill = true;
+      }
       // The room's text going into a view that has shown none of it: the
       // document's content arriving (PAGED_ROOM_FILL_META), not an edit.
       const roomFill = !this.shownRoomText && this.historyTarget === undefined &&
@@ -2038,7 +2094,7 @@ export class PagedDocumentBridge {
       // The kept layout the fill would open on has not come in yet: the
       // fill waits for it (the page's read now answers before the rows of a
       // long document do, and the fill laid it out cold).
-      if (bulkFill && this.options.initialLayoutReceiptPending?.()) {
+      if ((bulkFill || shortEmpty) && this.options.initialLayoutReceiptPending?.()) {
         if (!this.fillHeldForReceipt) {
           this.fillHeldForReceipt = true;
           setTimeout(() => {
@@ -2068,8 +2124,9 @@ export class PagedDocumentBridge {
         }
       }
       if (!fitted) {
-        const restored = bulkFill ? this.restoredLayout(view) : null;
+        const restored = bulkFill ? keptShort ?? this.restoredLayout(view) : null;
         if (bulkFill) markRestoredLayout(view.dom, restored !== null);
+        filledRestored = bulkFill && restored !== null;
         const knownSizes = bulkFill && !restored ? this.options.initialLayoutSizes?.() ?? null : null;
         if (bulkFill && !restored) traceDocsLayoutReceipt(`bridge fill sizes=${knownSizes ? knownSizes.length : "none"}`);
         const roomAttrs = bulkFill ? this.roomDocumentAttrs(view.state.doc) : null;
@@ -2084,6 +2141,16 @@ export class PagedDocumentBridge {
         if (bulkFill && viewMayDrawHollow(view, tr.doc)) fillHollowFrom(tr, local.content);
         if (roomAttrs) for (const [key, value] of Object.entries(roomAttrs)) tr.setDocAttribute(key, value);
       }
+      // A kept row the view was restored on before (a hydration's), not yet
+      // taken by the ledger, goes with the content this changes: only pages a
+      // fill restored itself are a restored layout. Left registered, the
+      // ledger seeded a row of 10 sheets onto the room's blocks put here in
+      // one sheet and refused it (R545-D85 reopens: "1 sheets for a row of
+      // 10, sheet 0: 156 blocks for 22" -- the stored form the hydration
+      // restored differs from the room's in spelling, so the room's first
+      // change spans the whole document), and the refused row's first plan
+      // stood as kept.
+      if (!filledRestored && restoredSnapshotOf(view.dom)?.state === "new") markRestoredLayout(view.dom, false);
       const restored = this.selectionFor(tr.doc, selection);
       if (restored) tr.setSelection(restored);
       tr.setMeta(PAGED_CANONICAL_REMOTE_META, true).setMeta(ySyncPluginKey, { isChangeOrigin: true, isUndoRedoOperation: this.historyTarget !== undefined }).setMeta("addToHistory", false);
@@ -2452,7 +2519,7 @@ export class PagedDocumentBridge {
       
       // v2 -> v3, Word saving nothing). `window.__docsExplicitSaveWritesAnchorsOn
       // = true` writes them (old).
-      if (isDerivedIdentityFillOnly(original, requested) &&
+      if (isDerivedIdentityFillOnly(original, requested, this.schema) &&
           (globalThis as { __docsExplicitSaveWritesAnchorsOn?: boolean }).__docsExplicitSaveWritesAnchorsOn !== true) return true;
       this.publishing = true;
       try {
@@ -3055,9 +3122,86 @@ export class PagedDocumentBridge {
     return { ...result, position: new PagedMappablePosition(result.position.position, position instanceof PagedMappablePosition ? position.relative : null) };
   }
 
+  
+
+
+
+
+
+
+
+
+
+
+  private scheduleUnpublishedCheck() {
+    if (this.unpublishedTimer !== null || this.closed || unpublishedEditGuardOff()) return;
+    this.unpublishedTimer = setTimeout(this.checkUnpublished, UNPUBLISHED_EDIT_GUARD_MS);
+  }
+
+  private checkUnpublished = () => {
+    this.unpublishedTimer = null;
+    if (this.closed || this.unpublishedSince === null || unpublishedEditGuardOff()) return;
+    const view = this.view;
+    if (!view || view.isDestroyed) return;
+    // Not while anything is in flight: a composition (and its hold), a fill, a
+    // publication or a room update being applied. Looked at again later.
+    if (this.applying || this.publishing || this.compositionHold || this.filling !== null ||
+        view.composing || isImeCompositionActive(view)) {
+      this.scheduleUnpublishedCheck();
+      return;
+    }
+    // A read-only view or a room that takes no input publishes nothing (the
+    // write gate keeps such edits and reports them itself).
+    if (!view.editable || !this.mayPublish()) return;
+    if (Date.now() - this.unpublishedSince < UNPUBLISHED_EDIT_GUARD_MS) {
+      this.scheduleUnpublishedCheck();
+      return;
+    }
+    let projected: ProseMirrorNode;
+    try {
+      projected = this.positionMap(view.state.doc).canonical;
+    } catch {
+      return;
+    }
+    const since = this.unpublishedSince;
+    this.unpublishedSince = null;
+    const text = (doc: ProseMirrorNode) => doc.textBetween(0, doc.content.size, "\n", "\ufffc");
+    if (text(projected) === text(this.canonical)) {
+      if (!projected.content.eq(this.canonical.content)) {
+        noteUnpublishedEdit("format");
+        this.reportBridgeEvent("PageEditFormatUnpublished", "format");
+      }
+      return;
+    }
+    // The room moved since it last agreed with the view (a peer's edit not
+    // yet drawn here): the view's text is not this writer's edit alone.
+    if (this.established && this.agreedCanonical !== this.canonical) {
+      noteUnpublishedEdit("room-moved");
+      return;
+    }
+    try {
+      const ydoc = this.options.session.ydoc;
+      this.publishing = true;
+      try {
+        ydoc.transact(() => updateCanonicalYFragment(ydoc, this.fragment, projected, this.meta), this.localOrigin);
+      } finally {
+        this.publishing = false;
+        this.flushCanonicalRead();
+      }
+      if (!this.adoptPublished(projected)) this.readCanonical();
+      this.agreedCanonical = this.canonical;
+      noteUnpublishedEdit("repaired");
+      console.warn(`[paged-document-bridge] an edit left unpublished for ${Date.now() - since} ms was published (PageEditUnpublishedRepaired)`);
+      this.reportBridgeEvent("PageEditUnpublishedRepaired", "text");
+    } catch (error) {
+      this.reportBridgeEvent("PageEditUnpublishedRepaired", "failed", error);
+    }
+  };
+
   destroy() {
     if (this.closed) return;
     this.closed = true;
+    if (this.unpublishedTimer !== null) { clearTimeout(this.unpublishedTimer); this.unpublishedTimer = null; }
     this.settleEstablishedWaiters(false);
     this.compositionHold?.release(); this.compositionHold = null;
     this.unsubscribeConnection?.(); this.unsubscribeConnection = null;
@@ -3111,4 +3255,11 @@ export function describeCanonicalDifference(before: ProseMirrorNode, after: Pros
     b = b.child(index);
   }
   return `at ${path.join(".")}: deeper than 32`;
+}
+
+
+
+
+function keptShortFillOff(): boolean {
+  return (globalThis as { __docsKeptShortFillOff?: boolean }).__docsKeptShortFillOff === true;
 }

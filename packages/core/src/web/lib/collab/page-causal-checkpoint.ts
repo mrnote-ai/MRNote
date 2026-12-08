@@ -301,6 +301,10 @@ export async function preparePageCausalSave(
   options: { nameBody?: boolean } = {},
 ): Promise<{ content: Record<string, JsonValue>; checkpoint: PageCausalCheckpoint; epoch: number;
   delta: PageCausalSaveDelta | null;
+  /** The durable checkpoint already holds every struct and deletion of this
+   * state: the save adds nothing to the shared document (see
+   * PreparedPageCausalSave.unchanged). */
+  unchanged: boolean;
   /** This save's body named by digest (page-causal-named-body.ts), or null. */
   named: PageCausalNamedBody | null }> {
   // A document save's body is already its own copy (documentSaveCopy), and
@@ -376,14 +380,19 @@ async function capturedSave(
       state_vector_base64: encodeBase64(known.beyond.stateVector),
     });
   }
+  const unchanged = holdsAll(extentOfPrepared(prepared), known.extent);
   if (options.nameBody !== false) await yieldBetweenSaveSteps();
   const named = options.nameBody === false ? null
     : await namePageCausalBody(prepared.model, known.projection, frozenContent, frozenPage, { mirrors: true });
-  return { content: frozenContent, checkpoint, epoch: prepared.epoch, delta, named };
+  return { content: frozenContent, checkpoint, epoch: prepared.epoch, delta, named, unchanged };
 }
 
 type PreparedPageCausalSave = { content: Record<string, JsonValue>; checkpoint: PageCausalCheckpoint; epoch: number;
-  delta: PageCausalSaveDelta | null; named: PageCausalNamedBody | null };
+  delta: PageCausalSaveDelta | null; named: PageCausalNamedBody | null;
+  /** Nothing beyond the durable checkpoint: no struct past its state vector,
+   * no deletion it has not made (a delta of this state is an empty struct
+   * list and the checkpoint's own delete set again). */
+  unchanged: boolean };
 
 /** The save made from a request document decoded from the recovery bytes. */
 async function requestSave(
@@ -415,6 +424,7 @@ async function requestSave(
     // What this request holds beyond the durable checkpoint, taken at the
     // same moment as the whole checkpoint below (no await in between).
     const beyond = prepared.beyond(request);
+    const unchanged = holdsAll(extentOfPrepared(prepared), extentOf(request));
     const checkpoint = await captureCheckpoint(request, merged, prepared.model, document ? "proven" : projection);
     captured.set(merged, { updateBase64: checkpoint.update_base64, extent: extents.get(checkpoint.update_sha256) ?? extentOf(request) });
     let delta: PageCausalSaveDelta | null = null;
@@ -431,7 +441,7 @@ async function requestSave(
     const named = options.nameBody === false ? null
       : await namePageCausalBody(prepared.model, projection, frozenContent, frozenPage,
         document ? { mirrors: merged === frozenContent } : {});
-    return { content: merged, checkpoint, epoch: prepared.epoch, delta, named };
+    return { content: merged, checkpoint, epoch: prepared.epoch, delta, named, unchanged };
   } finally { request.destroy(); }
 }
 

@@ -469,6 +469,112 @@ function derivedBlockId(text: string): string {
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-8${hex.slice(13, 16)}-${((parseInt(hex[16], 16) & 3) | 8).toString(16)}${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
 }
 
+/**
+ * The document's top-level children the transactions replaced: those of the
+ * old document not standing in the new one (the very node objects), and those
+ * of the new one that were not in the old. Null when a node object stands
+ * twice in the new document, or when most of it changed (walking it whole is
+ * as cheap). A transaction leaves every node it did not touch the same object,
+ * so what an id or anchor index of the old document lacks for the new one is
+ * in these nodes alone.
+ */
+export function replacedTopLevelChildren(
+  oldDoc: ProseMirrorNode,
+  newDoc: ProseMirrorNode,
+): { removed: ProseMirrorNode[]; added: ProseMirrorNode[] } | null {
+  const before = new Set<ProseMirrorNode>();
+  oldDoc.forEach((child) => before.add(child));
+  const standing = new Set<ProseMirrorNode>();
+  const added: ProseMirrorNode[] = [];
+  let twice = false;
+  newDoc.forEach((child) => {
+    if (!before.has(child)) added.push(child);
+    else if (standing.has(child)) twice = true;
+    else standing.add(child);
+  });
+  if (twice) return null;
+  const removed: ProseMirrorNode[] = [];
+  oldDoc.forEach((child) => { if (!standing.has(child)) removed.push(child); });
+  if ((added.length + removed.length) * 2 > Math.max(2, oldDoc.childCount + newDoc.childCount)) return null;
+  return { removed, added };
+}
+
+/** Each block carrying an id in a subtree, the subtree's root first (as
+ * Node.descendants visits a document's children). */
+function forEachIdBlock(root: ProseMirrorNode, visit: (node: ProseMirrorNode) => boolean | void): boolean {
+  let stopped = false;
+  const at = (node: ProseMirrorNode) => {
+    if (stopped || !node.isBlock || !(MRNOTE_BLOCK_ID_ATTR in node.attrs)) return;
+    if (visit(node) === false) stopped = true;
+  };
+  at(root);
+  root.descendants((node) => {
+    if (stopped) return false;
+    at(node);
+    return !stopped;
+  });
+  return !stopped;
+}
+
+/** The ids and the docx paragraph anchors of a document every block of which
+ * holds a unique id (assignMissingBlockIds found nothing to change). */
+interface BlockIdIndex { ids: Set<string>; anchors: Set<string> }
+const blockIdIndexes = new WeakMap<ProseMirrorNode, BlockIdIndex>();
+
+
+
+
+
+
+
+
+
+
+
+
+
+function blockIdIncrementalOff(): boolean {
+  return typeof window !== "undefined" &&
+    (window as Window & { __docsBlockIdIncrementalOff?: boolean }).__docsBlockIdIncrementalOff === true;
+}
+
+function incrementalBlockIdIndex(oldDoc: ProseMirrorNode, newDoc: ProseMirrorNode): BlockIdIndex | null {
+  const index = blockIdIndexes.get(oldDoc);
+  if (!index) return null;
+  const replaced = replacedTopLevelChildren(oldDoc, newDoc);
+  if (!replaced) return null;
+  const ids = new Set(index.ids);
+  const anchors = new Set(index.anchors);
+  const anchorOf = (node: ProseMirrorNode): string | null => {
+    if (node.type.name !== "paragraph" && node.type.name !== "heading") return null;
+    const anchor = canonicalDocxParagraphSourceAnchor(node.attrs);
+    return anchor && !splitTailKeepsSource(node.attrs) ? anchor : null;
+  };
+  for (const child of replaced.removed) {
+    forEachIdBlock(child, (node) => {
+      const id = node.attrs[MRNOTE_BLOCK_ID_ATTR];
+      if (typeof id === "string") ids.delete(id);
+      const anchor = anchorOf(node);
+      if (anchor) anchors.delete(anchor);
+    });
+  }
+  for (const child of replaced.added) {
+    const whole = forEachIdBlock(child, (node) => {
+      const id = node.attrs[MRNOTE_BLOCK_ID_ATTR];
+      if (typeof id !== "string" || !id || ids.has(id)) return false;
+      ids.add(id);
+      const anchor = anchorOf(node);
+      if (anchor) {
+        if (anchors.has(anchor)) return false;
+        anchors.add(anchor);
+      }
+      return true;
+    });
+    if (!whole) return null;
+  }
+  return { ids, anchors };
+}
+
 function assignMissingBlockIds(tr: Transaction, doc: ProseMirrorNode): boolean {
   let changed = false;
   // block_id is the identity key AI edits and traces target, so it must be
@@ -519,6 +625,8 @@ function assignMissingBlockIds(tr: Transaction, doc: ProseMirrorNode): boolean {
   });
   if (changed) {
     tr.setMeta("addToHistory", false);
+  } else {
+    blockIdIndexes.set(doc, { ids: seen, anchors: seenDocxParagraphAnchors });
   }
   return changed;
 }
@@ -608,10 +716,26 @@ export const MrnoteBlockIdExtension = Extension.create({
             // added, split or given attributes): a caret move or a keystroke
             // walked every block of the document to find that again.
             if (completeBlockIdDocuments.has(newState.doc)) return null;
-            if (completeBlockIdDocuments.has(oldState.doc) &&
-                (editsStayInsideTextblocks(transactions) || landsWithFreshIds(transactions))) {
+            if (completeBlockIdDocuments.has(oldState.doc) && editsStayInsideTextblocks(transactions)) {
+              // (The same ids: the index stands for the new document too.)
+              const index = blockIdIndexes.get(oldState.doc);
+              if (index) blockIdIndexes.set(newState.doc, index);
               completeBlockIdDocuments.add(newState.doc);
               return null;
+            }
+            if (completeBlockIdDocuments.has(oldState.doc) && landsWithFreshIds(transactions)) {
+              const index = blockIdIncrementalOff() ? null : incrementalBlockIdIndex(oldState.doc, newState.doc);
+              if (index) blockIdIndexes.set(newState.doc, index);
+              completeBlockIdDocuments.add(newState.doc);
+              return null;
+            }
+            if (completeBlockIdDocuments.has(oldState.doc) && !blockIdIncrementalOff()) {
+              const index = incrementalBlockIdIndex(oldState.doc, newState.doc);
+              if (index) {
+                blockIdIndexes.set(newState.doc, index);
+                completeBlockIdDocuments.add(newState.doc);
+                return null;
+              }
             }
             const tr = newState.tr;
             if (!assignMissingBlockIds(tr, newState.doc)) {

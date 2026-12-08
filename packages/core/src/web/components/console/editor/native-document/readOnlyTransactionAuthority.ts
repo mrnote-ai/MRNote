@@ -8,7 +8,7 @@
 import { Extension, type Editor } from "@tiptap/core";
 import { Plugin } from "@tiptap/pm/state";
 import { ySyncPluginKey } from "@tiptap/y-tiptap";
-import type { Transaction } from "@tiptap/pm/state";
+import type { EditorState, Transaction } from "@tiptap/pm/state";
 
 import { MRNOTE_BLOCK_IDENTITY_META } from "./blockIds";
 import { commentOnlyLaneActive, isCommentOnlyTransaction } from "./commentOnlyLane";
@@ -280,6 +280,27 @@ export function trustReadOnlyDocumentMutation<T extends Transaction>(
   transaction.setMeta(READ_ONLY_TRUSTED_MUTATION_META, reason);
   transaction.setMeta("addToHistory", false);
   return transaction;
+}
+
+/**
+ * The document attributes a reading of the page brings into the view (a part
+ * room's first reading, a parts view taking the stored body's definitions):
+ * each one the document has and holds otherwise, set in one transaction that
+ * is no edit -- not in the undo history (an Undo never takes the page's list
+ * definitions back to none) and no authored change (lib/document-save-kind).
+ * Null when nothing differs.
+ */
+export function documentAttrsReadingTransaction(
+  state: EditorState,
+  attrs: Readonly<Record<string, unknown>>,
+  same: (left: unknown, right: unknown) => boolean,
+): Transaction | null {
+  const tr = state.tr;
+  for (const [key, value] of Object.entries(attrs)) {
+    if (!Object.hasOwn(state.doc.attrs, key) || same(state.doc.attrs[key], value)) continue;
+    tr.setDocAttribute(key, value);
+  }
+  return tr.docChanged ? trustReadOnlyDocumentMutation(tr.setMeta("addToHistory", false), "document-part-merge") : null;
 }
 
 export function authorizeDocumentShellImportMutation<T extends Transaction>(

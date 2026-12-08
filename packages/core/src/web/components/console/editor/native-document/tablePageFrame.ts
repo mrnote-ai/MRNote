@@ -639,6 +639,98 @@ export function stackedFloatDropPx(
   return Math.max(0, frame.placement.topPx - floatsBottomPx);
 }
 
+/** A float drawn before a table on its sheet: its margin box, in px from the
+ * sheet's top-left corner, and the side it floats to. */
+export interface SheetFloatBox {
+  readonly side: "left" | "right";
+  readonly topPx: number;
+  readonly bottomPx: number;
+  readonly leftPx: number;
+  readonly rightPx: number;
+}
+
+/**
+ * Where the browser starts a floated table's margin box (px from the sheet's
+ * top): the highest place at or below its place in the flow, and no higher
+ * than any float before it (CSS 2.1 9.5.1, rules 4-8), where the box fits
+ * beside the floats before it that it meets. The box reaches down to the
+ * table's foot (`bottomPx`, its distance below included) whatever its top
+ * margin, so only where it starts moves: a table that does not fit beside an
+ * earlier float starts below it, its top margin counted from there.
+ *
+ * Every float before it counts, not only the tables of the same pass: corpus
+ * R205-D04's cover has the header's wrapped picture as a float at the body's
+ * top (bandFloatExclusion, 64.7-158.9 px) and a full-width title table placed
+ * 291.5 px down the page; its top margin counted from the flow, the browser
+ * started it under the picture's float and drew it at 350.8 px. The table
+ * set on the bottom margin after it (Word: 944.9-1075.2 px) has room for
+ * text beside it, but not beside the title table: counted from the flow it
+ * was drawn under that one, at 1483.9 px, 538.9 px past the foot; the
+ * repair carried the cover's blocks over two more sheets (Word: 1 page) and
+ * the plan, which charges a floating table nothing, took them back, sheet
+ * counts 67 -> 65 -> 67 -> 66 -> 68 on every opening.
+ */
+export function cssFloatStartPx(
+  floats: readonly SheetFloatBox[],
+  box: { readonly side: "left" | "right"; readonly widthPx: number; readonly bottomPx: number },
+  flowTopPx: number,
+  body: { readonly leftPx: number; readonly rightPx: number },
+): number {
+  let top = flowTopPx;
+  for (const float of floats) top = Math.max(top, float.topPx);
+  const fits = (at: number): boolean => {
+    let lineLeft = body.leftPx;
+    let lineRight = body.rightPx;
+    let met = false;
+    for (const float of floats) {
+      if (!(float.bottomPx > at + 0.5) || !(float.topPx < Math.max(box.bottomPx, at + 1) - 0.5)) continue;
+      met = true;
+      if (float.side === "left") lineLeft = Math.max(lineLeft, float.rightPx);
+      else lineRight = Math.min(lineRight, float.leftPx);
+    }
+    return !met || lineRight - lineLeft >= box.widthPx - 0.5;
+  };
+  if (fits(top)) return top;
+  // Down to the foot of each float in turn, as the browser moves it.
+  const feet = floats.map((float) => float.bottomPx).filter((foot) => foot > top).sort((a, b) => a - b);
+  for (const foot of feet) if (fits(foot)) return foot;
+  return feet.length > 0 ? feet[feet.length - 1]! : top;
+}
+
+/** The floats among the blocks before `wrapper` on its sheet, as margin boxes. */
+function floatsBefore(wrapper: HTMLElement, sheet: HTMLElement): SheetFloatBox[] {
+  const scale = paginationLayoutScale(sheet);
+  const sheetRect = sheet.getBoundingClientRect();
+  const out: SheetFloatBox[] = [];
+  for (let previous = wrapper.previousElementSibling; previous; previous = previous.previousElementSibling) {
+    if (!(previous instanceof HTMLElement)) continue;
+    const style = getComputedStyle(previous);
+    if (style.display === "none" || style.position === "absolute" || style.position === "fixed") continue;
+    const floated = style.float || style.cssFloat || "none";
+    if (floated !== "left" && floated !== "right") continue;
+    const rect = previous.getBoundingClientRect();
+    const margin = (value: string) => Number.parseFloat(value) || 0;
+    const y = (value: number) => (value - sheetRect.top) / (scale.y || 1);
+    const x = (value: number) => (value - sheetRect.left) / (scale.x || 1);
+    out.push({
+      side: floated,
+      topPx: y(rect.top) - margin(style.marginTop),
+      bottomPx: y(rect.bottom) + margin(style.marginBottom),
+      leftPx: x(rect.left) - margin(style.marginLeft),
+      rightPx: x(rect.right) + margin(style.marginRight),
+    });
+  }
+  return out;
+}
+
+/** `window.__docsFloatStartOff = true`: a floated table's top margin is
+ * counted from the flow, or from below the tables floated before it when it
+ * leaves no text room (the older reading, A/B). */
+function floatStartOff(sheet: HTMLElement): boolean {
+  const win = sheet.ownerDocument.defaultView as (Window & { __docsFloatStartOff?: boolean }) | null;
+  return win?.__docsFloatStartOff === true;
+}
+
 /**
  * A floating table placed down from the page or the margins on a page of
  * newspaper columns, drawn where Word draws it: at its page point, out of the
@@ -933,7 +1025,22 @@ export function projectTablePageFrames(
       const tableStyle = getComputedStyle(table);
       const wrapperWidth =
         (Number.parseFloat(tableStyle.marginLeft) || 0) + widthPx + (Number.parseFloat(tableStyle.marginRight) || 0);
-      const drop = stackedFloatDropPx(frame, flowTop, floatsBottomPx);
+      const marginLeftPx = frame.side === "left" ? left - geometry.marginLeftPx : distances.leftPx;
+      const marginRightPx = frame.side === "left"
+        ? distances.rightPx
+        : geometry.pageWidthPx - geometry.marginRightPx - left - wrapperWidth;
+      const drop = floatStartOff(sheet)
+        ? stackedFloatDropPx(frame, flowTop, floatsBottomPx)
+        : Math.max(0, frame.placement.topPx - cssFloatStartPx(
+            floatsBefore(wrapper, sheet),
+            {
+              side: frame.side,
+              widthPx: Math.max(0, marginLeftPx + wrapperWidth + marginRightPx),
+              bottomPx: frame.placement.topPx + frame.placement.heightPx + distances.bottomPx,
+            },
+            flowTop,
+            { leftPx: geometry.marginLeftPx, rightPx: geometry.pageWidthPx - geometry.marginRightPx },
+          ));
       floatsBottomPx = Math.max(floatsBottomPx, frame.placement.topPx + frame.placement.heightPx + distances.bottomPx);
       const band = drop - distances.topPx;
       writeAttribute(wrapper, TABLE_FRAME_DROP_ATTR, dropOutOfFlow(drop));

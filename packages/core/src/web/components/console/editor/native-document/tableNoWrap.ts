@@ -6,6 +6,7 @@
  * Licensed under the GNU AGPL v3 with the additional terms in NOTICE.md.
  */
 import { HOLDS_TABLE } from "../../../../lib/editor/sheet-facts";
+import { sheetwiseDecorations } from "./paged/sheetDecorationSet";
 import { Extension } from "@tiptap/core";
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
 import { Plugin, PluginKey } from "@tiptap/pm/state";
@@ -53,9 +54,16 @@ export function sourceRowOf(table: ProseMirrorNode, row: number): number {
   return (Number.isInteger(start) ? (start as number) : 0) + row;
 }
 
+const noWrapSheetSets = new WeakMap<ProseMirrorNode, DecorationSet>();
+
 export function buildTableNoWrapDecorations(doc: ProseMirrorNode): DecorationSet {
+  return sheetwiseDecorations(doc, noWrapSheetSets, tableNoWrapDecorations);
+}
+
+/** The decorations of `parent`'s tables, positions relative to its content. */
+function tableNoWrapDecorations(parent: ProseMirrorNode): Decoration[] {
   const decorations: Decoration[] = [];
-  HOLDS_TABLE.descendants(doc, (node, pos) => {
+  HOLDS_TABLE.descendants(parent, (node, pos) => {
     if (node.isTextblock || node.isAtom) return false;
     if (node.type.name !== "table") return true;
     const slots = noWrapSlots(node);
@@ -84,7 +92,7 @@ export function buildTableNoWrapDecorations(doc: ProseMirrorNode): DecorationSet
     // Nested tables carry their own receipts.
     return true;
   });
-  return decorations.length ? DecorationSet.create(doc, decorations) : DecorationSet.empty;
+  return decorations;
 }
 
 const DocumentTableNoWrap = Extension.create({

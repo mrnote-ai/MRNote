@@ -44,6 +44,7 @@ import { normalizeCommentThreads } from "./comments";
 import {
   effectiveDocumentProtection,
   isDocumentTrackingLocked,
+  isTrackChangesSwitchLocked,
   normalizeDocumentProtection,
   revisionResolutionLocked,
   toggleDocumentTrackingLock,
@@ -109,8 +110,30 @@ import {
   trackedObjectKind,
   trackedObjectKindIsStruck,
   trackedChangeEntriesInSelection,
+  listNoteTrackedChanges,
+  noteStoreTrackedChanges,
+  settleNoteStoreRevisionsWhere,
   type TrackedChangeEntry,
 } from "./trackChanges";
+import {
+  footnoteChangePick,
+  type FootnoteRevisionPick,
+  type FootnoteTrackedChange,
+} from "./footnotes";
+
+/**
+ * The pick that settles the note changes a review shows (Accept / Reject All
+ * Shown): in Word these cover every story, footnotes and endnotes too, the
+ * hidden reviewers' changes left (office-truth bl44-notepane). A move is
+ * shown or hidden whole, as the pane lists it.
+ */
+function shownNoteChangesPick(
+  view: TrackedChangeMarkupView,
+  decision: "accept" | "reject",
+): FootnoteRevisionPick {
+  return (revision, kind) =>
+    trackedChangeIsVisible({ kind: revision.moveName ? "move" : kind, author: revision.author }, view) ? decision : null;
+}
 import { stateReviewAllResolved } from "./reviewAllResolved";
 
 /** pageRebalanceExtension's REBALANCE_META (a module this one does not load). */
@@ -307,6 +330,13 @@ declare module "@tiptap/core" {
        * Reject button. No-op when no change covers `pos`.
        */
       rejectChangeAtPos: (pos: number) => ReturnType;
+      /**
+       * Accept one listed footnote / endnote change (the Reviewing pane's
+       * Accept on it): that change only, a move's two ends together.
+       */
+      acceptNoteChange: (change: FootnoteTrackedChange) => ReturnType;
+      /** Reject one listed footnote / endnote change. */
+      rejectNoteChange: (change: FootnoteTrackedChange) => ReturnType;
       /** Accept every tracked change in the document. */
       acceptAllChanges: () => ReturnType;
       /** Reject every tracked change in the document. */
@@ -2758,6 +2788,9 @@ function createObjectDeletionDecorationsPlugin() {
 function createSuggestingPlugin(changeBarsOnlyWhenAsked: boolean) {
   return new Plugin<TrackChangesPluginState>({
     key: trackChangesPluginKey,
+    // Session view choices (Display for Review, reviewers shown, Just Mine):
+    // the hydration's history reset keeps them (documentHydration.ts).
+    keepStateAcrossHydration: true,
     props: {
       handleKeyDown(view, event) {
         if (!readSuggesting(view.state) || view.composing || event.isComposing) return false;
@@ -2893,7 +2926,18 @@ function createSuggestingPlugin(changeBarsOnlyWhenAsked: boolean) {
  */
 function resolveSelectedChanges(
   tr: Transaction,
-  resolveChange: (transaction: Transaction, position: number) => boolean,
+  /**
+   * `selectionTo`: where a non-empty selection ends; `selection`: the whole
+   * non-empty selection (a revision it covers only in part is settled in that
+   * part where Word does so, trackChanges SELECTED_PART_KINDS). Both mapped to
+   * the live doc.
+   */
+  resolveChange: (
+    transaction: Transaction,
+    position: number,
+    selectionTo?: number,
+    selection?: { from: number; to: number },
+  ) => boolean,
   moveNext: boolean,
   
 
@@ -2924,12 +2968,21 @@ function resolveSelectedChanges(
   // Last first, each re-found at its mapped start, and only when the change
   // found there is still of its kind (one resolved with another is skipped).
   const firstStep = tr.mapping.maps.length;
+  // A selection's end tells Reject whether a deleted paragraph mark was among
+  // what the person selected (Word probe rr42-reject); the caret takes it all.
+  const selectionTo = tr.selection.empty ? undefined : tr.selection.to;
+  const selectionFrom = tr.selection.empty ? undefined : tr.selection.from;
   let resolved = false;
   for (let index = targets.length - 1; index >= 0; index -= 1) {
     const target = targets[index];
-    const position = tr.mapping.slice(firstStep).map(target.from, 1);
+    const mapping = tr.mapping.slice(firstStep);
+    const position = mapping.map(target.from, 1);
     if (trackedChangeAt(tr.doc, position)?.kind !== target.kind) continue;
-    resolved = resolveChange(tr, position) || resolved;
+    const reach = selectionTo === undefined ? undefined : mapping.map(selectionTo, 1);
+    const selected = selectionFrom === undefined || selectionTo === undefined
+      ? undefined
+      : { from: mapping.map(selectionFrom, 1), to: mapping.map(selectionTo, -1) };
+    resolved = resolveChange(tr, position, reach, selected) || resolved;
   }
   if (!resolved) {
     tr.setMeta("preventDispatch", true);
@@ -3237,6 +3290,7 @@ export const TrackChanges = Extension.create<{ changeBarsOnlyWhenAsked: boolean 
         ({ editor, state, tr, dispatch }) => {
           if (!editor.isEditable) return false;
           if (trackingIsLocked(state)) return false;
+          if (isTrackChangesSwitchLocked(state.doc.attrs.documentProtection)) return false;
           return writeTrackChangesMode(
             state,
             tr,
@@ -3248,6 +3302,8 @@ export const TrackChanges = Extension.create<{ changeBarsOnlyWhenAsked: boolean 
         (mode: TrackChangesMode) =>
         ({ editor, state, tr, dispatch }) => {
           if (!editor.isEditable) return false;
+          // Read only with regions anyone may edit: Word greys the switch.
+          if (isTrackChangesSwitchLocked(state.doc.attrs.documentProtection)) return false;
           const requested = normalizeTrackChangesMode(mode);
           if (requested === null) return false;
           return writeTrackChangesMode(state, tr, requested, dispatch);
@@ -3317,6 +3373,24 @@ export const TrackChanges = Extension.create<{ changeBarsOnlyWhenAsked: boolean 
           if (did && dispatch) dispatch(tr);
           return did;
         },
+      acceptNoteChange:
+        (change: FootnoteTrackedChange) =>
+        ({ editor, tr, dispatch }) => {
+          if (!editor.isEditable || resolutionIsLocked(tr)) return false;
+          tr.setMeta(TRACK_CHANGES_SKIP_META, true);
+          const did = settleNoteStoreRevisionsWhere(tr, footnoteChangePick(change, "accept"));
+          if (did && dispatch) dispatch(tr);
+          return did;
+        },
+      rejectNoteChange:
+        (change: FootnoteTrackedChange) =>
+        ({ editor, tr, dispatch }) => {
+          if (!editor.isEditable || resolutionIsLocked(tr)) return false;
+          tr.setMeta(TRACK_CHANGES_SKIP_META, true);
+          const did = settleNoteStoreRevisionsWhere(tr, footnoteChangePick(change, "reject"));
+          if (did && dispatch) dispatch(tr);
+          return did;
+        },
       rejectChangeAtPos:
         (pos: number) =>
         ({ editor, tr, dispatch }) => {
@@ -3374,6 +3448,9 @@ export const TrackChanges = Extension.create<{ changeBarsOnlyWhenAsked: boolean 
           for (const change of changes) {
             did = acceptChangeAt(tr, change.from) || did;
           }
+          // The footnotes' and endnotes' shown changes too, in the same step
+          // (one Undo takes them all back).
+          did = settleNoteStoreRevisionsWhere(tr, shownNoteChangesPick(view, "accept")) || did;
           if (did && dispatch) dispatch(closeHistory(tr));
           return did;
         },
@@ -3391,6 +3468,9 @@ export const TrackChanges = Extension.create<{ changeBarsOnlyWhenAsked: boolean 
           for (const change of changes) {
             did = rejectChangeAt(tr, change.from) || did;
           }
+          // The footnotes' and endnotes' shown changes too, in the same step
+          // (one Undo takes them all back).
+          did = settleNoteStoreRevisionsWhere(tr, shownNoteChangesPick(view, "reject")) || did;
           if (did && dispatch) dispatch(closeHistory(tr));
           return did;
         },
@@ -3492,6 +3572,13 @@ export function getTrackedChanges(state: EditorState): TrackedChangeEntry[] {
   return listTrackedChanges(state.doc);
 }
 
+/** The footnotes' and endnotes' tracked changes (`listNoteTrackedChanges`). */
+export function getNoteTrackedChanges(state: EditorState): FootnoteTrackedChange[] {
+  return listNoteTrackedChanges(state.doc);
+}
+
+export type { FootnoteTrackedChange };
+
 /** Changes visibly included by the current session-only Show Markup filter. */
 export function getShownTrackedChanges(
   state: EditorState,
@@ -3516,9 +3603,28 @@ export function listReviewers(state: EditorState): string[] {
   return Array.from(names).sort((a, b) => (a === "" ? 1 : b === "" ? -1 : a.localeCompare(b)));
 }
 
-/** Whether Accept/Reject All Shown has a real live target. */
+/** Whether Accept/Reject All Shown has a real live target (a note's change too). */
 export function hasShownTrackedChanges(state: EditorState): boolean {
-  return getShownTrackedChanges(state).length > 0;
+  return getShownTrackedChanges(state).length > 0 || noteTrackedChangesShown(state);
+}
+
+/**
+ * Whether a footnote or endnote holds a tracked change the review shows
+ * (`shown`: any, when omitted). Word's Accept All is offered for a document
+ * whose only changes are in its notes (Document.Revisions counts the main
+ * text only, the ribbon's Accept All is enabled and settles them).
+ */
+export function noteTrackedChangesShown(state: EditorState, all = false): boolean {
+  const changes = noteStoreTrackedChanges(state.doc);
+  if (changes.length === 0) return false;
+  if (all) return true;
+  const view = readMarkupView(state);
+  return changes.some((change) => trackedChangeIsVisible(change, view));
+}
+
+/** Whether Accept All / Reject All has anything to settle: the text's changes or the notes'. */
+export function documentHoldsTrackedChanges(state: EditorState): boolean {
+  return listTrackedChanges(state.doc).length > 0 || noteTrackedChangesShown(state, true);
 }
 
 export type { TrackedChangeEntry };

@@ -50,7 +50,9 @@ export function fieldSpanAtParagraphEnd(span: FieldSpan | null): FieldSpan | nul
   return null;
 }
 
-const joinedFieldSpansKey = new PluginKey("joinedParagraphFieldSpans");
+/** Its meta on a transaction: the paragraphs' span marks are as that batch
+ * wants them (a deleted field's marks taken off, `halfFieldSelection.ts`). */
+export const joinedFieldSpansKey = new PluginKey("joinedParagraphFieldSpans");
 
 export const JoinedParagraphFieldSpans = Extension.create({
   name: "joinedParagraphFieldSpans",

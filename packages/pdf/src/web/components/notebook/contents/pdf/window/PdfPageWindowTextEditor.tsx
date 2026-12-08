@@ -5,7 +5,7 @@
  * Copyright (C) 2026 MRNote. SPDX-License-Identifier: AGPL-3.0-only
  * Licensed under the GNU AGPL v3 with the additional terms in NOTICE.md.
  */
-import type { PdfDocumentPageMap, PdfDocumentPageStructure } from "../../../../../lib/pdf/structured-document";
+import type { PdfDocumentPageMap, PdfDocumentPageStructure } from "@mrnote/core/web/lib/pdf/structured-document.ts";
 import type { Dispatch, SetStateAction, RefObject } from "react";
 import { PdfTextEditor } from "./pageWindowTextEditor";
 import type {

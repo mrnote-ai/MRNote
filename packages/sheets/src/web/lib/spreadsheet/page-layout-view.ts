@@ -4,6 +4,7 @@
  * Licensed under the GNU AGPL v3 with the additional terms in NOTICE.md.
  */
 import { pxToPt } from "@mrnote/core/web/lib/office-units.ts";
+import { OFFICE_TITLE_THICK_GAP_DOTS } from "./office-wrapped-bottom";
 import { aspectLockedResizeSize } from "./drawing-aspect";
 import { OFFICE_PRINT_IDENTITY, type OfficePrintScale } from "./office-print-metrics";
 import { lineKeySpan, occupiedExtentWithValues, styledColumnEdge, valuedCellsExtent } from "@mrnote/core/web/lib/spreadsheet/line-styles.ts";
@@ -341,17 +342,20 @@ export function printedTailUsedColumnEdge(sheet: object): number {
 
 /**
  * How far the sheet runs past a column wider than the page, for Save as PDF:
- * one past the last column its own cells occupy (occupiedExtent, with values),
- * or the furthest last column (0-based) its rows span (`rowSpans`, the file's
- * spans). Past `source + 1`, the wide column's tail is not run on from its cut
- * (lookwin p262b-lw: R466-X13's GUIDELINE, C wide under spans 2:12, prints its
- * page 3 blank; spans 1:2 over a wide A print the tail, 1:3 do not). The
- * server's writer: draw_spill_from_left, stated_span_edge.
+ * one past the last column holding a value or a formula, or the furthest last
+ * column (0-based) its rows span (`rowSpans`, the file's spans). Past
+ * `source + 1`, the wide column's tail is not run on from its cut (lookwin
+ * p262b-lw: R466-X13's GUIDELINE, C wide under spans 2:12, prints its page 3
+ * blank; spans 1:2 over a wide A print the tail, 1:3 do not). A blank cell
+ * holding only a format does not count, whatever it shows (lookwin lw249 x31:
+ * R552-X31's Definitions & Sources, A 209.86 wide, 27 blank cells in B --
+ * plain, filled or boxed -- A42's tail prints on the fourth page). The
+ * server's writer: draw_spill_from_left, valued_column_edge, stated_span_edge.
  */
 export function printedWideTailColumnEdge(sheet: object): number {
-  const { cells, occupiedExtent, rowSpans } = sheet as { cells?: unknown; occupiedExtent?: unknown; rowSpans?: unknown };
+  const { cells, rowSpans } = sheet as { cells?: unknown; rowSpans?: unknown };
   const cols = cells && typeof cells === "object"
-    ? occupiedExtentWithValues(cells as Record<string, unknown>, occupiedExtent)?.cols
+    ? valuedCellsExtent(cells as Record<string, unknown>).cols
     : undefined;
   let edge = typeof cols === "number" && Number.isInteger(cols) && cols > 0 && cols <= MAX_GRID_COLUMNS ? cols : 0;
   if (Array.isArray(rowSpans)) {
@@ -1272,6 +1276,10 @@ export function resolveSpreadsheetPageLayoutGeometry(input: {
    * printed range on (the API's sheet_extent with and without the spill):
    * a Fit To pages sheet held at 10% then prints its first page down only. */
   spillWidened?: boolean;
+  /** The rows the file marks thickBot (`rowThickEdges` & 2): repeated print
+   * titles ending on one take their 8-dot gap from the pages they repeat on
+   * (PaginateInput ``titleGapRows``). */
+  thickBottomRows?: ReadonlySet<number>;
   hiddenRows?: ReadonlySet<number>;
   hiddenCols?: ReadonlySet<number>;
   /** The sheet's tables' boxes (source rows / columns, inclusive): one
@@ -1495,22 +1503,44 @@ export function resolveSpreadsheetPageLayoutGeometry(input: {
   const unscaledHeadingHeight = settings.showHeadings !== true ? 0
     : finitePositive(finitePositive(input.headingRowHeight, 0) * rowPx, baseRowHeight);
   // Windows Excel's printer (lookwin probe p18: Calibri 11, Arial 10, ＭＳ Ｐゴシック
-  // 11): the digits at the printed digit width plus 32 printer dots, 20.76 pt
-  // for three Calibri 11 digits, 26.4 pt for four.
+  // 11): the digits at the printed digit width D plus 2 x ceil(D / 4) + 8
+  // printer dots, 20.76 pt for three Calibri 11 digits, 26.4 pt for four
+  // (lookwin lw212 hb, ten Normal fonts: Arial 16's 74-dot digits 268 dots,
+  // Calibri 20's 85 307, MS Sans Serif 8.25's 38 142, Verdana 10's 53 195;
+  // the API's heading_unit_width).
+  const printedDigitDots = (headingDigit * 600 / headingDpi) * printScale.x;
   const unscaledHeadingWidth = settings.showHeadings !== true
     ? 0
     : printScale !== OFFICE_PRINT_IDENTITY
-      ? ((headingDigits * headingDigit * 72) / headingDpi) * printScale.x + (32 * 72) / 600
+      ? ((headingDigits * printedDigitDots + 2 * Math.ceil(Math.round(printedDigitDots) / 4) + 8) * 72) / 600
       : ((headingDigits * headingDigit + Math.round(headingDigit * 0.8)) * 72) / headingDpi;
   // The sizes the pages break by: the drawn ones, or another printer scale's
   // of the same grid (pageBreakScale; the API's break_row_sizes/break_col_sizes).
   const breakScale = input.pageBreakScale ? validPrintScale(input.pageBreakScale) : printScale;
   const breakRows = breakScale.y / printScale.y, breakCols = breakScale.x / printScale.x;
   const lastShownCol = mapLocalAxisIndex(colProjection, colProjection.paginateCount - 1);
+  // Repeated titles whose last row the file marks thickBot: the 8-dot gap
+  // below them on every page whose body opens neither right after them nor
+  // before them (the API's title_gap_rows / gapless_row_starts).
+  const lastTitleRow = rowProjection.repeatCount > 0
+    ? mapLocalAxisIndex(rowProjection, rowProjection.repeatCount - 1)
+    : null;
+  const firstTitleRow = rowProjection.repeatCount > 0 ? mapLocalAxisIndex(rowProjection, 0) : null;
+  const titleGapRows = lastTitleRow !== null && firstTitleRow !== null && input.thickBottomRows?.has(lastTitleRow)
+    ? (OFFICE_TITLE_THICK_GAP_DOTS * 72) / 600
+    : 0;
+  const gaplessRowStarts: number[] = [];
+  if (titleGapRows > 0 && lastTitleRow !== null && firstTitleRow !== null) {
+    for (let position = rowProjection.repeatCount; position < rowProjection.paginateCount; position += 1) {
+      const row = mapLocalAxisIndex(rowProjection, position);
+      if (row !== null && (row < firstTitleRow || row === lastTitleRow + 1)) gaplessRowStarts.push(position);
+    }
+  }
   const unscaledPaginateInput: PaginateInput = {
     headingHeight: unscaledHeadingHeight,
     headingWidth: unscaledHeadingWidth,
     marginLeft: margins.left,
+    ...(titleGapRows > 0 ? { titleGapRows, gaplessRowStarts } : {}),
     totalRows: rowProjection.paginateCount,
     totalCols: colProjection.paginateCount,
     dataAreaHeight,

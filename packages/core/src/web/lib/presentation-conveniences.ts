@@ -509,6 +509,13 @@ export function duplicatePresentationSlideAt<
   delete cloneRecord.source;
   if (nativeInsertionReceipt) {
     cloneRecord.source = { nativeSlideInsertion: nativeInsertionReceipt };
+    // An in-place Duplicate copies a slide whose notes are empty, and the file's
+    // copy has no notes page of its own (the writer leaves the empty page out,
+    // `_native_duplicate_relationship_bytes`; one is made when notes are typed).
+    // The source's Notes Layout is that page's: carried onto the copy, the save
+    
+    
+    delete cloneRecord.notesLayout;
   }
 
   const insertedIndex = sourceIndex + 1;

@@ -24,6 +24,11 @@
   grid-auto-flow: column;
 }
 
+ 
+.createRow.createRow {
+  display: grid;
+}
+
 .createHierarchyLane {
   display: grid;
   grid-template-rows: repeat(3, 22px);

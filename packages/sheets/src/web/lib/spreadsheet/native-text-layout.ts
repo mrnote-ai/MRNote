@@ -298,6 +298,22 @@ export function measureNativeLineAdvance(parts: readonly NativeTextPart[], style
   return width;
 }
 
+let complexWidthContext: CanvasRenderingContext2D | null | undefined;
+
+/** The browser's one-line width of a cell's complex-script text (Hebrew,
+ * Arabic, the Indic scripts: the advance measure above leaves them to the
+ * layout), px; undefined off a page or for text with a break. */
+export function measureNativeComplexLineWidth(text: string, style: CSSProperties, dpi: number): number | undefined {
+  if (typeof document === "undefined" || /[\r\n]/u.test(text)) return undefined;
+  if (complexWidthContext === undefined) complexWidthContext = document.createElement("canvas").getContext("2d");
+  if (!complexWidthContext) return undefined;
+  const resolved = resolveSpreadsheetTextStyle(style, text, dpi);
+  if (typeof resolved.fontSize !== "number" || !(resolved.fontSize > 0)) return undefined;
+  complexWidthContext.font = fontCss(resolved);
+  const width = complexWidthContext.measureText(text).width;
+  return Number.isFinite(width) && width > 0 ? width : undefined;
+}
+
 /** The share of an italic run's stated em Windows Excel sets the next run
  * after it, its slant's reach past its last letter (lookwin p144w-lw:
  * printed, Calibri 0.182-0.195 em, Arial 0.178, Times New Roman 0.176,

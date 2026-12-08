@@ -8,7 +8,10 @@
  *
  * Word writes the dialog's formatting into the document's Normal style (the
  * default paragraph style every unstyled paragraph uses and every built-in
- * style is based on). Paragraphs that take a property from Normal reflow;
+ * style is based on). Design > Paragraph Spacing, which comes here too,
+ * gives spacing and line spacing to the document defaults (w:pPrDefault)
+ * and takes Normal's own statement of them away, as Word writes it
+ * (rr53-pdefault-b2; see setImportedDocumentDefault). Paragraphs that take a property from Normal reflow;
  * a paragraph's direct formatting and a property a style between it and
  * Normal states itself are left as they are (ECMA-376 §17.7.2: docDefaults,
  * then the basedOn chain, then direct formatting).
@@ -48,6 +51,7 @@ import {
   normalizeFirstLineIndentPt,
   normalizeIndentPt,
 } from "./preciseIndent";
+import { TRACK_CHANGES_SKIP_META } from "./trackChangesExtension";
 
 export type ParagraphDefaultAlign = "left" | "center" | "right" | "justify" | "distribute";
 
@@ -397,6 +401,13 @@ function pageAttrsFor(field: ParagraphDefaultField, value: unknown): PageAttrs {
   }
 }
 
+/** The attrs that leave `field` unstated on a paragraph (it draws the mirror). */
+function unstatedAttrs(field: ParagraphDefaultField): PageAttrs {
+  if (field === "spaceBeforePt") return { spaceBefore: null };
+  if (field === "spaceAfterPt") return { spaceAfter: null };
+  return { lineHeight: null, lineHeightPt: null, lineHeightRule: null };
+}
+
 function roundRatio(value: number): string {
   return String(Math.round(value * 100) / 100);
 }
@@ -535,14 +546,30 @@ export function documentDefaultLineMultiple(doc: PmNode): number | null {
 export function setParagraphFormatAsDocumentDefault(
   tr: Transaction,
   format: ParagraphDefaultFormat,
+  /** "designSpacing": Design > Paragraph Spacing (spacing to the document
+   *  defaults, Normal's own statement taken off); otherwise Paragraph > Set
+   *  As Default, written into Normal as before. */
+  source: "setAsDefault" | "designSpacing" = "setAsDefault",
 ): ParagraphDefaultResult {
   const definitions = normalizeStyleDefinitions(
     (tr.doc.attrs as Record<string, unknown>).styleDefinitions,
   );
   const graph = definitions ? styleGraph(definitions) : null;
-  return definitions && graph
-    ? setImportedDocumentDefault(tr, format, definitions, graph)
-    : setNativeDocumentDefault(tr, format);
+  const result =
+    definitions && graph
+      ? setImportedDocumentDefault(tr, format, definitions, graph, source)
+      : setNativeDocumentDefault(tr, format);
+  // Set As Default (and Design > Paragraph Spacing, which comes here) is no
+  // tracked change: Word records none for a change to the document's
+  // defaults or its Normal style, with Track Changes on or off. Recorded,
+  // each paragraph the page restates to keep its look became a formatting
+  // revision of its own, written as w:pPrChange (corpus R549-D01 WALK1, a
+  // tracked document: Set As Default and Design's Open each left one).
+  // `globalThis.__docsSetAsDefaultRecordedOn = true`: recorded, as before.
+  if (result.changed && (globalThis as { __docsSetAsDefaultRecordedOn?: boolean }).__docsSetAsDefaultRecordedOn !== true) {
+    tr.setMeta(TRACK_CHANGES_SKIP_META, true);
+  }
+  return result;
 }
 
 /** A document written in MRAI: the doc-level defaults its paragraphs inherit. */
@@ -600,6 +627,7 @@ function setImportedDocumentDefault(
   format: ParagraphDefaultFormat,
   definitions: Record<string, unknown>,
   graph: StyleGraph,
+  source: "setAsDefault" | "designSpacing",
 ): ParagraphDefaultResult {
   // Only what differs from Normal's present value is written: an unchanged
   // box restating it would replace a source spelling the model does not
@@ -616,8 +644,29 @@ function setImportedDocumentDefault(
   const normal = styles.find((style) => style.styleId === graph.normalId);
   if (!normal) return { changed: false, notCarried: [] };
   const ppr = { ...(record(normal.pPr) ?? {}) };
-  for (const [field, { after }] of changes) writeNormalPpr(ppr, field, after);
-  normal.pPr = ppr;
+  // Design > Paragraph Spacing: spacing and line spacing go to the document
+  // defaults (w:pPrDefault; the save writes them there from the doc-level
+  // mirrors) and Normal's own statement of them goes, so every paragraph
+  // whose styles state none -- in Normal's chain or in a style based on no
+  // style -- takes the new value (office-truth rr53-pdefault-uia / -b2,
+  // Windows Word 16.0.20527: Open writes w:pPrDefault after=200 line=276 and
+  // takes Normal's w:spacing away; a style based on no style follows, a
+  // style's own spacing stays). Paragraph > Set As Default still writes them
+  // into Normal (and the save into the defaults too), as before: it has no
+  // Word truth of its own yet (its probe could not press the classic
+  // dialog's button on the truth VM), and taking Normal's values away
+  
+  // `globalThis.__docsDefaultSpacingOnNormalOn = true`: Design's spacing
+  // into Normal too, as before.
+  const toDefaults = source === "designSpacing" && !defaultSpacingOnNormal();
+  for (const [field, { after }] of changes) {
+    if (toDefaults && DOC_DEFAULT_FIELDS.has(field)) dropNormalSpacing(ppr, field);
+    else writeNormalPpr(ppr, field, after);
+  }
+  if (record(ppr.spacing) && Object.keys(record(ppr.spacing)!).length === 0) delete ppr.spacing;
+  // An emptied pPr is no pPr (the canonical style definition states none).
+  if (Object.keys(ppr).length > 0) normal.pPr = ppr;
+  else delete normal.pPr;
   tr.setDocAttribute("styleDefinitions", nextDefinitions);
 
   // The doc-level mirrors the importer reads from Normal + docDefaults:
@@ -660,8 +709,74 @@ function setImportedDocumentDefault(
     tr.setDocAttribute(name, value);
   }
 
-  reflowImportedParagraphs(tr, graph, changes, freshMirrors);
+  reflowImportedParagraphs(tr, graph, changes, freshMirrors, toDefaults);
   return { changed: true, notCarried: [] };
+}
+
+function defaultSpacingOnNormal(): boolean {
+  return (globalThis as { __docsDefaultSpacingOnNormalOn?: boolean }).__docsDefaultSpacingOnNormalOn === true;
+}
+
+/** Normal's own statement of a spacing field, taken away. */
+function dropNormalSpacing(ppr: Record<string, unknown>, field: ParagraphDefaultField): void {
+  const spacing = record(ppr.spacing);
+  if (!spacing) return;
+  const next = { ...spacing };
+  const names =
+    field === "spaceBeforePt"
+      ? ["beforeTwips", "beforeLines", "beforeAutospacing"]
+      : field === "spaceAfterPt"
+        ? ["afterTwips", "afterLines", "afterAutospacing"]
+        : ["lineTwips", "lineRule"];
+  for (const name of names) delete next[name];
+  ppr.spacing = next;
+}
+
+/**
+ * Whether a paragraph of style `styleId` takes a spacing field from the
+ * document defaults once Normal states none: `"defaults"` when no style on
+ * its basedOn chain but Normal states it (a chain based on no style
+ * included), otherwise the value of the first other style stating it.
+ */
+function defaultsSource(
+  graph: StyleGraph,
+  styleId: string,
+  field: ParagraphDefaultField,
+): "defaults" | { value: unknown } {
+  const read = PPR_READERS[field];
+  const seen = new Set<string>();
+  let current: string | undefined = styleId;
+  while (current && !seen.has(current) && seen.size < 32) {
+    seen.add(current);
+    const style = graph.byId.get(current);
+    if (!style) break;
+    if (current !== graph.normalId) {
+      const ppr = record(style.pPr);
+      const value = ppr ? read(ppr) : undefined;
+      if (value !== undefined) return { value };
+    }
+    current = typeof style.basedOn === "string" ? style.basedOn : undefined;
+  }
+  return "defaults";
+}
+
+/** What a paragraph of style `styleId` drew for `field` before the change:
+ *  its chain's first statement (Normal's included), else the defaults'. */
+function drawnBefore(graph: StyleGraph, styleId: string, field: ParagraphDefaultField): unknown {
+  const read = PPR_READERS[field];
+  const seen = new Set<string>();
+  let current: string | undefined = styleId;
+  while (current && !seen.has(current) && seen.size < 32) {
+    seen.add(current);
+    const style = graph.byId.get(current);
+    if (!style) break;
+    const ppr = record(style.pPr);
+    const value = ppr ? read(ppr) : undefined;
+    if (value !== undefined) return value;
+    current = typeof style.basedOn === "string" ? style.basedOn : undefined;
+  }
+  const base = graph.docDefaultsPpr ? read(graph.docDefaultsPpr) : undefined;
+  return base ?? wordDefault(field);
 }
 
 /** Indent fields and the doc-level attrs that mirror Normal's value. */
@@ -678,14 +793,68 @@ const DOC_DEFAULT_FIELDS = new Set<ParagraphDefaultField>([
   "lineSpacing",
 ]);
 
+/**
+ * The space after of the dedicated empty paragraph a continuous section
+ * break was read from (its carrier), which the page keeps on the break
+ * (`sectionBreak.attrs.carrierSpaceAfter`, points; `paragraphSpacingAddsUp`
+ * takes it off the next section's first space before), once the defaults
+ * change: the new value when the carrier drew its style's, otherwise none
+ * (`null`: unchanged).
+ *
+ * Word lays the carrier as the paragraph it is: Design > Paragraph Spacing
+ * and Set As Default reach it as they reach any paragraph that states no
+ * spacing of its own (corpus R554-D52 WALK1, Design's Open: its seven
+ * carriers, Normal at 0 pt after, read back at 10 pt while the page kept 0 --
+ * J4 "untouched sectionBreak ... carrierSpaceAfter"). The page holds no
+ * paragraph for the carrier and no style of its: it is read as Normal's, the
+ * style Word gives the paragraph a section break is inserted at, and a value
+ * other than the one Normal's chain drew is the carrier's own (or another
+ * style's) and stays, as a paragraph's does.
+ * `globalThis.__docsCarrierSpacingDefaultsOff = true`: the carrier's value
+ * stays, as before.
+ */
+function carrierSpaceAfterTaken(
+  node: PmNode,
+  graph: StyleGraph,
+  changes: Map<ParagraphDefaultField, { before: unknown; after: unknown }>,
+  toDefaults: boolean,
+): number | null {
+  if ((globalThis as { __docsCarrierSpacingDefaultsOff?: boolean }).__docsCarrierSpacingDefaultsOff === true) {
+    return null;
+  }
+  const change = changes.get("spaceAfterPt");
+  const attrs = node.attrs as PageAttrs;
+  const own = attrs.carrierSpaceAfter;
+  if (!change || attrs.breakType !== "continuous" || typeof own !== "number" || !Number.isFinite(own)) return null;
+  const field: ParagraphDefaultField = "spaceAfterPt";
+  // Design's spacing goes to the document defaults: Normal's chain draws
+  // them unless a style on it states its own. Set As Default restates
+  // Normal, whose present value the carrier drew.
+  const drawn = toDefaults
+    ? defaultsSource(graph, graph.normalId, field) === "defaults"
+      ? drawnBefore(graph, graph.normalId, field)
+      : undefined
+    : change.before;
+  if (drawn === undefined || !sameValue(field, own, drawn)) return null;
+  const after = typeof change.after === "number" ? Math.round(change.after * 100) / 100 : NaN;
+  if (!Number.isFinite(after) || after < 0 || after > 1584 || sameValue(field, own, after)) return null;
+  return after;
+}
+
 function reflowImportedParagraphs(
   tr: Transaction,
   graph: StyleGraph,
   changes: Map<ParagraphDefaultField, { before: unknown; after: unknown }>,
   freshMirrors: ReadonlySet<ParagraphDefaultField>,
+  toDefaults: boolean,
 ): void {
   const updates: Array<{ pos: number; attrs: PageAttrs }> = [];
   tr.doc.descendants((node, pos, parent) => {
+    if (node.type.name === "sectionBreak") {
+      const carried = carrierSpaceAfterTaken(node, graph, changes, toDefaults);
+      if (carried !== null) updates.push({ pos, attrs: { ...(node.attrs as PageAttrs), carrierSpaceAfter: carried } });
+      return false;
+    }
     if (!TEXT_BLOCKS.has(node.type.name)) return true;
     const inList = parent ? LIST_CONTAINERS.has(parent.type.name) : false;
     const attrs = node.attrs as PageAttrs;
@@ -703,6 +872,28 @@ function reflowImportedParagraphs(
       // paragraph's own, whatever Normal says in points.
       if (field === "firstLineIndentPt" && Number(attrs.textIndent) > 0) continue;
       const own = pageValue(attrs, field);
+      if (toDefaults && DOC_DEFAULT_FIELDS.has(field)) {
+        const from = defaultsSource(graph, styleId, field);
+        if (from === "defaults") {
+          // It takes the new default. An absolute line, which no mirror
+          // carries, is stated; otherwise the paragraph states nothing and
+          // draws the mirror -- a value stated as it drew before was the
+          // styles', not its own, and stated again the save would write it
+          // as direct formatting (the defaults' change does not explain it).
+          const line = after as ParagraphDefaultLineSpacing;
+          if (field === "lineSpacing" && line.rule !== "multiple") {
+            if (own === null || sameValue(field, own, drawnBefore(graph, styleId, field))) {
+              Object.assign(next, pageAttrsFor(field, after));
+            }
+          } else if (own !== null && sameValue(field, own, drawnBefore(graph, styleId, field))) {
+            Object.assign(next, unstatedAttrs(field));
+          }
+        } else if (own === null && from.value !== undefined && !sameValue(field, from.value, after)) {
+          // A style on the way states it: it stays, stated against the mirror.
+          Object.assign(next, pageAttrsFor(field, from.value));
+        }
+        continue;
+      }
       const source = chainSource(graph, styleId, field);
       if (freshMirrors.has(field) && (attrs[field] === null || attrs[field] === undefined)) {
         // The mirror is new: this unstated paragraph drew no indent. It

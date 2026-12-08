@@ -155,8 +155,12 @@ function subscribe(listener: () => void): () => void {
   };
 }
 
-export function useSidebarPrefs(): SidebarPrefs {
-  return useSyncExternalStore(subscribe, readSidebarPrefs, () => DEFAULT_SIDEBAR_PREFS);
+const noSubscribe = () => () => undefined;
+const readDefaultPrefs = () => DEFAULT_SIDEBAR_PREFS;
+
+/** The person's choices; `enabled` false (a visitor's sidebar: no account) the defaults, nothing read or asked. */
+export function useSidebarPrefs(enabled = true): SidebarPrefs {
+  return useSyncExternalStore(enabled ? subscribe : noSubscribe, enabled ? readSidebarPrefs : readDefaultPrefs, readDefaultPrefs);
 }
 
 // --- the mode: Home / Chat / Calendar / Messages (this browser only) ---------------------------------
@@ -184,6 +188,9 @@ export function writeSidebarMode(mode: SidebarMode): void {
   window.dispatchEvent(new CustomEvent(EVENT));
 }
 
-export function useSidebarMode(): SidebarMode {
-  return useSyncExternalStore(subscribe, readSidebarMode, () => "home");
+const readHomeMode = (): SidebarMode => "home";
+
+/** The view shown; `enabled` false (a visitor's sidebar) always Home, nothing read or asked. */
+export function useSidebarMode(enabled = true): SidebarMode {
+  return useSyncExternalStore(enabled ? subscribe : noSubscribe, enabled ? readSidebarMode : readHomeMode, readHomeMode);
 }

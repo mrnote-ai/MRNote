@@ -290,7 +290,8 @@ export const spreadsheetCellSchema = z
     display: z.string().max(4096).optional(),
     chartValueCache: z.object({
       kind: z.literal("number"),
-      source: z.string().max(32_767).refine((source) => source.trimStart().startsWith("=")),
+      // A formula past 256 characters is named by its digest (chart-value-cache.ts, R568-X59).
+      source: z.string().max(32_767).refine((source) => source.trimStart().startsWith("=") || /^#fnv1a32:\d+:[0-9a-f]{8}$/.test(source)),
       value: z.number().finite(),
     }).strict().optional(),
     // Cell hyperlink (Excel/WPS parity): a clickable href stored on the cell.

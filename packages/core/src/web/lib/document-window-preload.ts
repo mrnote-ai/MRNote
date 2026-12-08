@@ -9,6 +9,8 @@
 /* eslint-disable */
 import { inertClass, inertComponent, inertFunction, inertHook, inertValue } from "@mrnote/core/host/inert.ts";
 
+export const preloadEditorWindow: any = inertFunction("lib/document-window-preload.ts#preloadEditorWindow", "void");
+export type preloadEditorWindow = any;
 export const preloadPageWindowParts: any = inertFunction("lib/document-window-preload.ts#preloadPageWindowParts", "void");
 export type preloadPageWindowParts = any;
 export const readFontFacesWhenIdle: any = inertFunction("lib/document-window-preload.ts#readFontFacesWhenIdle", "void");

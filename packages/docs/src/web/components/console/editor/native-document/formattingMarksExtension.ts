@@ -715,6 +715,62 @@ export function buildFormattingMarkDecorations(
   return DecorationSet.create(doc, decorations);
 }
 
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+function markWidgetScopeOff(): boolean {
+  return typeof window !== "undefined" &&
+    (window as Window & { __docsMarkWidgetScopeOff?: boolean }).__docsMarkWidgetScopeOff === true;
+}
+
+function breakLabelWidgetDom(kind: string, label: string, placement: string): () => HTMLElement {
+  return () => {
+    const span = document.createElement("span");
+    span.className = `mrnote-formatting-mark mrnote-formatting-mark--break-label mrnote-formatting-mark--${kind}`;
+    span.setAttribute("contenteditable", "false");
+    span.setAttribute("aria-hidden", "true");
+    span.setAttribute("data-testid", "document-formatting-mark");
+    span.setAttribute("data-mark-label", label);
+    span.setAttribute("data-mark-placement", placement);
+    span.style.cssText = ZERO_LAYOUT_WIDGET_STYLE;
+    return span;
+  };
+}
+
+function markWidgetDom(kind: string, glyph: string, emptyBlock: boolean): () => HTMLElement {
+  return () => {
+    const span = document.createElement("span");
+    span.className = `mrnote-formatting-mark mrnote-formatting-mark--${kind}`;
+    if (emptyBlock) span.classList.add("ProseMirror-widget");
+    else span.setAttribute("contenteditable", "false");
+    span.setAttribute("aria-hidden", "true");
+    span.setAttribute("data-testid", "document-formatting-mark");
+    // The glyph is painted from this attribute by CSS, never a text
+    // node: word count, copy and the pagination text walkers only
+    // ever see the document's own characters.
+    span.setAttribute("data-mark-glyph", glyph);
+    // An anchor may precede a block-level picture, where even a
+    // zero-size inline box would open an anonymous line: take it out
+    // of flow so it paints at its static position and costs nothing.
+    span.style.cssText =
+      kind === "objectAnchor"
+        ? `${ZERO_LAYOUT_WIDGET_STYLE}position:absolute;`
+        : ZERO_LAYOUT_WIDGET_STYLE;
+    return span;
+  };
+}
+
 /** The overlay's decorations of the top-level children within [from, to). */
 function formattingMarkDecorationList(
   doc: ProseMirrorNode,
@@ -738,6 +794,7 @@ function formattingMarkDecorationList(
     formattingMarkIsVisible(descriptor.kind, state),
   );
   const decorations: Decoration[] = [];
+  const scopeOff = markWidgetScopeOff();
   if (!hiddenTextIsVisible(state)) {
     doc.nodesBetween(from, to, (node, pos) => {
       if (textblockIsEntirelyHidden(node)) {
@@ -767,17 +824,9 @@ function formattingMarkDecorationList(
         decorations.push(
           Decoration.widget(
             anchor.pos,
-            () => {
-              const span = document.createElement("span");
-              span.className = `mrnote-formatting-mark mrnote-formatting-mark--break-label mrnote-formatting-mark--${descriptor.kind}`;
-              span.setAttribute("contenteditable", "false");
-              span.setAttribute("aria-hidden", "true");
-              span.setAttribute("data-testid", "document-formatting-mark");
-              span.setAttribute("data-mark-label", label);
-              span.setAttribute("data-mark-placement", anchor.placement);
-              span.style.cssText = ZERO_LAYOUT_WIDGET_STYLE;
-              return span;
-            },
+            scopeOff
+              ? () => breakLabelWidgetDom(descriptor.kind, label, anchor.placement)()
+              : breakLabelWidgetDom(descriptor.kind, label, anchor.placement),
             {
               // After the paragraph mark at a block end; before the text at
               // a block start.
@@ -822,26 +871,9 @@ function formattingMarkDecorationList(
       decorations.push(
         Decoration.widget(
           descriptor.pos,
-          () => {
-            const span = document.createElement("span");
-            span.className = `mrnote-formatting-mark mrnote-formatting-mark--${descriptor.kind}`;
-            if (emptyBlock) span.classList.add("ProseMirror-widget");
-            else span.setAttribute("contenteditable", "false");
-            span.setAttribute("aria-hidden", "true");
-            span.setAttribute("data-testid", "document-formatting-mark");
-            // The glyph is painted from this attribute by CSS, never a text
-            // node: word count, copy and the pagination text walkers only
-            // ever see the document's own characters.
-            span.setAttribute("data-mark-glyph", glyph);
-            // An anchor may precede a block-level picture, where even a
-            // zero-size inline box would open an anonymous line: take it out
-            // of flow so it paints at its static position and costs nothing.
-            span.style.cssText =
-              descriptor.kind === "objectAnchor"
-                ? `${ZERO_LAYOUT_WIDGET_STYLE}position:absolute;`
-                : ZERO_LAYOUT_WIDGET_STYLE;
-            return span;
-          },
+          scopeOff
+            ? () => markWidgetDom(descriptor.kind, glyph, emptyBlock)()
+            : markWidgetDom(descriptor.kind, glyph, emptyBlock),
           {
             side:
               descriptor.kind === "break" || descriptor.kind === "objectAnchor"

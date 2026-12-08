@@ -4,6 +4,11 @@
  * Licensed under the GNU AGPL v3 with the additional terms in NOTICE.md.
  */
 import { isPictureNode } from "@mrnote/core/web/components/console/editor/native-document/documentObjectNodes.ts";
+import {
+  footnotesHoldRevisions,
+  normalizeFootnotes,
+  settleFootnoteRevisions,
+} from "@mrnote/core/web/components/console/editor/native-document/footnotes.ts";
 import type { TipTapMark, TipTapNode } from "@/lib/document-export/tiptap-json";
 import { MAX_DOCUMENT_DEPTH } from "@mrnote/core/web/lib/markdown/policy.ts";
 
@@ -229,7 +234,22 @@ export function projectTrackedChanges(
   doc: TipTapNode,
   policy: RevisionExportPolicy = "accept",
 ): TipTapNode {
-  return projectNode(doc, policy) ?? { type: "doc", content: [] };
+  const projected = projectNode(doc, policy) ?? { type: "doc", content: [] };
+  return policy === "preserve" ? projected : withNoteRevisionsSettled(projected, policy === "accept");
+}
+
+/**
+ * A final copy's (or the original's) notes: their tracked changes settled
+ * the way the body's are (reading 551: a note's struck words are words of
+ * the note store, which a final copy must not print).
+ */
+function withNoteRevisionsSettled(doc: TipTapNode, accept: boolean): TipTapNode {
+  const attrs = doc.attrs != null && typeof doc.attrs === "object" ? (doc.attrs as Record<string, unknown>) : null;
+  if (!attrs || !Array.isArray(attrs.footnotes)) return doc;
+  if (typeof footnotesHoldRevisions !== "function" || typeof settleFootnoteRevisions !== "function") return doc;
+  const notes = normalizeFootnotes(attrs.footnotes);
+  if (!footnotesHoldRevisions(notes)) return doc;
+  return { ...doc, attrs: { ...attrs, footnotes: settleFootnoteRevisions(notes, accept) } };
 }
 
 const BLOCK_TYPES = new Set([

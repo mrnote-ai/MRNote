@@ -4,6 +4,18 @@
  * Licensed under the GNU AGPL v3 with the additional terms in NOTICE.md.
  */
 const MAX_INLINE_IMAGE_BYTES = 2_000_000;
+/**
+ * The longest single string a saved page may hold: the API's
+ * `MAX_DOCUMENT_JSON_STRING_CHARS` (`apps/api/app/schemas/universal_document_content.py`),
+ * the same number the document validator bounds a picture's `data:` URL at
+ * (`notebooks.MAX_DOCUMENT_DATA_IMAGE_URL_LENGTH`). A save holding a longer
+ * one is refused whole, so no editor may keep such a string in a page it
+ * saves: a Docs picture past it is stored beside the page before the page
+ * names it (lib/document-picture-objects-upload). `MAX_INLINE_IMAGE_SOURCE_CHARS`
+ * below is what the editors take in at all, a picture they then store or fit;
+ * this is what a save may carry.
+ */
+export const PAGE_JSON_STRING_MAX_CHARS = 2_000_000;
 /** The longest `data:image/...;base64,` source whose picture is within
  * `MAX_INLINE_IMAGE_BYTES`: its bytes as base64, after a header of up to 256
  * characters. A bound on the source's characters below it refuses pictures

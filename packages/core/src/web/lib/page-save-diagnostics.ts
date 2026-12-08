@@ -158,6 +158,30 @@ export function recordPageSaveDiagnostic(input: PageSaveDiagnosticInput): PageSa
   }
 }
 
+/**
+ * A causal save no replay could take, sent once as the page's body
+ * (`page_causal_body_fallback`): counted on the server's log by name
+ * (`PageSaveCausalFallback`), its refusal code and how it ended, never content.
+ */
+export function reportPageSaveCausalFallback(input: {
+  pageId: string; code: string; outcome: "saved" | "refused"; refusal?: string | null;
+  baseContentVersion: number; contentVersion?: number | null;
+}): void {
+  try {
+    if (typeof window === "undefined" || isDoNotTrackEnabled()) return;
+    sendErrorBeacon({
+      name: "PageSaveCausalFallback",
+      message: JSON.stringify({ pageId: input.pageId, code: input.code, outcome: input.outcome,
+        refusal: input.refusal ?? null, baseContentVersion: input.baseContentVersion,
+        contentVersion: input.contentVersion ?? null }).slice(0, 900),
+      path: window.location?.pathname || "/",
+      source: "window",
+    });
+  } catch {
+    // A report must never get in the way of saving.
+  }
+}
+
 
 
 

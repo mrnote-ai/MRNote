@@ -154,6 +154,12 @@ const IMPORT_LOSS_MESSAGE_KEY: Readonly<Record<string, string>> = {
   // page, read-only, and every save writes the source file's object back
   // untouched. A preserved object, not a lost one.
   docx_ole_object_preserved_read_only: "docxOleObjectReadOnly",
+  // A footnote or endnote past the 1000 notes the editor's note store holds:
+  // its reference shows no words; the file keeps the note.
+  docx_note_store_limit: "docxNoteStoreLimit",
+  // A comment thread past the 500 the editor's comment store holds: not on
+  // the page; the file keeps it.
+  docx_comment_thread_store_limit: "docxCommentThreadStoreLimit",
   // A picture whose media is an EMF/WMF vector metafile. These three come from
   // the BROWSER importers (`officeCompiler.ts`), which cannot rasterise: the
   // server renders one to a PNG stand-in at the metafile's own frame and so

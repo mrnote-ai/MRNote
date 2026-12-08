@@ -247,6 +247,33 @@ export function setCropForPage(
   return [...others, { page, ...normalized }];
 }
 
+/**
+ * Whether two crop lists crop every page the same (a page with no entry and
+ * one cropped to the full page alike uncropped; the order of entries is not a
+ * crop). Apply in the Crop dialog left as it opened -- the page's own margins,
+ * none on an uncropped page -- crops nothing: such an Apply is no edit, and
+ * the window writes nothing for it.
+ */
+export function sameCropBoxes(
+  a: ReadonlyArray<CropBoxEntry>,
+  b: ReadonlyArray<CropBoxEntry>,
+): boolean {
+  const pages = new Set([...a, ...b].map((entry) => entry.page));
+  for (const page of pages) {
+    const left = cropForPage(a, page);
+    const right = cropForPage(b, page);
+    if (
+      Math.abs(left.x - right.x) > FULL_PAGE_EPSILON ||
+      Math.abs(left.y - right.y) > FULL_PAGE_EPSILON ||
+      Math.abs(left.width - right.width) > FULL_PAGE_EPSILON ||
+      Math.abs(left.height - right.height) > FULL_PAGE_EPSILON
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
 /** Read the keep-rect for a 1-based page, or the full page when uncropped. */
 export function cropForPage(
   entries: ReadonlyArray<CropBoxEntry>,

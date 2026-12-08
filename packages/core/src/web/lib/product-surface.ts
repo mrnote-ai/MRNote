@@ -7,8 +7,22 @@ import { stripLocalePrefix } from "../i18n/locales";
 
 export type ProductSurface = "note" | "office";
 
-/** The hosts MR Office is served on. */
+/** The hosts MR Office is served on (in the MRNote build, the former
+ * site's: lib/desktop-connect-host and lib/site-move still name it). */
 export const OFFICE_SURFACE_HOSTS: readonly string[] = ["mroffice.ai", "www.mroffice.ai"];
+
+
+
+
+
+
+
+
+
+
+export const MRNOTE_ONE_SURFACE: boolean = false;
+
+const LOOPBACK_HOSTS: readonly string[] = ["localhost", "127.0.0.1", "[::1]", "::1"];
 
 /** What a developer's browser keeps the chosen surface under (loopback
  * hosts only): `?surface=office` sets it, `?surface=note` clears it. */
@@ -93,10 +107,17 @@ export function officeRootNotebookPath(pathname: string): string | null {
   return `${bare === "/" ? "" : bare}/app/notebooks/guest`;
 }
 
-/** The surface a host serves: MR Office on its own hosts, MR Note elsewhere. */
+/** The surface a host serves: MR Office on its own hosts, MR Note elsewhere;
+ * in the MRNote build the office surface on every host but a loopback one
+ * (whose surface the browser chooses: the bootstrap, lib/use-product-surface)
+ * and an unknown one (no host header: a server render's fallback). */
 export function productSurfaceOfHost(host: string | null | undefined): ProductSurface {
-  return OFFICE_SURFACE_HOSTS.includes(bareHost(host)) ? "office" : "note";
+  const bare = bareHost(host);
+  if (OFFICE_SURFACE_HOSTS.includes(bare)) return "office";
+  if (MRNOTE_ONE_SURFACE && bare && !LOOPBACK_HOSTS.includes(bare)) return "office";
+  return "note";
 }
+
 
 
 
@@ -112,5 +133,10 @@ export function productSurfaceOfHost(host: string | null | undefined): ProductSu
 export function productSurfaceInitStatements(): string {
   const hosts = JSON.stringify(OFFICE_SURFACE_HOSTS);
   const key = JSON.stringify(SURFACE_OVERRIDE_KEY);
-  return `var h=location.hostname,o=${hosts}.indexOf(h)>=0;if(!o&&(h==="localhost"||h==="127.0.0.1"||h==="[::1]")){var q=/[?&]surface=(office|note)(&|$)/.exec(location.search);if(q)localStorage.setItem(${key},q[1]);var c=localStorage.getItem(${key});o=c==="office"||(c!=="note"&&${JSON.stringify(LOOPBACK_DEFAULT_SURFACE)}==="office");}if(o){document.documentElement.setAttribute("data-surface","office");var r=function(){var t=document.title,n=t.replace(/MR ?Note/g,"MR Office");if(n!==t)document.title=n;};r();new MutationObserver(r).observe(document.head,{childList:true,subtree:true,characterData:true});}`;
+  const loopback = `h==="localhost"||h==="127.0.0.1"||h==="[::1]"`;
+  const everyHost = MRNOTE_ONE_SURFACE ? `||(!!h&&!(${loopback}))` : "";
+  const rename = MRNOTE_ONE_SURFACE
+    ? ""
+    : `var r=function(){var t=document.title,n=t.replace(/MR ?Note/g,"MR Office");if(n!==t)document.title=n;};r();new MutationObserver(r).observe(document.head,{childList:true,subtree:true,characterData:true});`;
+  return `var h=location.hostname,o=${hosts}.indexOf(h)>=0${everyHost};if(!o&&(${loopback})){var q=/[?&]surface=(office|note)(&|$)/.exec(location.search);if(q)localStorage.setItem(${key},q[1]);var c=localStorage.getItem(${key});o=c==="office"||(c!=="note"&&${JSON.stringify(LOOPBACK_DEFAULT_SURFACE)}==="office");}if(o){document.documentElement.setAttribute("data-surface","office");${rename}}`;
 }

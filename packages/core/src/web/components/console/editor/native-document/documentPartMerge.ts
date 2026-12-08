@@ -16,8 +16,16 @@
 import { Fragment, type Node as ProseMirrorNode } from "@tiptap/pm/model";
 import { TextSelection, type EditorState, type Transaction } from "@tiptap/pm/state";
 
-import { SPLIT_CONTINUATION_ATTR, splitPieceRoot } from "@mrnote/core/web/components/console/editor/native-document/paged/paginationProjectionKeys.ts";
-import { matchKeyed } from "@mrnote/core/web/lib/collab/block-text-merge.ts";
+import { SPLIT_CONTINUATION_ATTR, splitPieceRoot } from "./paged/paginationProjectionKeys";
+import { matchKeyed } from "../../../../lib/collab/block-text-merge";
+
+/** `window.__docsPartRoomRealignOff = true`: a part's room read with the part
+ * under ids the view does not hold stops the view, as before (no realigning
+ * in the parts' room read, no renaming or placing in mergedPartTransaction). */
+export function partRoomRealignOff(): boolean {
+  return typeof window !== "undefined" &&
+    (window as Window & { __docsPartRoomRealignOff?: boolean }).__docsPartRoomRealignOff === true;
+}
 
 function blockIdOf(block: unknown): string | null {
   const id = (block as { attrs?: { block_id?: unknown } } | null)?.attrs?.block_id;
@@ -206,10 +214,46 @@ export function mergedPartTransaction(
   }
   const changedMerged = merged.slice(first, merged.length - last);
   const mergedIds = new Set(changedMerged.map(blockIdOf));
+  // A block of the merge under an id the view holds outside this part (a block
+  // of another part, or anywhere else): never written over where it stands --
+  
+  // Refused whatever the realign switch says: the view stops and offers to
+  // reopen.
+  const partIds = new Set(current.map(blockIdOf));
+  for (const block of changedMerged) {
+    const id = blockIdOf(block);
+    if (id && !partIds.has(id) && blocksWithId(tr.doc, id).length > 0) return refused("foreign-id");
+  }
+  const realign = !partRoomRealignOff();
+  // A block the merge names by another id, block for block where the view's
+  // stood (the part written anew under new ids, a whole-page save): renamed
+  // where it stands, not taken out and put in again -- with nothing of the
+  // view's left to place it by, it went in nowhere and the view stopped
+  
+  const renamedFrom = new Map<string, string>();
+  if (realign && changedMerged.length === currentEach.length - last - first) {
+    const withoutId = (block: unknown) => JSON.stringify({ ...(block as object), attrs: { ...((block as { attrs?: object }).attrs ?? {}), block_id: null } });
+    for (let index = 0; index < changedMerged.length; index += 1) {
+      const was = blockIdOf(current[first + index]), now = blockIdOf(changedMerged[index]);
+      if (!was || !now || was === now || mergedIds.has(was) || currentById.has(now)) continue;
+      if (blocksWithId(tr.doc, now).length > 0 || withoutId(current[first + index]) !== withoutId(changedMerged[index])) continue;
+      renamedFrom.set(now, was);
+    }
+  }
+  const renamedIds = new Set(renamedFrom.values());
+  // Where the changed blocks of the view began: a block put in with no block
+  // of the view's before or after it to go by goes there.
+  let regionStart: number | null = null;
+  for (let index = first; index < current.length - last && regionStart === null; index += 1) {
+    const id = blockIdOf(current[index]);
+    const at = id ? blocksWithId(tr.doc, id) : [];
+    if (at.length > 0) regionStart = at[0].pos;
+  }
+  const regionSteps = tr.steps.length;
   for (let index = first; index < current.length - last; index += 1) {
     const id = blockIdOf(current[index]);
     if (!id) return refused("removed-no-id");
-    if (mergedIds.has(id)) continue;
+    if (mergedIds.has(id) || renamedIds.has(id)) continue;
     const at = blocksWithId(tr.doc, id);
     if (at.length === 0 || !piecesAreWhole(at)) return refused("removed-not-whole");
     for (const piece of at.reverse()) removeBlock(tr, piece);
@@ -229,7 +273,9 @@ export function mergedPartTransaction(
     const block = changedMerged[index];
     const id = blockIdOf(block);
     if (!id) return refused("merged-no-id");
+    const renamedOf = renamedFrom.get(id);
     let at = blocksWithId(tr.doc, id);
+    if (at.length === 0 && renamedOf) at = blocksWithId(tr.doc, renamedOf);
     // Only a block known whole is changed: a piece not found would stay beside it.
     if (!piecesAreWhole(at)) return refused("merged-not-whole");
     const after = placeAfterPrevious();
@@ -239,7 +285,7 @@ export function mergedPartTransaction(
       at = [];
     }
     if (at.length > 0) {
-      if (currentById.get(id) !== JSON.stringify(block)) {
+      if ((renamedOf ? currentById.get(renamedOf) : currentById.get(id)) !== JSON.stringify(block)) {
         const node = nodeOf(block);
         if (!node) return refused("no-node-replace");
         const carets = at.length > 1 ? caretWithinPieces(tr, at) : null;
@@ -256,6 +302,10 @@ export function mergedPartTransaction(
         const next = [...changedMerged.slice(index + 1), ...merged.slice(merged.length - last)].map(blockIdOf)
           .find((nextId) => nextId !== null && blocksWithId(tr.doc, nextId).length > 0);
         if (next) position = blocksWithId(tr.doc, next)[0].pos;
+      }
+      if (position === null && realign && regionStart !== null) {
+        position = tr.mapping.slice(regionSteps).map(regionStart, -1);
+        regionStart = null;
       }
       if (position === null) return refused("no-position");
       tr.insert(position, node);

@@ -9,13 +9,14 @@ import { createBackgroundLane, requestLaneFrame } from "../../../../lib/backgrou
 import { deferWhileSurfaceGlides } from "./surfaceGlide";
 import { editsStayInsideTextblocks, plainTextEdits } from "./textblockOnlyEdits";
 import { msSinceTyping, TYPING_IDLE_MS } from "../../../../lib/typing-session";
-import { touchedRanges } from "./touchedTextblocks";
+import { mergedRanges, touchedRanges } from "./touchedTextblocks";
 import { decorationMapping, removeDecorationList } from "./fastRangeMapping";
 import { LAYOUT_METRICS_FLUSH_EVENT, layoutMetricsFlushDeadline, noteLayoutMetricsFlushPartial, sourceFontPlanIsReady, writeDocumentLayoutStatus, DOCUMENT_AUTO_LINE_SPACING_PENDING } from "./documentLayoutStatus";
 import { blockDomLocator, type BlockDomLocator } from "./blockDomLocator";
 import { blockTextReader, type BlockTextReader } from "./blockTextReader";
 import { OFFICE_FONT_ASSETS_EVENT } from "../../../office-ribbon/officeFontAssets";
 import { editorFontFamilies, facesUsedBy, loadedFaceRanges } from "./paged/ledger/ledgerFontRanges";
+import { sheetCountOnlyWrite } from "./paged/ledger/ledgerMeasureCache";
 import { Extension } from "@tiptap/core";
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
 import { Plugin, PluginKey, type EditorState, type Transaction } from "@tiptap/pm/state";
@@ -26,6 +27,7 @@ import { normalizeOfficeFontFace, officeFontFaceFamily } from "../../../office-r
 import { normalizeEastAsianFontFamilies, wordDocumentEastAsianSingleLineFactor } from "../../../../lib/document-word-line-metrics";
 import { documentFontScriptRanges, wordComplexScriptFallbackFace } from "../extensions/TextStyling";
 import { documentFormatPreviewRanges } from "../extensions/InactiveSelectionHighlight";
+import { oleMathBoxOf } from "../extensions/wordMathMetrics";
 import { documentDisplayFontAliasFamilies, documentDisplayFontEastAsianAliasFamilies, documentDisplayFontPluginKey, documentMissingFontSubstitutes, missingFontStackFrom } from "./documentDisplayFonts";
 import {guardAutoLineIntermediates} from './documentAutoLineSafety';
 import { wordDocumentOwnFontLineMetrics, wordDocumentOwnWindowsLineEm, wordFileLineMetrics, wordFontFileIsRecorded, wordFontIsEastAsian, wordFontIsRecordedLatin, wordFontLineAscent, wordFontShipsRegularOnly } from "./wordFontMetrics";
@@ -37,8 +39,10 @@ import { PAGE_BLOCK_NODE, PAGE_LEDGER_CONVERGED_EVENT, SPLIT_CONTINUES_ATTR } fr
 import { REBALANCE_META } from "./paged/pageRebalanceExtension";
 import { carryMovedBlockDecorations } from "./paged/movedBlockDecorations";
 import { MRNOTE_BLOCK_IDENTITY_META } from "./blockIds";
+import { READ_ONLY_TRUSTED_MUTATION_META } from "./readOnlyTransactionAuthority";
 import { ReplaceAroundStep } from "@tiptap/pm/transform";
 import { DOCUMENT_FIELD_NODE_NAME } from "./documentFieldValues";
+import { INLINE_SHAPE_NODE_NAME } from "./documentObjectNodes";
 import { newFontFacesOf } from "../../../../lib/font-face-news";
 import { cssFontFamilyList } from "../../../../lib/css-font-family";
 import { officeFontMetricMatchesWidths, officeFontSubstitution } from "../../../../lib/office-fonts/substitutes";
@@ -100,10 +104,83 @@ const ENGINE_BREAK_SELECTOR = `br.${DOCS_ENGINE_TAB_BREAK_CLASS}`;
 const record = (value: unknown): Record<string, unknown> | null =>
   value !== null && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : null;
 
-function isInDocxSource(state: EditorState, block: ProseMirrorNode, position?: number): boolean {
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+const docxSourceVerdicts = new WeakMap<
+  ProseMirrorNode,
+  Map<number, { readonly node: ProseMirrorNode; readonly docx: boolean | null }>
+>();
+
+function docxSourceVerdictMemoOff(): boolean {
+  return (
+    typeof window !== "undefined" &&
+    (window as Window & { __docsDocxSourceVerdictMemoOff?: boolean }).__docsDocxSourceVerdictMemoOff === true
+  );
+}
+
+function docxSourceVerdictsOf(
+  doc: ProseMirrorNode,
+): Map<number, { readonly node: ProseMirrorNode; readonly docx: boolean | null }> {
+  const kept = docxSourceVerdicts.get(doc);
+  if (kept) return kept;
+  const verdicts = new Map<number, { readonly node: ProseMirrorNode; readonly docx: boolean | null }>();
+  const walk = (parent: ProseMirrorNode, start: number, inherited: boolean | null) => {
+    parent.forEach((child, offset) => {
+      if (child.isText) return;
+      const pos = start + offset;
+      // The block's own source is read by the caller; what is kept is its
+      // ancestors' (the doc itself is not one).
+      verdicts.set(pos, { node: child, docx: inherited });
+      if (child.isLeaf || child.content.size === 0) return;
+      const own = record(child.attrs.source);
+      walk(child, pos + 1, own?.adapter ? own.adapter === "docx" : inherited);
+    });
+  };
+  walk(doc, 0, null);
+  docxSourceVerdicts.set(doc, verdicts);
+  return verdicts;
+}
+
+
+
+
+
+
+
+
+
+function indexedNodeAt(doc: ProseMirrorNode, position: number): ProseMirrorNode | null {
+  if (docxSourceVerdictMemoOff()) return doc.nodeAt(position);
+  const hit = docxSourceVerdictsOf(doc).get(position);
+  return hit ? hit.node : doc.nodeAt(position);
+}
+
+/** Above this many decorations to check, a pass reads nodes from the index;
+ * below it (a key typed: its paragraph's few) from the root, as before. */
+const INDEXED_NODE_LOOKUPS_FROM = 64;
+
+export function isInDocxSource(state: EditorState, block: ProseMirrorNode, position?: number): boolean {
   const source = record(block.attrs.source);
   if (source?.adapter) return source.adapter === "docx";
-  if (position === undefined || state.doc.nodeAt(position) !== block) return false;
+  if (position === undefined) return false;
+  if (!docxSourceVerdictMemoOff()) {
+    const verdict = docxSourceVerdictsOf(state.doc).get(position);
+    if (!verdict || verdict.node !== block) return false;
+    return verdict.docx === true;
+  }
+  if (state.doc.nodeAt(position) !== block) return false;
   // Imported containers own the source receipt. An ordinary cell paragraph
   // can have direct Word spacing without its own source or paragraph style.
   // Read its nearest source owner; do not invent a paragraph source anchor.
@@ -481,9 +558,72 @@ function linePicture(name: string): boolean {
   return name === INLINE_PICTURE_NODE || (name === INLINE_CHART_NODE &&
     !(typeof window !== "undefined" && (window as Window & {__docsChartLineOff?: boolean}).__docsChartLineOff === true));
 }
+/** A picture of its line for the line's height (`linePicture`), or an in-line
+ * drawing (`lineDrawing`): what the picture branch of the line spacing sets. */
+function lineGlyph(name: string): boolean {
+  return linePicture(name) || (name === INLINE_SHAPE_NODE_NAME && !inlineShapeLineOff());
+}
+/**
+ * An in-line drawing (a shape, a text box or a group of them, `wp:inline`
+ * with `wps:wsp` / `wpg:wgp`) is a picture of its line as an in-line picture
+ * is: Word sets a line of nothing but such drawings as tall as the tallest,
+ * with no descent of a font under it, whatever the paragraph mark's size --
+ * a 22.5 pt group alone in a single-spaced paragraph stands 22.5 pt with its
+ * mark at 9, 11 or 14 pt, 25.5 pt with an 11 pt word beside it (Windows Word
+ * 16.0.20527, office-truth probes/k24-inline-object-line, 48 cases; corpus
+ * R548-D61 page 7: the legend group drawn with the 12 pt style's descent
+ * under it stood 25.8 pt, and with the page's table row 2.8 pt too tall, the
+ * page's last line went to page 8 and the document ran a page longer).
+ * `window.__docsInlineShapeLineOff = true` sets it on the paragraph's strut
+ * as before (A/B).
+ */
+function inlineShapeLineOff(): boolean {
+  return typeof window !== "undefined" && (window as Window & {__docsInlineShapeLineOff?: boolean}).__docsInlineShapeLineOff === true;
+}
+/**
+ * An equation object (Equation Editor 3.0 / MathType: `w:object` with an
+ * `o:OLEObject`, read as an inline equation holding the box of its preview,
+ * `oleMathBoxOf`) is the inline picture of that preview to Word: a line of
+ * nothing but such objects stands as tall as the tallest, no descent of the
+ * paragraph mark's font under it, as a picture's line does (corpus
+ * R545-D47: 18 pt and 30.75 pt objects alone in single-spaced 10 pt Times
+ * paragraphs follow each other 18.0 and 30.7 pt apart in Word's PDF; on the
+ * strut each stood ~2.2 pt taller, page 5 left a paragraph for page 6 and
+ * the paper ran to 9 pages, Word 8). Only where the paragraph holds nothing
+ * else (`pictureOnlyParagraph`); among words the equation's own reading
+ * stands. `window.__docsOleLineOff = true`: on the strut, as before (A/B).
+ */
+function oleMathGlyph(node: ProseMirrorNode): boolean {
+  if (node.type.name !== INLINE_MATH_NODE || oleLineOff()) return false;
+  return oleMathBoxOf(node.attrs.oleBox, String(node.attrs.latex ?? "")) !== null;
+}
+/** Harness switch (`window.__docsOleStrutOff = true`): a lone equation
+ * object's box keeps its own line height on the line's bottom (A/B). */
+function oleStrutOff(): boolean {
+  return typeof window !== "undefined" && (window as Window & {__docsOleStrutOff?: boolean}).__docsOleStrutOff === true;
+}
+/** `window.__docsPictureExtraBelowOff = true` (A/B): the multiple's extra
+ * of a picture's line stands above the picture, as before (the stylesheet
+ * keys the picture and chart classes on `html[data-docs-picture-extra-above]`). */
+function pictureExtraBelowOff(): boolean {
+  if (typeof window === "undefined") return false;
+  const off = (window as Window & {__docsPictureExtraBelowOff?: boolean}).__docsPictureExtraBelowOff === true;
+  const root = window.document?.documentElement;
+  if (root && root.hasAttribute("data-docs-picture-extra-above") !== off) root.toggleAttribute("data-docs-picture-extra-above", off);
+  return off;
+}
+function oleLineOff(): boolean {
+  return typeof window !== "undefined" && (window as Window & {__docsOleLineOff?: boolean}).__docsOleLineOff === true;
+}
 /** The share of a single line the multiple adds to a picture's line (Word 16:
  * 12.96pt of Calibri 11pt's 13.43pt line, 28.2pt of 24pt's 29.3pt). */
 const PICTURE_LINE_MULTIPLE_SHARE = 0.964;
+/** How much of that extra stands above the picture's box: what the line shift
+ * paints the paragraph's content back up by (a list item's, or the
+ * paragraph's own), so the picture's top stays on its line's; the rest goes
+ * under the box (note-editor.css, the picture class's same). */
+const PICTURE_LINE_EXTRA_ABOVE =
+  "min(calc(0px - var(--picture-line-shift,0px) - var(--doc-line-shift,0px)),var(--picture-line-extra,0px))";
 /** Word's rendered page-break mark (``w:lastRenderedPageBreak``): a
  * zero-size atom that takes no room in its line. */
 const SOURCE_PAGE_BREAK_NODE = "sourcePageBreak";
@@ -615,7 +755,7 @@ function plainParagraph(block: ProseMirrorNode): boolean {
 function pictureOnlyParagraph(block: ProseMirrorNode): boolean {
   let pictures = false, other = false;
   block.forEach(child => {
-    if (linePicture(child.type.name)) pictures = true;
+    if (lineGlyph(child.type.name) || oleMathGlyph(child)) pictures = true;
     else if (child.type.name !== SOURCE_PAGE_BREAK_NODE) other = true;
   });
   return pictures && !other;
@@ -1190,6 +1330,29 @@ function replayBlockDecoration(item: BlockDecoration, position: number): Decorat
  */
 /** How many changed nodes may wait for a pass before the detached ones go. */
 const PRUNE_CHANGED_AT = 2048;
+
+
+
+
+
+
+
+
+
+
+
+
+export function autoLineDomKey(signature: string): string {
+  if (typeof window !== "undefined" && (window as Window & { __docsAutoLineDomKeyHashOff?: boolean }).__docsAutoLineDomKeyHashOff === true) return signature;
+  let first = 0x811c9dc5, second = 0x9e3779b9;
+  for (let index = 0; index < signature.length; index += 1) {
+    const code = signature.charCodeAt(index);
+    first = Math.imul(first ^ code, 0x01000193);
+    second = Math.imul(second ^ code, 0x85ebca6b);
+    second ^= second >>> 13;
+  }
+  return `${signature.length}:${(first >>> 0).toString(16)}:${(second >>> 0).toString(16)}`;
+}
 const PRUNE_IDLE_MS = 2000;
 
 /** Published projections the plugin state withdrew decorations from (and
@@ -1219,6 +1382,15 @@ interface AutoLineProjection {
   patch?: { removed: readonly Decoration[]; added: readonly Decoration[] };
   /** Only the sheets that changed were read: a whole pass is owed. */
   scoped?: boolean;
+}
+
+/** The justified-shrink plugin's marker: it names a narrowed line, the
+ * span's style narrows it. */
+const AUTO_LINE_MARKER_ONLY_ATTRIBUTE = "data-docs-justified-shrink";
+
+function autoLineSameValueSkipOn(): boolean {
+  return typeof window === "undefined" ||
+    (window as Window & { __docsAutoLineSameValueOff?: boolean }).__docsAutoLineSameValueOff !== true;
 }
 
 export class AutoLineBlockCache {
@@ -1262,7 +1434,7 @@ export class AutoLineBlockCache {
     if (typeof MutationObserver === "undefined") return;
     this.root = root;
     this.observer = new MutationObserver((records) => this.note(records));
-    this.observer.observe(root, { subtree: true, attributes: true, childList: true, characterData: true });
+    this.observer.observe(root, { subtree: true, attributes: true, attributeOldValue: true, childList: true, characterData: true });
   }
 
   disconnect(): void {
@@ -1275,8 +1447,28 @@ export class AutoLineBlockCache {
   }
 
   private note(records: readonly MutationRecord[]): void {
+    // An attribute written again at the value it had, or the justified-shrink
+    // marker of a narrowed line (its word-spacing is in the span's style,
+    // noted on its own), changes no line: noted, each made its sheet one of
+    
+    
+    // An attribute written several times in a batch changed by what it was
+    // before the first write. `window.__docsAutoLineSameValueOff = true`
+    // notes every attribute record, as before.
+    const seen = autoLineSameValueSkipOn() ? new Map<Node, Set<string>>() : null;
     for (const record of records) {
       if (tabMeasureMutation(record)) continue;
+      if (seen && record.type === "attributes" && record.target !== this.root) {
+        const name = record.attributeName ?? "";
+        const names = seen.get(record.target);
+        if (names?.has(name)) continue;
+        if (names) names.add(name);
+        else seen.set(record.target, new Set([name]));
+        if (name === AUTO_LINE_MARKER_ONLY_ATTRIBUTE) continue;
+        // A sheet's page count (its span stamp) lays out no line.
+        if (record.target.parentNode === this.root && sheetCountOnlyWrite(record.target as Element, name, record.oldValue)) continue;
+        if ((record.target as Element).getAttribute(name) === record.oldValue) continue;
+      }
       if (record.target === this.root) {
         // The root's own attributes: its classes and style are the cache's
         // context; the rest are status flags. A sheet put in is new DOM.
@@ -2110,7 +2302,7 @@ function projectionRun(view: EditorView, cache: Map<string, number>, lineBoxes: 
         if (chain !== null) dom.push(chain);
         signatureSubtree(blockDOM, dom);
         dom.push(blockDOM.textContent ?? "");
-        domKey = dom.join("\u0001");
+        domKey = autoLineDomKey(dom.join("\u0001"));
       }
       const known = entry && !entry.stale && entry.model === modelKey && entry.dom === domKey ? entry : undefined;
       if (known) {
@@ -2365,17 +2557,30 @@ function projectionRun(view: EditorView, cache: Map<string, number>, lineBoxes: 
         leaves.push(Decoration.node(from, from + node.nodeSize, attrs(pixels), {autoLinePixels: pixels, autoLineLeaf: true}));
         return;
       }
-      if (linePicture(node.type.name)) {
+      const oleLine = oleMathGlyph(node) && pictureOnlyParagraph(block);
+      if (lineGlyph(node.type.name) || oleLine) {
         // A line raised by an in-line picture takes the multiple's extra of
         // the paragraph's own line, not of the picture: Word 16 sets a 150pt
         // picture in an 11pt Calibri paragraph 3.1pt further down at 1.25
         // lines, 6.2pt at 1.5, 12.96pt a whole line more at 2.0 (24pt text:
         // 28.2pt), whatever the picture's height. Here the picture's box set
-        // the line alone and the multiple was lost.
+        // the line alone and the multiple was lost. The extra stands below
+        // the line, under its lowest box, as a line of words' does (probe
+        
+        // baseline at 1.5, 2 and 3 lines as at 1; lowered 12 pt, the extra
+        // goes under it): note-editor.css.
         const styles: string[] = [];
         const spec: Record<string, unknown> = {};
+        // (Read first: the stylesheet keys every in-line picture on it, a
+        // single line's too.)
+        const extraBelowOff = pictureExtraBelowOff();
         if (base !== null && multiplier > 1) {
-          const extra = (multiplier - 1) * PICTURE_LINE_MULTIPLE_SHARE * (base / multiplier);
+          // Below the line, Word's extra is the whole (m - 1) single lines,
+          // as a line of words' (probe coord-multline-picture: a picture
+          // lowered 12 pt at 3 lines reaches 12 + 27.6 pt under its
+          // baseline; at 0.964 of it, 1.0 pt short).
+          const share = extraBelowOff ? PICTURE_LINE_MULTIPLE_SHARE : 1;
+          const extra = (multiplier - 1) * share * (base / multiplier);
           if (extra > 0.01) {
             // On top of the room the picture's effects take (a margin here
             // took its place: a framed picture stood on the line above).
@@ -2391,6 +2596,29 @@ function projectionRun(view: EditorView, cache: Map<string, number>, lineBoxes: 
         if (pictureOnlyParagraph(block)) {
           styles.push("vertical-align:bottom");
           spec.autoLinePictureOnly = true;
+          // An equation object's box is an inline element around its
+          // preview: on the line's bottom it still brought its own strut,
+          // the descent of its font under the preview (R545-D47's lone
+          // 21 pt objects drew 24.7 pt lines, Word 21.0; 3.7 pt a line, a
+          // page over the paper). With no line height of its own the box
+          // is the preview's alone, as a picture's is.
+          if (oleLine && !oleStrutOff()) styles.push("line-height:0");
+        }
+        // (The picture and chart classes stand the multiple's extra below
+        // their box in note-editor.css; a drawing's root takes it here.)
+        if ((node.type.name === INLINE_SHAPE_NODE_NAME || oleLine) && spec.autoLinePictureExtra !== undefined) {
+          if (extraBelowOff) styles.push("margin-top:var(--picture-line-extra,0px)");
+          else {
+            // As the picture class's (note-editor.css): the share the line
+            // shift paints back above the box, the rest under it.
+            styles.push(
+              `--picture-line-extra-above:${PICTURE_LINE_EXTRA_ABOVE}`,
+              "--picture-line-extra-below:calc(var(--picture-line-extra,0px) - var(--picture-line-extra-above))",
+              "margin-top:var(--picture-line-extra-above)",
+              "margin-bottom:var(--picture-line-extra-below)",
+            );
+            if (!spec.autoLinePictureOnly) styles.push("vertical-align:calc(0px - var(--picture-line-extra-below))");
+          }
         }
         if (styles.length) {
           const from = position + 1 + offset;
@@ -2473,38 +2701,74 @@ function projectionRun(view: EditorView, cache: Map<string, number>, lineBoxes: 
     return false;
   };
   if (sheetRanges && blocks && withinSheets && published) {
+    // The changed sheets' blocks, resumable at a block's start as the walk of
+    // every block below is: measured in one task, the sheets a window of a
+    // long document changed (a part's long table, each of its sheets 70-odd
+    
+    
+    // `window.__docsAutoLineScopedSlicesOff = true`: in one step, as before.
+    const ranges = sheetRanges, within = withinSheets, publishedSet = published, cacheOf = blocks;
     const removed: Decoration[] = [];
-    for (const [from, to] of sheetRanges) {
-      view.state.doc.nodesBetween(from, to, (block, position) => {
-        if (!block.isTextblock) return;
-        // A block the whole pass would leave as published stays so.
-        const blockDOM = view.nodeDOM(position);
-        if (blockDOM instanceof win.HTMLElement && !withinSheets.has(blockDOM.closest("article[data-page-sheet]") ?? blockDOM)) return false;
-        const end = position + block.nodeSize;
-        const before = published.find(position, end).filter((item) =>
-          (item.from >= position && item.to <= end) ||
-          (item.spec.autoLineItemShift !== undefined && item.from === position - 1));
-        const first = decorations.length;
-        const result = visit(block, position);
-        // A block that drew again exactly what it had published (the kept
-        // measurement replayed: every block of a measured sheet but the one
-        // typed in) is left out of the patch, taken out and put back: the
-        // patch of each keystroke held every block of 20-40 sheets.
-        if (!sameDecorations(before, decorations, first)) removed.push(...before);
-        else decorations.length = first;
-        return result;
-      });
-    }
-    if (blocks.unsafeOutside(measured)) unsafeDOM?.();
-    blocks.endPass(withinSheets);
-    // remove() and add() clear the entries they take from the array given.
-    const doc = view.state.doc;
-    let set: DecorationSet | null = null;
-    return finishedRun({
-      get set() { return (set ??= removeDecorations(published, doc, removed).add(doc, decorations.slice())); },
-      patch: {removed, added: decorations},
-      scoped,
-    });
+    const walkedDoc = view.state.doc;
+    const sliceableScoped = cacheOf.observing === true && !autoLineScopedSlicesOff();
+    const publishedAtStartScoped = documentAutoLineSpacingKey.getState(view.state);
+    const fontsAtStartScoped = documentDisplayFontPluginKey.getState(view.state);
+    const markAtStartScoped = cacheOf.mark();
+    let rangeIndex = 0, resumeScoped = -1, scopedResult: AutoLineProjection | null = null;
+    return {
+      step(stop) {
+        if (scopedResult) return scopedResult;
+        let measuredNow = 0, stopped = false;
+        for (; rangeIndex < ranges.length; rangeIndex += 1) {
+          const [from, to] = ranges[rangeIndex];
+          walkedDoc.nodesBetween(Math.max(from, resumeScoped), to, (block, position) => {
+            if (stopped) return false;
+            if (!block.isTextblock) return;
+            if (stop && sliceableScoped && measuredNow > 0 && stop()) {
+              stopped = true;
+              resumeScoped = position;
+              return false;
+            }
+            // A block the whole pass would leave as published stays so.
+            const blockDOM = view.nodeDOM(position);
+            if (blockDOM instanceof win.HTMLElement && !within.has(blockDOM.closest("article[data-page-sheet]") ?? blockDOM)) return false;
+            measuredNow += 1;
+            const end = position + block.nodeSize;
+            const before = publishedSet.find(position, end).filter((item) =>
+              (item.from >= position && item.to <= end) ||
+              (item.spec.autoLineItemShift !== undefined && item.from === position - 1));
+            const first = decorations.length;
+            const result = visit(block, position);
+            // A block that drew again exactly what it had published (the kept
+            // measurement replayed: every block of a measured sheet but the one
+            // typed in) is left out of the patch, taken out and put back: the
+            // patch of each keystroke held every block of 20-40 sheets.
+            if (!sameDecorations(before, decorations, first)) removed.push(...before);
+            else decorations.length = first;
+            return result;
+          });
+          if (stopped) return null;
+        }
+        if (cacheOf.unsafeOutside(measured)) unsafeDOM?.();
+        cacheOf.endPass(within);
+        // remove() and add() clear the entries they take from the array given.
+        let set: DecorationSet | null = null;
+        scopedResult = {
+          get set() { return (set ??= removeDecorations(publishedSet, walkedDoc, removed).add(walkedDoc, decorations.slice())); },
+          patch: {removed, added: decorations},
+          scoped,
+        };
+        return scopedResult;
+      },
+      disturbed() {
+        if (scopedResult) return false;
+        return view.state.doc !== walkedDoc ||
+          documentAutoLineSpacingKey.getState(view.state) !== publishedAtStartScoped ||
+          documentDisplayFontPluginKey.getState(view.state) !== fontsAtStartScoped ||
+          cacheOf.mark() !== markAtStartScoped ||
+          blockCacheContext(view, eastAsianKey) !== cacheContext;
+      },
+    };
   }
   // The walk of every block, resumable at a block's start: a step stops
   // before a paragraph once it measured one and `stop` says so, and the next
@@ -2644,6 +2908,10 @@ function identityCarryOff(): boolean {
 /** Whether every step of `transaction` only gave a block new attributes:
  * its own two tokens replaced around its content, the same type, the same
  * content (setNodeMarkup). Positions then map to themselves. */
+function remarkRebuilds(): boolean {
+  return typeof window !== "undefined" && (window as Window & { __docsAutoLineRemarkRebuild?: boolean }).__docsAutoLineRemarkRebuild === true;
+}
+
 function onlyRemarksBlocks(transaction: Transaction): boolean {
   if (transaction.before.content.size !== transaction.doc.content.size) return false;
   return transaction.steps.every((step, index) => {
@@ -2669,9 +2937,58 @@ function autoLineCarryMoved(): boolean {
 
 
 
+
+
+
+
+
+
+
+
+function autoLineMoveScoped(): boolean {
+  return typeof window === "undefined" || (window as Window & { __docsAutoLineMoveScopeOff?: boolean }).__docsAutoLineMoveScopeOff !== true;
+}
+
+/** The ranges of a ledger move's (or a part's) new document its steps reached
+ * (merged), or null when the transaction is neither, or fonts or document
+ * attributes changed with it: then every decoration is checked as before. */
+function ledgerMoveRanges(transaction: Transaction, oldState: EditorState, newState: EditorState): Array<[number, number]> | null {
+  if (!transaction.docChanged || !autoLineMoveScoped()) return null;
+  if (!transaction.getMeta(REBALANCE_META) && transaction.getMeta(READ_ONLY_TRUSTED_MUTATION_META) !== "document-part-load") return null;
+  if (transaction.getMeta(documentDisplayFontPluginKey) || oldState.doc.attrs !== newState.doc.attrs) return null;
+  const ranges = mergedRanges(touchedRanges(transaction));
+  // A move that reached most of the document is checked whole.
+  const reachedSize = ranges.reduce((sum, [from, to]) => sum + (to - from), 0);
+  return reachedSize * 2 > transaction.doc.content.size ? null : ranges;
+}
+
+
+
 const AUTO_LINE_SLICE_MS = 50;
-/** A pass disturbed this many times in a row is measured at once. */
+/** A pass disturbed this many times in a row waits for the document to hold
+ * still (AUTO_LINE_QUIET_MS) before it begins again, measured in slices as
+ * ever (autoLineRestartWholeOn: measured at once, as before). */
 const AUTO_LINE_RESTARTS = 3;
+/** How long the document holds still before a pass disturbed again and again
+ * begins once more. */
+const AUTO_LINE_QUIET_MS = 300;
+/** The longest such a pass waits for the document to hold still (keys typed
+ * 150 ms apart never let it): then it begins all the same, and goes on to its
+ * end whatever changes meanwhile -- disturbed, it begins again at once, the
+ * blocks it measured replayed from their cache, only the changed ones read. */
+const AUTO_LINE_MAX_QUIET_WAIT_MS = 2000;
+
+
+
+
+
+
+
+
+
+function autoLineRestartWholeOn(): boolean {
+  return typeof window !== "undefined" && (window as Window & { __docsAutoLineRestartWholeOn?: boolean }).__docsAutoLineRestartWholeOn === true;
+}
 
 function autoLineNow(): number {
   return typeof performance === "undefined" ? Date.now() : performance.now();
@@ -2679,11 +2996,17 @@ function autoLineNow(): number {
 
 
 
+/** `window.__docsAutoLineScopedSlicesOff = true` (A/B): the changed sheets'
+ * blocks measured in one step, as before. */
+function autoLineScopedSlicesOff(): boolean {
+  return typeof window !== "undefined" && (window as Window & { __docsAutoLineScopedSlicesOff?: boolean }).__docsAutoLineScopedSlicesOff === true;
+}
+
 function autoLineSliced(): boolean {
   return typeof window === "undefined" || (window as Window & { __docsAutoLineWhole?: boolean }).__docsAutoLineWhole !== true;
 }
 
-interface AutoLineRunRecord { steps: number; restarts: number; ms: number; finish: boolean; sliced: boolean }
+interface AutoLineRunRecord { steps: number; restarts: number; ms: number; finish: boolean; sliced: boolean; longestStepMs: number }
 
 /** A harness that sets `window.__docsAutoLineRuns = []` gets a record of each
  * pass: how many steps and restarts it took, and its span from first step to
@@ -2721,6 +3044,13 @@ export const DocumentAutoLineSpacing = Extension.create<{ waitForSourceFontPlan:
           if (transaction.docChanged && transaction.getMeta(MRNOTE_BLOCK_IDENTITY_META) && !identityCarryOff() &&
               !transaction.getMeta(documentDisplayFontPluginKey) && oldState.doc.attrs === newState.doc.attrs &&
               onlyRemarksBlocks(transaction)) {
+            // Every node the same size in the same place: the set built on the
+            // old document is the one a build on the new one makes (its tree
+            // splits at the same child offsets). Built again, every re-marking
+            
+            // of 3.2 s of plugin applies in 40 s of ledger dispatches.
+            // `window.__docsAutoLineRemarkRebuild = true` builds it, as before.
+            if (!remarkRebuilds()) return previous;
             return DecorationSet.create(newState.doc, previous.find());
           }
           // An edit of anyone's hand: what a restored layout drew no longer
@@ -2735,8 +3065,11 @@ export const DocumentAutoLineSpacing = Extension.create<{ waitForSourceFontPlan:
             mapped = carried.set;
             carriedBlocks = carried.blocks;
           }
+          // Set below, once it is known how many decorations this pass checks.
+          let nodeAtOld = (at: number): ProseMirrorNode | null => oldState.doc.nodeAt(at);
+          let nodeAtNew = (at: number): ProseMirrorNode | null => transaction.doc.nodeAt(at);
           const formerBlock = (block: ProseMirrorNode | null, at: number): ProseMirrorNode | null =>
-            block && carriedBlocks?.has(block) ? block : oldState.doc.nodeAt(at);
+            block && carriedBlocks?.has(block) ? block : nodeAtOld(at);
           // Text typed inside a paragraph, with the document's attributes and
           // fonts as they were, can only have changed the paragraph it is in:
           // every other block is the very node it was, in the same place in
@@ -2761,9 +3094,16 @@ export const DocumentAutoLineSpacing = Extension.create<{ waitForSourceFontPlan:
             typedDocuments.add(newState.doc);
             return mapped;
           }
-          const entries = reached
-            ? [...new Set(reached.flatMap(([from, to]) => mapped.find(from, to)))]
+          // A ledger move: only the blocks its steps reached can have changed.
+          const moved = reached ? null : ledgerMoveRanges(transaction, oldState, newState);
+          const scope = reached ?? moved;
+          const entries = scope
+            ? [...new Set(scope.flatMap(([from, to]) => mapped.find(from, to)))]
             : mapped.find();
+          if (entries.length > INDEXED_NODE_LOOKUPS_FROM) {
+            nodeAtOld = (at) => indexedNodeAt(oldState.doc, at);
+            nodeAtNew = (at) => indexedNodeAt(transaction.doc, at);
+          }
           // Retain eligibility during pure mapped moves only while the same
           // complete source coverage still exists. New/uncovered text, objects
           // and changed source authority lose the marker before DOM rendering.
@@ -2777,7 +3117,7 @@ export const DocumentAutoLineSpacing = Extension.create<{ waitForSourceFontPlan:
               return true;
             };
             if (item.spec.autoLineMarkerStrut !== undefined) {
-              const block = transaction.doc.nodeAt(item.from);
+              const block = nodeAtNew(item.from);
               const previousBlock = transaction.docChanged
                 ? formerBlock(block, transaction.mapping.invert().map(item.from, 1)) : block;
               // A rise was measured for these runs and fonts, in this list.
@@ -2787,7 +3127,7 @@ export const DocumentAutoLineSpacing = Extension.create<{ waitForSourceFontPlan:
               return stale && withdraw(block, previousBlock);
             }
             if (item.spec.autoLineIntermediates !== true) return false;
-            const block = transaction.doc.nodeAt(item.from);
+            const block = nodeAtNew(item.from);
             const autoLeaves = mapped.find(item.from + 1, item.to - 1, spec => spec.autoLineLeaf === true);
             // Mapping proves location, not that a previously measured font is
             // still current. Preserve auto witnesses only for unchanged blocks.
@@ -2824,7 +3164,9 @@ export const DocumentAutoLineSpacing = Extension.create<{ waitForSourceFontPlan:
                     ? mapped.find($from.before(), $from.after(), isFraction)
                     : mapped.find(from, to, isFraction);
                 }))]
-              : mapped.find(undefined, undefined, isFraction);
+              : moved
+                ? [...new Set(moved.flatMap(([from, to]) => mapped.find(from, to, isFraction)))]
+                : mapped.find(undefined, undefined, isFraction);
             for (const item of fractions) {
               // An empty paragraph's fraction stands on the paragraph itself (a
               // node decoration from its start to its end): resolved at its
@@ -2834,7 +3176,7 @@ export const DocumentAutoLineSpacing = Extension.create<{ waitForSourceFontPlan:
               // Chromium truncates no line height). On a questionnaire of
               // hundreds of empty paragraphs, thousands of paragraph restyles a
               
-              const own = fractionNodeKept() ? transaction.doc.nodeAt(item.from) : null;
+              const own = fractionNodeKept() ? nodeAtNew(item.from) : null;
               const onBlock = own !== null && own.isTextblock && item.to === item.from + own.nodeSize;
               const $at = transaction.doc.resolve(item.from);
               const block = onBlock ? own : $at.parent;
@@ -2898,7 +3240,7 @@ export const DocumentAutoLineSpacing = Extension.create<{ waitForSourceFontPlan:
             // 87-110 after each re-cut and came back a pass later).
             if (!splitBoxOff()) next = carrySplitParagraphBoxes(transaction, previous, next, newState);
           }
-          const result = revoked.length ? withoutOrphanStruts(next, reached ? revoked : undefined) : next;
+          const result = revoked.length ? withoutOrphanStruts(next, reached ? revoked : moved ?? undefined) : next;
           if (withdrawn) withdrawnProjections.add(result);
           return result;
         },
@@ -2961,7 +3303,15 @@ export const DocumentAutoLineSpacing = Extension.create<{ waitForSourceFontPlan:
         let wholePassOwed = false, wholePassNext = false;
         // The pass measured in slices (`measure`): what it found unsafe, when
         // it began, its steps, its restarts, and whether it is a whole pass.
-        let run: AutoLineRun | null = null, runUnsafe = false, runStarted = 0, runSteps = 0, runRestarts = 0, runWhole = false;
+        let run: AutoLineRun | null = null, runUnsafe = false, runStarted = 0, runSteps = 0, runRestarts = 0, runWhole = false, runLongestStep = 0;
+        // When the document last changed, as the passes saw it (wall clock: a
+        // pass disturbed again and again waits for it to hold still).
+        let quietDoc: ProseMirrorNode | null = null, quietSince = 0;
+        let quietTimer: ReturnType<typeof setTimeout> | null = null;
+        // Since when a pass disturbed again and again has waited for the
+        // document to hold still (null: not waiting), and whether it has
+        // waited its longest and now goes on to its end.
+        let quietWaitSince: number | null = null, quietWaitOver = false;
         const holdForSourceFonts = () => {
           if (sourceFontPlanIsReady(view.state.doc, view.dom, waitForSourceFontPlan)) return false;
           heldForSourceFonts = true;
@@ -3009,6 +3359,7 @@ export const DocumentAutoLineSpacing = Extension.create<{ waitForSourceFontPlan:
             let more = false;
             try {
               if (destroyed || view.isDestroyed || holdForSourceFonts()) { run = null; return; }
+              if (view.state.doc !== quietDoc) { quietDoc = view.state.doc; quietSince = Date.now(); }
               if (run?.disturbed()) {
                 // What the earlier slices read is not the document's now: the
                 // pass begins again (the blocks they measured are kept, so
@@ -3022,27 +3373,47 @@ export const DocumentAutoLineSpacing = Extension.create<{ waitForSourceFontPlan:
                   return;
                 }
               }
+              // Disturbed again and again (the document changing under it, a
+              // part going in a run of rows a task): the pass waits for the
+              // document to hold still, then begins once more, in slices.
+              if (!run && runRestarts >= AUTO_LINE_RESTARTS && !autoLineRestartWholeOn() && !quietWaitOver) {
+                const wallNow = Date.now();
+                quietWaitSince ??= wallNow;
+                const left = Math.min(quietSince + AUTO_LINE_QUIET_MS, quietWaitSince + AUTO_LINE_MAX_QUIET_WAIT_MS) - wallNow;
+                if (left > 0) {
+                  if (quietTimer === null) quietTimer = setTimeout(() => { quietTimer = null; if (!destroyed) schedule(); }, left);
+                  return;
+                }
+                // Held still, or waited its longest: on to its end.
+                quietWaitOver = quietSince + AUTO_LINE_QUIET_MS > wallNow;
+                quietWaitSince = null;
+              }
               if (!run) {
                 runUnsafe = false;
                 substitutes.clear();
                 runStarted = autoLineNow();
                 runSteps = 0;
+                runLongestStep = 0;
                 run = projectionRun(view, cache, lineBoxes,()=>{runUnsafe=true;},font=>{substitutes.add(font);}, blocks, wholePassNext || runWhole);
                 runWhole = wholePassNext || runWhole;
                 wholePassNext = false;
               }
               // A pass that keeps being disturbed is measured at once, as before.
-              const sliced = !finish && runRestarts < AUTO_LINE_RESTARTS && autoLineSliced();
+              const bounded = runRestarts < AUTO_LINE_RESTARTS || !autoLineRestartWholeOn();
+              const sliced = !finish && bounded && autoLineSliced();
               const stepStart = autoLineNow();
               runSteps += 1;
-              const projected = run.step(until !== null && runRestarts < AUTO_LINE_RESTARTS
+              const projected = run.step(until !== null && bounded
                 ? () => autoLineNow() >= until
                 : sliced ? () => autoLineNow() - stepStart >= AUTO_LINE_SLICE_MS : undefined);
+              runLongestStep = Math.max(runLongestStep, autoLineNow() - stepStart);
               if (!projected) { more = true; return; }
-              noteAutoLineRun({steps: runSteps, restarts: runRestarts, ms: autoLineNow() - runStarted, finish, sliced});
+              noteAutoLineRun({steps: runSteps, restarts: runRestarts, ms: autoLineNow() - runStarted, finish, sliced, longestStepMs: runLongestStep});
               run = null;
               runRestarts = 0;
               runWhole = false;
+              quietWaitSince = null;
+              quietWaitOver = false;
               const unsafe = runUnsafe;
               // A walk of the whole document asked for while it was measured
               // in slices: it was that whole pass.
@@ -3235,6 +3606,7 @@ export const DocumentAutoLineSpacing = Extension.create<{ waitForSourceFontPlan:
             if(currentView===view)currentView=undefined;
             destroyed = true;
             if (typingTimer !== null) clearTimeout(typingTimer);
+            if (quietTimer !== null) clearTimeout(quietTimer);
             frame?.();
             run = null;
             measureLane.dispose();

@@ -629,6 +629,37 @@ const FIRST_SLIDES_TAIL_BYTES = 512 * 1024;
 /** One request's frame at most (the server refuses a larger one). */
 const FIRST_SLIDES_FRAME_MAX_BYTES = 16 * 1024 * 1024;
 const FIRST_SLIDES_MAX_ROUNDS = 8;
+/** A plan round asked ahead that carries this much of the deck waits for the upload to open and is asked with it named. */
+const FIRST_SLIDES_HANDOVER_BYTES = 1024 * 1024;
+/** How long such a round waits for the upload at most: past it (or once the
+ * upload failed, or the import was aborted) it is asked ahead, as before. */
+let firstSlidesHandoverWaitMs = 3000;
+
+/** Tests: shorten the wait above. */
+export function setFirstSlidesHandoverWaitForTests(ms: number): void {
+  firstSlidesHandoverWaitMs = ms;
+}
+
+/** Resolves once the upload opened or failed, the import is aborted, or `ms`
+ * passed, whichever is first; never rejects. */
+function waitForUploadOpening(opening: Promise<unknown>, ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise<void>((resolve) => {
+    if (signal?.aborted) {
+      resolve();
+      return;
+    }
+    let timer = null as ReturnType<typeof setTimeout> | null;
+    const done = () => {
+      if (timer !== null) clearTimeout(timer);
+      timer = null;
+      signal?.removeEventListener("abort", done);
+      resolve();
+    };
+    timer = setTimeout(done, ms);
+    signal?.addEventListener("abort", done, { once: true });
+    opening.then(done, done);
+  });
+}
 
 export function mayImportFirstSlidesAhead(file: Pick<SourceFileLike, "name" | "type" | "size">): boolean {
   return file.size >= FIRST_SLIDES_MIN_BYTES && (/\.pptx$/i.test(file.name) || file.type === DECK_MEDIA_TYPE);
@@ -679,6 +710,14 @@ interface FirstSlidesPlanned {
   readonly declined: boolean;
 }
 
+
+
+
+function startAheadOff(): boolean {
+  return typeof window !== "undefined" &&
+    (window as unknown as { __pptxFirstSlidesStartAheadOff?: unknown }).__pptxFirstSlidesStartAheadOff === true;
+}
+
 /** A server with no plan route that names no upload answered so once: it is
  * not asked again in this page's life. */
 let planBeforeUploadUnsupported = false;
@@ -700,12 +739,33 @@ async function planFirstSlidesBeforeUpload(
   notebookId: string,
   file: SourceFileLike,
   signal?: AbortSignal,
+  opening?: Promise<SourceUploadSession>,
 ): Promise<FirstSlidesPlanned | null> {
   if (planBeforeUploadUnsupported) return null;
+  // The upload opened while a round was out: the next round is the named
+  // one, which asks to start (start: true) and is answered with the job once
+  // the plan is whole. Asked here instead, the last round would only answer
+  // "ready" and its frame (3 MB of pptx-2) go up a second time to start
+  // (import speed 82: the upload open at 217-238 ms, that round at ~300).
+  let opened = false;
+  if (opening && !startAheadOff()) opening.then(() => { opened = true; }, () => undefined);
   try {
     const tail = await file.readPart(Math.max(0, file.size - FIRST_SLIDES_TAIL_BYTES), file.size);
     const have = new Map<number, number>();
     for (let round = 0; round < FIRST_SLIDES_MAX_ROUNDS; round += 1) {
+      if (round > 0 && opening && !opened && !startAheadOff()) {
+        // A round carrying a large part of the deck (pptx-2: 3 MB of
+        // pictures) is the plan's last, as a rule: asked ahead, it only
+        // answers "ready" and goes up again to start. The import cannot start
+        // before the upload is open anyway, so it waits for it (trace 83:
+        // that round left at 94 ms, the upload open at 98-163 ms). The wait
+        // is bounded: an upload that fails, is aborted or is slower than
+        // that lets the round be asked ahead, as before.
+        let wanted = 0;
+        for (const [start, end] of have) wanted += end - start;
+        if (wanted >= FIRST_SLIDES_HANDOVER_BYTES) await waitForUploadOpening(opening, firstSlidesHandoverWaitMs, signal);
+      }
+      if (opened && round > 0) return { tail, have, declined: false };
       const frame = await firstSlidesFrame(file, tail, [...have.entries()].sort((a, b) => a[0] - b[0]));
       if (!frame) return null;
       const response = await apiFetchRaw(`/api/v1/notebooks/${encodeURIComponent(notebookId)}/first-slides-plan`, {
@@ -950,8 +1010,9 @@ export async function importSourceFile(
     };
     if (mayImportFirstSlidesAhead(file)) {
       // The plan is asked beside the upload's opening, not after it.
-      const planning = planFirstSlidesBeforeUpload(notebookId, file, options.signal);
-      session = await openSourceUpload(notebookId, file, { kind: "page" }, options.signal);
+      const opening = openSourceUpload(notebookId, file, { kind: "page" }, options.signal);
+      const planning = planFirstSlidesBeforeUpload(notebookId, file, options.signal, opening);
+      session = await opening;
       const ahead = await startFromFirstSlides(notebookId, session, file, importFields, options.signal, await planning);
       if (ahead && firstSlidesPageReady(ahead)) {
         // The deck opens from its first slides; the rest goes up behind it.

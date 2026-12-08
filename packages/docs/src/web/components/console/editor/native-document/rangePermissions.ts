@@ -26,6 +26,7 @@
 import type { Node as ProseMirrorNode, Slice } from "@tiptap/pm/model";
 import {
   AddMarkStep,
+  AttrStep,
   RemoveMarkStep,
   ReplaceAroundStep,
   ReplaceStep,
@@ -194,6 +195,12 @@ export function spanHoldsMarker(doc: ProseMirrorNode, from: number, to: number):
 
 const COMMENT_THREADS_ATTR = "commentThreads";
 
+/** `globalThis.__docsRangeNodeAttrsOff = true`: a node attribute step is
+ *  refused under the restriction wherever it stands, as before. */
+function inRegionNodeAttrsOff(): boolean {
+  return (globalThis as { __docsRangeNodeAttrsOff?: boolean }).__docsRangeNodeAttrsOff === true;
+}
+
 function stepInsideRanges(
   step: Step,
   doc: ProseMirrorNode,
@@ -213,6 +220,20 @@ function stepInsideRanges(
     // Word's formatting restriction beside the exceptions: no direct
     // formatting; a comment is no formatting.
     return !formattingLocked || step.mark.type.name === COMMENT_MARK_NAME;
+  }
+  if (step instanceof AttrStep && !inRegionNodeAttrsOff()) {
+    // An attribute of a node that stands wholly inside a region: what a field
+    // shows (a SEQ's number, renumbered when a second one is inserted), the
+    // run style an inserted field takes. Refused, the edit's whole transaction
+    // went with it (corpus R549-D64 E35: the second SEQ field typed inside the
+    // region everyone may edit never reached the page). A marker's own
+    // attributes stay the author's; under the formatting restriction only an
+    // inline node's attributes change (a paragraph's are its formatting).
+    const { pos } = step as unknown as { pos: number };
+    const node = doc.nodeAt(pos);
+    if (!node || node.type.name === RANGE_PERMISSION_NODE_NAME) return false;
+    if (!spanInsideEditableRange(ranges, pos, pos + node.nodeSize)) return false;
+    return !formattingLocked || node.isInline;
   }
   // A comment's thread store is the document's comments, not its text.
   const json = step.toJSON() as { stepType?: unknown; attr?: unknown };

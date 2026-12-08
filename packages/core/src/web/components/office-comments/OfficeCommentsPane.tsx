@@ -11,6 +11,7 @@ import type {
   ReactNode,
   RefObject,
 } from "react";
+import { useLayoutEffect, useRef } from "react";
 import {
   Check,
   ChevronDown,
@@ -758,12 +759,34 @@ export function OfficeCommentsPane<TItem, TThread, TMessage>({
   const chromeTone = useOfficeTaskPaneChrome();
   const withChrome = (own: string, part: string) =>
     chromeTone ? `${own} ${part}` : own;
+  // What in the pane holds the keyboard focus. When the list is drawn again
+  // without it (read again after a save, a thread closed, a card replaced),
+  // the focus would fall to the page body and the editor's keys with it
+  
+  // stays, takes it. A focus the person moved elsewhere is not followed.
+  const focusedInPaneRef = useRef<Element | null>(null);
+  useLayoutEffect(() => {
+    const held = focusedInPaneRef.current;
+    const pane = paneRef.current;
+    if (!held || held.isConnected) return;
+    focusedInPaneRef.current = null;
+    if (pane?.isConnected && pane.ownerDocument.activeElement === pane.ownerDocument.body) {
+      pane.focus({ preventScroll: true });
+    }
+  });
   return (
     <aside
       ref={paneRef}
       tabIndex={-1}
       role="complementary"
       aria-label={labels.comments}
+      onFocus={(event) => {
+        focusedInPaneRef.current = event.target === event.currentTarget ? null : event.target;
+      }}
+      onBlur={(event) => {
+        // Left while still on the page: the person's own move.
+        if (event.target.isConnected) focusedInPaneRef.current = null;
+      }}
       className={
         chromeTone
           ? `${classes.pane} ${officeDialogClassName({ tone: chromeTone, pane: true })}`
@@ -984,6 +1007,7 @@ export function OfficeCommentsPane<TItem, TThread, TMessage>({
                 threadAdapter.isResolved(thread) ? "true" : undefined
               }
               data-testid={`${testIdPrefix}-pane-thread`}
+              tabIndex={-1}
             >
               {active ? (
                 renderActiveThread(item)
@@ -991,7 +1015,17 @@ export function OfficeCommentsPane<TItem, TThread, TMessage>({
                 <button
                   type="button"
                   className={classes.paneSummary}
-                  onClick={() => paneAdapter.onSelect(item)}
+                  onClick={(event) => {
+                    // The summary gives way to the opened thread, and the
+                    // keyboard focus it held fell to the page body with it:
+                    // the editor's keys (Undo, Save) went dead and Tab began
+                    // again at the top of the page. Its card keeps the focus
+                    // (an editor that takes it to the anchor still does).
+                    event.currentTarget
+                      .closest<HTMLElement>("article")
+                      ?.focus({ preventScroll: true });
+                    paneAdapter.onSelect(item);
+                  }}
                 >
                   <CommentAuthorAvatar
                     className={classes.avatar}

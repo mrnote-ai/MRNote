@@ -564,6 +564,10 @@ interface DraftInstance {
    * (a key between a move's focus and its render): typed into the input as
    * soon as it has the focus, as the input would have taken it. */
   pendingText: string | null;
+  /** An Enter or Tab pressed after that text, before the input took over: the entry's own key, pressed again at the
+   * input once it holds the text (it went to the resting cell's handlers, which knew no entry, and the text stayed
+   * in an open, uncommitted entry -- the first word typed in a window still opening). */
+  pendingExit: { key: "Enter" | "Tab"; shiftKey: boolean } | null;
   /** The element last detached, and whether it had the focus then. */
   detached: { element: HTMLInputElement; focused: boolean } | null;
   rerender: () => void;
@@ -685,6 +689,7 @@ function createDraftInstance(props: Props): { inst: DraftInstance } {
     restingHandoff: false,
     handingOff: false,
     pendingText: null,
+    pendingExit: null,
     detached: null,
     rerender: () => {},
   } satisfies DraftInstance as DraftInstance;
@@ -958,8 +963,25 @@ function handleRestingKeyDown(event: KeyboardEvent<HTMLInputElement>) {
   if (inst && event.key.length === 1 && !event.ctrlKey && !event.metaKey && !event.altKey &&
       !event.nativeEvent.isComposing && !inst.p.readOnly && !inst.p.disabled) {
     event.preventDefault();
-    inst.pendingText = (inst.pendingText ?? "") + event.key;
-    return;
+    // A key after a pending Enter or Tab belongs to the next cell, not this entry: it goes on to the cell's handlers.
+    if (!inst.pendingExit) {
+      inst.pendingText = (inst.pendingText ?? "") + event.key;
+      return;
+    }
+  }
+  // An entry typed here and not yet taken over: Enter and Tab are its commit keys (pressed again at the input once it
+  // holds the text), Escape drops it -- not the cell's Ready-mode keys, which left the text in an open entry.
+  if (inst && inst.pendingText !== null && !inst.pendingExit && !event.ctrlKey && !event.metaKey && !event.altKey && !event.nativeEvent.isComposing) {
+    if (event.key === "Enter" || event.key === "Tab") {
+      event.preventDefault();
+      inst.pendingExit = { key: event.key, shiftKey: event.shiftKey };
+      return;
+    }
+    if (event.key === "Escape") {
+      event.preventDefault();
+      inst.pendingText = null;
+      return;
+    }
   }
   inst?.p.onKeyDown?.(event);
 }
@@ -1138,7 +1160,7 @@ const SpreadsheetDraftInputEditor = forwardRef<HTMLInputElement, Props>(function
     // (with the focus) the moment the cell becomes active or edited.
     if (!multiline && (String(value ?? "") === "" || props.style?.color === "transparent")) {
       inst.previousResting = true;
-      if (inst.pendingText !== null && (typeof document === "undefined" || document.activeElement !== inst.inputRef.current)) inst.pendingText = null;
+      if (inst.pendingText !== null && (typeof document === "undefined" || document.activeElement !== inst.inputRef.current)) { inst.pendingText = null; inst.pendingExit = null; }
       const { readOnly, disabled, type: _type, inputMode: _inputMode, enterKeyHint: _enterKeyHint, autoFocus: _autoFocus,
         spellCheck: _spellCheck, placeholder: _placeholder, maxLength: _maxLength, ...element } = props;
       // The same slots as the input's render below, so the input takes the
@@ -1637,12 +1659,23 @@ function SpreadsheetDraftInputRuntime({ inst, s }: { inst: DraftInstance; s: Dra
         // Ready mode the whole value is selected (a typed key replaces it),
         // in an entry the caret goes to the end.
         const pending = inst.pendingText;
+        const exit = inst.pendingExit;
         inst.pendingText = null;
+        inst.pendingExit = null;
         if (handoff && pending !== null && host.tagName === "INPUT") {
           // Typed as the input takes a key: Ready mode replaces the value.
           const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
           setValue?.call(host, pending);
           host.dispatchEvent(new Event("input", { bubbles: true }));
+          // The Enter or Tab pressed after it, at the input that now holds the entry -- once the entry this text
+          // opened is rendered (the input event's updates flush at the end of this commit), as the key would have
+          // come had the input taken over in time.
+          if (exit) {
+            queueMicrotask(() => {
+              if (!host.isConnected || document.activeElement !== host || inst.runtime.current.session.draft === null) return;
+              host.dispatchEvent(new KeyboardEvent("keydown", { key: exit.key, code: exit.key, shiftKey: exit.shiftKey, bubbles: true, cancelable: true }));
+            });
+          }
         } else if (handoff && typeof host.setSelectionRange === "function") {
           const length = String(host.value ?? "").length;
           try {

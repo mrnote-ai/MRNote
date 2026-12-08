@@ -418,6 +418,15 @@ export interface SpreadsheetShapeStyle extends OfficeShapeTextFont {
    */
   textRuns?: TextRun[];
   /**
+   * The size, in points, from which Windows Excel kerns the words' character
+   * pairs: the `a:rPr@kern` the text states (hundredths of a point), 0 where
+   * it states none -- Excel then kerns nothing; one per `\n`-separated line
+   * when the lines differ (0: not kerned). Display-only, read from the file
+   * (reading row 1402); absent on a shape read before it, which keeps the
+   * browser's kerning.
+   */
+  textKerning?: number | number[];
+  /**
    * The LAYOUT of those same characters — each line's numbering, outline level
    * and `a:pPr` margins, plus the `a:bodyPr` frame — as a display-only receipt
    * in the shared envelope every host reads (`lib/office-text-layout`).
@@ -992,6 +1001,14 @@ export function normalizeShapeStyle(value: unknown): SpreadsheetShapeStyle {
     Math.abs(o.textCharacterSpacing) <= 1584
   ) {
     style.textCharacterSpacing = o.textCharacterSpacing;
+  }
+  // The kern size Excel kerns the words from (reading row 1402): a number,
+  // or one per line, each 0..4000 pt.
+  const kernSize = (value: unknown): value is number =>
+    typeof value === "number" && Number.isFinite(value) && value >= 0 && value <= 4000;
+  if (kernSize(o.textKerning)) style.textKerning = o.textKerning;
+  else if (Array.isArray(o.textKerning) && o.textKerning.length > 0 && o.textKerning.every(kernSize)) {
+    style.textKerning = [...o.textKerning];
   }
   // The label's own styling only means anything when there is a label.
   // The shared WordArt paint is kept even before there is a label: Excel's

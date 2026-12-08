@@ -150,6 +150,12 @@ export interface PrintWindowReadinessOptions extends PrintReadinessOptions {
    * waits for `data-mrai-print-ready` and prints it to a file).
    */
   skipDialog?: boolean;
+  /**
+   * Run once every face and picture of the copy is in, before it is marked
+   * ready or printed: what is measured from the drawn words (a table of
+   * contents' leaders) is measured again in the faces it prints in.
+   */
+  afterAssetsReady?: () => void;
 }
 
 /** On the print window's root once its copy is ready (`skipDialog`). */
@@ -627,6 +633,7 @@ export async function printWindowWhenReady(
     });
     if (printWindow.closed) return { status: "closed" };
     if (options.signal?.aborted) throw abortedError();
+    options.afterAssetsReady?.();
     if (options.skipDialog) {
       printWindow.document.documentElement.setAttribute(PRINT_READY_ATTRIBUTE, "true");
       return { status: "ready" };

@@ -101,7 +101,7 @@ function errorOf(error: unknown): PlaceError {
 }
 
 /** A page-named path written plainly: absolute, no `.`/`..` segment, no NUL. */
-function plainAbsolute(candidate: unknown): candidate is string {
+export function plainAbsolute(candidate: unknown): candidate is string {
   if (typeof candidate !== "string" || !candidate || candidate.length > 4096 || candidate.includes("\0")) return false;
   if (!path.isAbsolute(candidate)) return false;
   return !candidate.split(/[\\/]+/).some((segment) => segment === "." || segment === "..");
@@ -154,7 +154,7 @@ export function placeRoots(home: string, known: { desktop?: string; documents?: 
 const NEW_FILE_EXTENSIONS = new Set([".docx", ".xlsx", ".pptx", ".md", ".csv"]);
 
 export class Places {
-  private readonly homeReal: string | null;
+  protected readonly homeReal: string | null;
   private readonly hiddenAllowed: string[];
 
   /** ``shownHidden``: places inside home's hidden folders the tree shows
@@ -169,8 +169,10 @@ export class Places {
   }
 
   /** Whether the tree shows this resolved path: nothing hidden on its way
-   * from home (no dot-folder, not ~/Library), but for iCloud Drive. */
-  private shown(real: string): boolean {
+   * from home (no dot-folder, not ~/Library), but for iCloud Drive. The
+   * desktop shell's Locations (../locations.ts) shows the folders the person
+   * chose instead. */
+  protected shown(real: string): boolean {
     if (!this.homeReal || !isInside(real, this.homeReal)) return false;
     if (this.hiddenAllowed.some((allowed) => isInside(real, allowed))) {
       const below = this.hiddenAllowed.find((allowed) => isInside(real, allowed)) as string;
@@ -179,6 +181,11 @@ export class Places {
     const segments = path.relative(this.homeReal, real).split(path.sep).filter(Boolean);
     if (segments.length && HIDDEN_IN_HOME.has(segments[0])) return false;
     return segments.every((segment) => !isHiddenName(segment));
+  }
+
+  /** Whether a listed link's resolved target is somewhere the tree may go. */
+  protected contains(real: string): boolean {
+    return this.homeReal !== null && isInside(real, this.homeReal);
   }
 
   /** ``candidate``, resolved, when it is a plainly written path that stays
@@ -280,7 +287,7 @@ export class Places {
           try {
             if (dirent.isSymbolicLink()) {
               const target = await fs.promises.realpath(itemPath);
-              if (!this.homeReal || !isInside(target, this.homeReal)) return null;
+              if (!this.contains(target)) return null;
             }
             const stat = await fs.promises.stat(itemPath);
             if (stat.isDirectory()) {

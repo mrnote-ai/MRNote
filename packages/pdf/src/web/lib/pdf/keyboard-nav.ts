@@ -61,6 +61,21 @@ export function pdfTextEdgeKey(
   return event.key === "ArrowUp" ? "start" : event.key === "ArrowDown" ? "end" : null;
 }
 
+
+
+
+
+
+
+
+
+export function pdfTextLineEdgeOffset(value: string, focus: number, edge: "start" | "end"): number {
+  const at = Math.max(0, Math.min(focus, value.length));
+  if (edge === "start") return at === 0 ? 0 : value.lastIndexOf("\n", at - 1) + 1;
+  const next = value.indexOf("\n", at);
+  return next < 0 ? value.length : next;
+}
+
 /** Optional per-call routing switches (all default off). */
 export interface ViewerShortcutOptions {
   /**

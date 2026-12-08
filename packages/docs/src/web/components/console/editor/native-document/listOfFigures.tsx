@@ -30,8 +30,7 @@ import {
   layoutTocWordLines,
   nativeGeneratedListFieldEndCss,
   nativeGeneratedListRowCss,
-  TOC_LEADER_CHARACTER,
-  TOC_LEADER_RUN,
+  TocLeader,
 } from "@mrnote/core/web/components/console/editor/extensions/TableOfContents.tsx";
 import { useReferenceStyles } from "@mrnote/core/web/components/console/editor/native-document/useReferenceStyles.ts";
 import {
@@ -103,13 +102,7 @@ function GeneratedListEntryContent({
         // leader and the page number, which travel together as in a TOC row.
         <span className="note-editor-toc__tail">
           {settings.rightAlignPageNumbers ? (
-            <span
-              className="note-editor-lof__leader note-editor-toc__leader"
-              data-leader={settings.tabLeader}
-              aria-hidden
-            >
-              {(TOC_LEADER_CHARACTER[settings.tabLeader] ?? "").repeat(TOC_LEADER_RUN)}
-            </span>
+            <TocLeader leader={settings.tabLeader} className="note-editor-lof__leader" />
           ) : (
             <span className="note-editor-toc__separator" aria-hidden>
               {" "}

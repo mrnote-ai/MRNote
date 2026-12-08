@@ -105,6 +105,7 @@ import {
   INLINE_SHAPE_NODE_NAME,
   isInlineDrawingNode,
 } from "../native-document/documentObjectNodes";
+import { DOCUMENT_FIELD_NODE_NAME } from "../native-document/documentFieldValues";
 import {
   IME_COMPOSITION_PREPARE_META,
   isImeCompositionActive,
@@ -1143,7 +1144,9 @@ function lineEdgeBesideInlineDrawing(
   const parent = $head.parent;
   if (!parent.isTextblock || $head.depth === 0) return false;
   const drawing = edge === "start" ? parent.firstChild : parent.lastChild;
-  if (!drawing || !isInlineDrawingNode(drawing)) return false;
+  // A field is a character of its line too (Word's End lands after a page
+  // number that closes the line, not before it).
+  if (!drawing || !(isInlineDrawingNode(drawing) || drawing.type.name === DOCUMENT_FIELD_NODE_NAME)) return false;
   const edgePos = edge === "start" ? $head.start() : $head.end();
   if ($head.pos === edgePos) return false;
   const dom = view.nodeDOM(
@@ -1168,6 +1171,30 @@ function lineEdgeBesideInlineDrawing(
   return true;
 }
 
+/**
+ * Home / End with an in-line object selected (a field, a picture: a click on
+ * one selects it): the selection is collapsed to the object's side first and
+ * the line edge is found from there, as Word moves the insertion point and
+ * keeps the object. Left to the browser, the keys moved the editable element's
+ * own selection around the object, read by the editor only some milliseconds
+ * later: a key typed meanwhile replaced the selected field (R507-D23's cover
+ * table lost its field), and the browser's line end, read at the next key,
+ * was a place between two tables, where that key opened a paragraph of its
+ * own with the caret before it -- every later key went in before it
+ * ("①③④…⑳②", sp41/sp43).
+ */
+function lineEdgeFromSelectedInline(view: EditorView, edge: "start" | "end"): boolean {
+  const { selection } = view.state;
+  if (!(selection instanceof NodeSelection) || !selection.node.isInline) return false;
+  const at = edge === "start" ? selection.from : selection.to;
+  const $at = view.state.doc.resolve(at);
+  if (!$at.parent.inlineContent) return false;
+  view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, at)));
+  // On from the collapsed caret: to the line's edge beside an object (above),
+  // else the browser's own line end from there.
+  return lineEdgeBesideInlineDrawing(view, edge);
+}
+
 const objectPlacementKey = new PluginKey("documentObjectPlacement");
 
 /**
@@ -1188,15 +1215,21 @@ export const ObjectPlacement = Extension.create({
         mergeBlockObjectBeforeCursor(this.editor.view) ||
         mergeParagraphIntoPrecedingBlockObject(this.editor.view),
       Delete: () => mergeBlockObjectAfterCursor(this.editor.view),
-      Home: () => lineEdgeBesideInlineDrawing(this.editor.view, "start"),
-      End: () => lineEdgeBesideInlineDrawing(this.editor.view, "end"),
+      Home: () =>
+        lineEdgeFromSelectedInline(this.editor.view, "start") ||
+        lineEdgeBesideInlineDrawing(this.editor.view, "start"),
+      End: () =>
+        lineEdgeFromSelectedInline(this.editor.view, "end") ||
+        lineEdgeBesideInlineDrawing(this.editor.view, "end"),
       // macOS spells line start / end Cmd-Left / Cmd-Right (elsewhere
       // Ctrl-Left / Ctrl-Right move by word and are left alone).
       ...(isMacOS()
         ? {
             "Mod-ArrowLeft": () =>
+              lineEdgeFromSelectedInline(this.editor.view, "start") ||
               lineEdgeBesideInlineDrawing(this.editor.view, "start"),
             "Mod-ArrowRight": () =>
+              lineEdgeFromSelectedInline(this.editor.view, "end") ||
               lineEdgeBesideInlineDrawing(this.editor.view, "end"),
           }
         : {}),
@@ -1342,8 +1375,61 @@ export const ObjectPlacement = Extension.create({
           },
         },
       }),
+      new Plugin({
+        key: gapTextCaretKey,
+        appendTransaction: (transactions, _oldState, state) => caretAfterTextOpenedInGap(transactions, state),
+      }),
     ];
   },
 });
+
+const gapTextCaretKey = new PluginKey("documentGapTextCaret");
+
+/**
+ * Text typed where only blocks stand (between two tables, after a page
+ * break's paragraph: a place a click, a drop or the browser's own caret
+ * movement can leave the caret) opens a paragraph of its own, and the editor
+ * put the caret at that paragraph's start, before the character: every key
+ * after it went in before it ("①③④…⑳②", R507-D23, sp41/sp43). As Word's
+ * insertion point, the caret is after what was just typed. Only an empty caret
+ * inside the paragraph that one step opened, holding nothing but the text
+ * typed (never a composition still running, a drop or a paste, which place
+ * their own selection).
+ */
+function caretAfterTextOpenedInGap(
+  transactions: readonly Transaction[],
+  state: EditorState,
+): Transaction | null {
+  // The input's own transaction (later ones of the batch are plugins' own:
+  // a new block's id, its marks).
+  const typed = transactions[0];
+  if (!typed || !typed.docChanged || typed.steps.length !== 1 || !state.selection.empty) return null;
+  if (typed.getMeta("composition") != null || typed.getMeta("uiEvent") === "drop" || typed.getMeta("uiEvent") === "paste") {
+    return null;
+  }
+  const step = typed.steps[0] as unknown as { from?: number; to?: number; slice?: { content: Fragment; openStart: number; openEnd: number } };
+  if (typeof step.from !== "number" || step.from !== step.to || !step.slice) return null;
+  const { content, openStart, openEnd } = step.slice;
+  if (openStart !== 0 || openEnd !== 0 || content.childCount !== 1) return null;
+  const opened = content.firstChild;
+  if (!opened || !opened.isTextblock || opened.childCount === 0) return null;
+  let textOnly = true;
+  opened.forEach((child) => {
+    if (!child.isText) textOnly = false;
+  });
+  if (!textOnly) return null;
+  const before = typed.before;
+  if (step.from > before.content.size || before.resolve(step.from).parent.inlineContent) return null;
+  let start = step.from;
+  let end = step.from + 1 + opened.content.size;
+  for (const later of transactions.slice(1)) {
+    start = later.mapping.map(start, 1);
+    end = later.mapping.map(end, -1);
+  }
+  const head = state.selection.head;
+  if (head <= start || head >= end || end > state.doc.content.size) return null;
+  if (!state.doc.resolve(end).parent.inlineContent) return null;
+  return state.tr.setSelection(TextSelection.create(state.doc, end));
+}
 
 export default ObjectPlacement;

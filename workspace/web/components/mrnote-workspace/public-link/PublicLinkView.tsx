@@ -22,7 +22,7 @@
  * Licensed under the GNU AGPL v3 with the additional terms in NOTICE.md.
  */
 import { useCallback, useEffect, useRef, useState } from "react";
-import { notFound, useSearchParams } from "next/navigation";
+import { useSearchParams } from "next/navigation";
 import { useTranslations } from "next-intl";
 
 import dynamic from "next/dynamic";
@@ -63,7 +63,6 @@ const VERSION_POLL_MS = 60_000;
 
 type State =
   | { readonly kind: "loading" }
-  | { readonly kind: "missing" }
   | { readonly kind: "gone" }
   | { readonly kind: "leaving" }
   | { readonly kind: "ready"; readonly opened: PublicLinkOpened }
@@ -103,8 +102,9 @@ export default function PublicLinkView({ code }: { readonly code: string }) {
           if (!missing(formError)) { setState({ kind: "gone" }); return; }
         }
       }
-      if (missing(error)) setState({ kind: first ? "missing" : "gone" });
-      else if (first) setState({ kind: "gone" });
+      // a code with nothing at it -- a link its publisher turned off (the row goes), or one that never was: the same
+      
+      if (missing(error) || first) setState({ kind: "gone" });
     }
   }, [code, preview]);
 
@@ -167,7 +167,6 @@ export default function PublicLinkView({ code }: { readonly code: string }) {
     }
   };
 
-  if (state.kind === "missing") notFound();
   if (state.kind === "form") return <PublicFormView code={code} opened={state.form} />;
   if (state.kind === "loading" || state.kind === "leaving") {
     return (
@@ -226,7 +225,7 @@ export default function PublicLinkView({ code }: { readonly code: string }) {
             : <p className={styles.gone}>{t("mrnoteWorkspace.publicLink.pdfSoon")}</p>
         ) : (
           <ReadOnlyPageContent key={opened.version} pageType={opened.kind as string} content={opened.content_json}
-            previewId={`public-${code}`} title={opened.title} />
+            previewId={`public-${code}`} title={opened.title} deckAssetToken={opened.kind === "html_deck" ? opened.read_token : undefined} />
         )}
       </main>
     </div>

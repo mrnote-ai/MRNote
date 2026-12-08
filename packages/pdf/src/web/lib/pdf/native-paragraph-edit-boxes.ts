@@ -275,11 +275,23 @@ export function normalizePdfJsNativeParagraphItems(
    * reader's space before the first item of a box is the gap between two
    * boxes, and is folded into neither. */
   boxOrigins: readonly Readonly<{ x: number; y: number }>[] = [],
+  /** The box each raw item is drawn in, as the file says
+   * (pdfNativeTextHardGroups): a space before the first item of a box the
+   * file marks is the gap between two boxes too. */
+  hardGroups?: readonly (string | null)[] | null,
 ): readonly (PdfNativeListTextSelectionItemEvidence | null)[] {
   const normalized = [...items];
   const opensBox = (item: PdfNativeListTextSelectionItemEvidence) => boxOrigins.some((origin) =>
     Math.abs(item.transform[4] - origin.x) <= PINNED_BOX_ORIGIN_TOLERANCE &&
     Math.abs(item.transform[5] - origin.y) <= PINNED_BOX_ORIGIN_TOLERANCE);
+  // The first item of a box the file marks (the editor's /MRAIBox): the item
+  // before the space is drawn in another box, or in none.
+  const opensMarkedBox = (index: number) => {
+    const group = hardGroups?.[items[index + 1]?.itemIndex ?? -1];
+    if (!group?.startsWith(BOX_MARK_GROUP_PREFIX)) return false;
+    const before = index > 0 ? items[index - 1] : null;
+    return !before || (hardGroups?.[before.itemIndex] ?? null) !== group;
+  };
   for (let index = 0; index + 1 < items.length; index += 1) {
     const previous = index > 0 ? items[index - 1] : null;
     const space = items[index];
@@ -292,6 +304,15 @@ export function normalizePdfJsNativeParagraphItems(
     // longer found its first item where it was pinned, and the two addresses
     
     if (space && visible && /^ +$/u.test(space.str) && space.height === 0 && opensBox(visible)) continue;
+    // The same gap before a box the file marks, on the revision that wrote
+    // it -- before the box is pinned by the window's box map: a new box set a
+    // word's space after another on its baseline («q1kju q2eff» then
+    
+    // folded into its first item; that item's own span then held none of the
+    // box's words and the reader's item none of its own, and no span of the
+    // line was a box -- a double click on it opened nothing until a later
+    // revision pinned the box.
+    if (space && visible && /^ +$/u.test(space.str) && space.height === 0 && opensMarkedBox(index)) continue;
     // A space reported on a raised item's baseline and in its size (after an
     // exponent or an isotope's mass number, pdf.js keeps the superscript's
     // transform) still prefixes the item after it, on that item's own
@@ -3174,7 +3195,7 @@ export function nativeParagraphEditBoxes(
   }>,
 ): readonly PdfNativeParagraphEditBox[] {
   const normalizedItems = normalizePdfJsNativeParagraphItems(input.items,
-    pdfNativeBoxOriginsOf(input.keptBlocks, input.pageNumber));
+    pdfNativeBoxOriginsOf(input.keptBlocks, input.pageNumber), input.hardGroups);
   const overprints = pdfJsOverprintItemIndexes(normalizedItems);
   const spacers: ProjectedNativeItem[] = [];
   const projected = normalizedItems.flatMap((item) => {
@@ -3418,7 +3439,7 @@ export function nativeParagraphEditBoxesOfTextContent(input: Readonly<{
 }> {
   const items = normalizePdfJsNativeParagraphItems(
     input.content.items.map((item, index) => nativeListTextItemEvidence(item, index)),
-    pdfNativeBoxOriginsOf(input.keptBlocks, input.pageNumber));
+    pdfNativeBoxOriginsOf(input.keptBlocks, input.pageNumber), input.content.hardGroups);
   const boxes = nativeParagraphEditBoxes({
     pageNumber: input.pageNumber,
     items,

@@ -3,6 +3,7 @@
  * Copyright (C) 2026 MRNote. SPDX-License-Identifier: AGPL-3.0-only
  * Licensed under the GNU AGPL v3 with the additional terms in NOTICE.md.
  */
+import { OFFICE_FONT_SIZE_LIMITS } from "../../../office-ribbon/officeFontSizeCatalog";
 import {
   normalizeStrictBandParagraphBorders,
   normalizeBandRichBlocks,
@@ -375,8 +376,8 @@ function normalizeEditableBlocks(value: unknown): BandRichBlock[] | null {
         if (
           typeof rawRun.sizePt !== "number" ||
           !Number.isFinite(rawRun.sizePt) ||
-          rawRun.sizePt < 4 ||
-          rawRun.sizePt > 96 ||
+          rawRun.sizePt < OFFICE_FONT_SIZE_LIMITS.word.min ||
+          rawRun.sizePt > OFFICE_FONT_SIZE_LIMITS.word.max ||
           !Number.isSafeInteger(rawRun.sizePt * 2)
         ) {
           return null;

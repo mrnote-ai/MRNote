@@ -53,25 +53,14 @@ export function useScrollportToolbarInset(stack: HTMLElement | null): void {
     stack.addEventListener("focusin", onFocusIn);
     stack.addEventListener("focusout", onFocusOut);
     if (stack.contains(stack.ownerDocument.activeElement)) onFocusIn();
-    // A page wider than the window (a zoomed or landscape page) scrolls the
-    // scrollport sideways, and the ribbon scrolled away with it: it is
-    // sticky only at the top. Word's ribbon never moves, so the stack is
-    // carried back by the same distance the page went. `translate` only while
-    // the page is scrolled sideways: a translated box is the containing block
-    // of fixed descendants, which none of the ribbon's need at rest.
-    const holdInline = () => {
-      const left = scrollport.scrollLeft;
-      const next = left !== 0 ? `${left}px 0px` : "";
-      if (stack.style.getPropertyValue("translate") === next) return;
-      if (next) stack.style.setProperty("translate", next);
-      else stack.style.removeProperty("translate");
-    };
-    holdInline();
-    scrollport.addEventListener("scroll", holdInline, { passive: true });
+    // A page wider than the window scrolls the scrollport sideways; the
+    // ribbon holds still through its own inline-axis stickiness
+    // (note-editor.css, .note-editor-toolbar-stack). Nothing is moved from
+    // the scroll event: the browser scrolls on its compositor, so a translate
+    // set there let the ribbon go with the page for a frame or more and then
+    
     return () => {
       observer?.disconnect();
-      scrollport.removeEventListener("scroll", holdInline);
-      stack.style.removeProperty("translate");
       stack.removeEventListener("focusin", onFocusIn);
       stack.removeEventListener("focusout", onFocusOut);
       scrollport.removeAttribute(RIBBON_FOCUS_ATTRIBUTE);

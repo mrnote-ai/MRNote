@@ -494,19 +494,39 @@ img.ProseMirror-separator {
 
  
 .note-editor-image-resizable[data-picture-layout-room]:not([data-float]) {
-  margin: calc(var(--picture-room-top, 0px) + var(--picture-line-extra, 0px))
-    var(--picture-room-right, 0px) var(--picture-room-bottom, 0px)
+  margin: calc(var(--picture-room-top, 0px) + var(--picture-line-extra-above, 0px))
+    var(--picture-room-right, 0px)
+    calc(var(--picture-room-bottom, 0px) + var(--picture-line-extra-below, 0px))
     var(--picture-room-left, 0px);
 }
 
-/* Word "In Line with Text" picture (`inlineImage`, `wp:inline`): a glyph of
-   its text line. The wrapper holds no in-flow line box (the img is a block and
-   every chrome child is absolute), so its baseline is its bottom margin edge
-   and `baseline` puts the picture's bottom on the text baseline exactly like
-   Word; the line grows to the picture's height. No distance from text. */
+ 
+.note-editor-image-resizable[data-inline-picture="true"],
+.note-editor-content .node-inlineChart {
+  --picture-line-extra-above: min(calc(0px - var(--picture-line-shift, 0px) - var(--doc-line-shift, 0px)), var(--picture-line-extra, 0px));
+  --picture-line-extra-below: calc(var(--picture-line-extra, 0px) - var(--picture-line-extra-above));
+}
+/* A shift that paints the content DOWN (Word's ascent over the engine's
+   centred baseline, a single line: +0.7 pt at Times New Roman 12) is taken
+   back the same way, by a negative share above: the picture's top on its
+   line's, as Word's (mlp63: single-spaced picture lines stood 0.7 pt low, a
+   picture lowered 12 pt reached 0.7 pt short below). An Exactly or At least
+   line keeps its picture's box as it is (its clip reads that box). */
+:is(p, h1, h2, h3, h4, h5, h6)[data-line-height-pt] :is(.note-editor-image-resizable[data-inline-picture="true"], .node-inlineChart) {
+  --picture-line-extra-above: 0px;
+}
 .note-editor-image-resizable[data-inline-picture="true"] {
+  vertical-align: calc(0px - var(--picture-line-extra-below));
+  margin: var(--picture-line-extra-above) 0 var(--picture-line-extra-below);
+}
+html[data-docs-picture-extra-above] .note-editor-image-resizable[data-inline-picture="true"] {
   vertical-align: baseline;
   margin: var(--picture-line-extra, 0px) 0 0;
+}
+html[data-docs-picture-extra-above] .note-editor-image-resizable[data-picture-layout-room]:not([data-float]) {
+  margin: calc(var(--picture-room-top, 0px) + var(--picture-line-extra, 0px))
+    var(--picture-room-right, 0px) var(--picture-room-bottom, 0px)
+    var(--picture-room-left, 0px);
 }
 
 /* A line hovered off (InactiveSelectionHighlight): its mark's element gives it
@@ -595,17 +615,7 @@ img.ProseMirror-separator {
   border-radius: 0;
 }
 
-/* An In Line with Text picture on an EXACT line: Word sets the line at its
-   value whatever the picture's height, stands the picture's bottom on the
-   line's baseline and clips it to the line -- only the part from the line's
-   top down to the baseline shows (Windows Word 16, docx-look pc8/probes/ex:
-   a 200 pt picture alone on an Exactly 18 pt line takes 18 pt and shows a
-   14.4 pt strip, 0.8 of the line; in a line of words the same; corpus
-   R472-D78: a 671 pt picture's paragraph 18 pt of its page). Its box rises
-   above the baseline by nothing, so the line keeps its strut (the engine
-   reads the same margins, docs-lines unlaidInlinePicture), and its image is
-   cut to the line's top. `--picture-box-height` is the node view's stated
-   height. */
+ 
 @property --doc-exact-line-ascent {
   syntax: "<length>";
   inherits: true;
@@ -621,8 +631,29 @@ img.ProseMirror-separator {
     --doc-exact-line-ascent: 0.8lh;
   }
   .note-editor-content.note-editor-content :is(p, h1, h2, h3, h4, h5, h6)[data-line-height-pt]:not([data-line-height-rule="atLeast"])
-    .note-editor-image-resizable[data-inline-picture="true"][data-exact-line-picture] > img {
+    .note-editor-image-resizable[data-inline-picture="true"][data-exact-line-picture]:not([data-exact-line-unclipped]) > img {
     clip-path: inset(max(0px, calc(100% - var(--doc-exact-line-ascent))) 0 0 0);
+  }
+}
+
+ 
+.note-editor-content span[data-text-position]:has(> .note-editor-image-resizable[data-inline-picture="true"][data-picture-text-position]) {
+  line-height: 0;
+}
+.note-editor-content span[data-text-position]:has(> .note-editor-image-resizable[data-inline-picture="true"][data-picture-text-position="off"]),
+.note-editor-content :is(p, h1, h2, h3, h4, h5, h6)[data-line-height-pt]:not([data-line-height-rule="atLeast"])
+  span[data-text-position]:has(> .note-editor-image-resizable[data-inline-picture="true"][data-exact-line-picture][data-picture-text-position="on"]) {
+  vertical-align: baseline !important;
+}
+.note-editor-content.note-editor-content :is(p, h1, h2, h3, h4, h5, h6)[data-line-height-pt]:not([data-line-height-rule="atLeast"])
+  .note-editor-image-resizable[data-inline-picture="true"][data-exact-line-picture][data-picture-text-position="on"] {
+  position: relative;
+  top: calc(-1 * var(--picture-text-position, 0pt));
+}
+@supports (height: 1lh) {
+  .note-editor-content.note-editor-content :is(p, h1, h2, h3, h4, h5, h6)[data-line-height-pt]:not([data-line-height-rule="atLeast"])
+    .note-editor-image-resizable[data-inline-picture="true"][data-exact-line-picture][data-picture-text-position="on"]:not([data-exact-line-unclipped]) > img {
+    clip-path: inset(max(0px, calc(100% - var(--doc-exact-line-ascent) + var(--picture-text-position, 0pt))) 0 0 0);
   }
 }
 
@@ -756,13 +787,19 @@ body.note-editor-object-moving * {
    the text baseline like an inline picture. */
 .note-editor-content .node-inlineChart {
   display: inline-block;
-  vertical-align: baseline;
-  /* What the line multiple adds to a picture's line stands above it
-     (documentAutoLineSpacing PICTURE_LINE_MULTIPLE_SHARE). */
-  margin-top: var(--picture-line-extra, 0px);
+  /* What the line multiple adds to a picture's line stands below it, as a
+     picture's does (documentAutoLineSpacing PICTURE_LINE_MULTIPLE_SHARE). */
+  vertical-align: calc(0px - var(--picture-line-extra-below));
+  margin-top: var(--picture-line-extra-above);
+  margin-bottom: var(--picture-line-extra-below);
   line-height: normal;
   max-width: 100%;
   white-space: normal;
+}
+html[data-docs-picture-extra-above] .note-editor-content .node-inlineChart {
+  vertical-align: baseline;
+  margin-top: var(--picture-line-extra, 0px);
+  margin-bottom: 0;
 }
 
 /* Office Picture Styles (the 28 shared with Excel and PowerPoint). The image
@@ -811,6 +848,11 @@ body.note-editor-object-moving * {
 .note-editor-content
   > article[data-page-sheet]
   > *
+  > .note-editor-image-resizable[data-inline-picture="true"][data-page-fit-inline-image="true"],
+.note-editor-content
+  > article[data-page-sheet]
+  > *
+  > span[data-text-position]
   > .note-editor-image-resizable[data-inline-picture="true"][data-page-fit-inline-image="true"] {
   width: var(--page-fit-image-width) !important;
   max-width: var(--page-fit-image-width) !important;
@@ -825,6 +867,12 @@ body.note-editor-object-moving * {
 .note-editor-content
   > article[data-page-sheet]
   > *
+  > .note-editor-image-resizable[data-inline-picture="true"][data-page-fit-inline-image="true"]
+  > img,
+.note-editor-content
+  > article[data-page-sheet]
+  > *
+  > span[data-text-position]
   > .note-editor-image-resizable[data-inline-picture="true"][data-page-fit-inline-image="true"]
   > img {
   width: var(--page-fit-image-width) !important;
@@ -2526,7 +2574,13 @@ body.note-editor-object-moving * {
    holds the ribbon while the page is not editable); the band is the same. */
 .note-editor-wrapper > .note-editor-toolbar-stack,
 .note-editor-wrapper > .note-editor-chrome-lock > .note-editor-toolbar-stack {
-  margin: -16px calc(8px - var(--note-editor-gutter, 16px)) 18px;
+  --note-editor-toolbar-band-inset: calc(8px - var(--note-editor-gutter, 16px));
+  margin: -16px var(--note-editor-toolbar-band-inset) 18px;
+   
+  inset-inline-start: 8px;
+  box-sizing: border-box;
+  inline-size: calc(100% - 2 * var(--note-editor-toolbar-band-inset));
+  margin-inline-end: -100000px;
 }
 
 /* Pen-first drawing (lib/pen-first-draw): the ribbon folds away while the
@@ -4306,7 +4360,13 @@ body.note-editor-object-moving * {
   font-family: var(--doc-default-font, var(--font-dm-sans, var(--font-sans)));
   font-size: var(--doc-default-font-size, 1rem);
   line-height: var(--doc-default-line-height, 1.75);
-  color: var(--doc-default-text-color, var(--console-text-primary, #1a1a2e));
+  /* Text that states no colour is Word's Automatic: black on the paper (in
+     the app's dark mode too: the page stays paper), white on a dark page
+     colour (--docs-page-auto-text-color, set from the page's colour), and on
+     dark shading below (data-word-auto-text). Not the interface's ink: a new
+     document's words were the app's dark teal (rgb(15,47,44)) where Word,
+     the import and the export have black. */
+  color: var(--doc-default-text-color, var(--docs-page-auto-text-color, #000000));
   /* Word's Default tab stops: the document's own (settings.xml) when it
      states one, else Word's 0.5 in. A length, so a tab goes to the next stop
      of the line it is drawn on, on every line of a wrapped paragraph, the way
@@ -12055,7 +12115,10 @@ body[data-copilot-stack-front="true"] .code-inline-copilot:has([data-copilot-dra
   margin: 12px 0;
   border-collapse: collapse;
   border: 1px solid var(--console-border, #e2e8f0);
-  font-size: 0.9375rem;
+  /* A cell's text that states no size is set at the document's default size,
+     as Word sets it (Normal): not 0.9375rem (15 px against a new document's
+     11 pt, 14.67 px). */
+  font-size: inherit;
   overflow: hidden;
   table-layout: fixed;
   width: 100%;
@@ -12625,12 +12688,14 @@ mark[data-highlight-color]:not([data-highlight-shading="true"]) :is([data-char-s
   /* What a run's direct Automatic colour (textColor "auto") paints. */
   --docs-auto-text-color: #ffffff;
 }
+/* Light shading: Automatic text is black on it, whatever the page under it
+   (a light cell on a dark page colour took the page's white). */
 :where([data-word-auto-text="dark"]) {
-  color: var(--doc-default-text-color, var(--console-text-primary, #1a1a2e));
-  --docs-auto-text-color: var(--doc-default-text-color, var(--console-text-primary, #1a1a2e));
+  color: var(--doc-default-text-color, #000000);
+  --docs-auto-text-color: var(--doc-default-text-color, #000000);
 }
 .note-editor-content {
-  --docs-auto-text-color: var(--doc-default-text-color, var(--console-text-primary, #1a1a2e));
+  --docs-auto-text-color: var(--doc-default-text-color, var(--docs-page-auto-text-color, #000000));
 }
 /* A run's own colour sits OUTSIDE its shading mark (textColor ranks first). */
 :where([data-text-color]) :where(mark[data-word-auto-text]) {
@@ -12676,6 +12741,43 @@ mark[data-highlight-color]:not([data-highlight-shading="true"]) :is([data-char-s
   :is(td, th):not([data-cell-bg]):not([data-table-style-bg]) {
   background-color: var(--doc-page-background, #ffffff);
 }
+/* What a Word table's style gives a run of its table that states none
+   (`tableStyleRunDefaults`, reading 558, DQ-1428; tableBorders.ts paints it on
+   each cell): face, size, colour, judged against Normal on import. A run's own
+   mark still wins; a conditional region's size or colour (the rules below,
+   same specificity, later) lays over it. A table nested in such a cell starts
+   again from the document's own face and size (Word: a nested table's text
+   follows its own table), its own cells' defaults applying again. */
+.note-editor-content table :is(td, th)[data-table-run-font],
+.paged-fragment table :is(td, th)[data-table-run-font],
+.paged-fragment__inner table :is(td, th)[data-table-run-font],
+.paged-measured-flow table :is(td, th)[data-table-run-font] {
+  font-family: var(--docs-table-run-font-family);
+}
+.note-editor-content table :is(td, th)[data-table-run-size],
+.paged-fragment table :is(td, th)[data-table-run-size],
+.paged-fragment__inner table :is(td, th)[data-table-run-size],
+.paged-measured-flow table :is(td, th)[data-table-run-size] {
+  font-size: var(--docs-table-run-font-size);
+}
+.note-editor-content table :is(td, th)[data-table-run-color],
+.paged-fragment table :is(td, th)[data-table-run-color],
+.paged-fragment__inner table :is(td, th)[data-table-run-color],
+.paged-measured-flow table :is(td, th)[data-table-run-color] {
+  color: var(--docs-table-run-color);
+}
+.note-editor-content table :is(td, th)[data-table-run-font] table,
+.paged-fragment table :is(td, th)[data-table-run-font] table,
+.paged-fragment__inner table :is(td, th)[data-table-run-font] table,
+.paged-measured-flow table :is(td, th)[data-table-run-font] table {
+  font-family: var(--doc-default-font, var(--font-dm-sans, var(--font-sans)));
+}
+.note-editor-content table :is(td, th)[data-table-run-size] table,
+.paged-fragment table :is(td, th)[data-table-run-size] table,
+.paged-fragment__inner table :is(td, th)[data-table-run-size] table,
+.paged-measured-flow table :is(td, th)[data-table-run-size] table {
+  font-size: var(--doc-default-font-size, 1rem);
+}
 /* The same style layer's run properties (`w:rPr/w:color`, `w:b`): the cell
    text inherits them; a run's own colour or weight still wins. Measured flows
    carry them too, since weight changes line breaks. */
@@ -12716,7 +12818,7 @@ mark[data-highlight-color]:not([data-highlight-shading="true"]) :is([data-char-s
 .paged-fragment table :is(td, th) table,
 .paged-fragment__inner table :is(td, th) table,
 .paged-measured-flow table :is(td, th) table {
-  color: var(--docs-auto-text-color, var(--doc-default-text-color, #1a1a2e));
+  color: var(--docs-auto-text-color, var(--doc-default-text-color, var(--docs-page-auto-text-color, #000000)));
   font-weight: 400;
 }
 .note-editor-content table.mrnote-table td > p:last-child,
@@ -13513,6 +13615,67 @@ mark[data-highlight-color]:not([data-highlight-shading="true"]) :is([data-char-s
   text-decoration: line-through;
   text-decoration-color: var(--console-danger, #dc2626);
   color: var(--console-danger, #dc2626);
+}
+
+/* A note's struck words (reading 551) stand in its editable island: they are
+   not typed into or selected, without contenteditable=false (which the page's
+   line measuring reads as an inline atom). */
+.note-editor-content .note-revision-del {
+  -webkit-user-modify: read-only;
+  user-select: none;
+}
+
+/* A note's tracked changes in the structural sheets' note zones (reading
+   551). The zones stand in .sheet-footnote-overlay, beside the editor root,
+   not inside it (DocumentPagedSurface): the revision colours and the markup
+   view's hiding come from the editor root of the same surface. Without them a
+   note's struck words were drawn as plain words in every view -- under No
+   Markup R510-D03's note zones stood up to 165 px taller than the page
+   reserved for them. */
+.sheet-footnote-overlay .mrnote-tc-insertion {
+  text-decoration: underline;
+  text-decoration-color: var(--console-accent, #2563eb);
+  color: var(--console-accent, #2563eb);
+}
+
+.sheet-footnote-overlay .mrnote-tc-deletion {
+  text-decoration: line-through;
+  text-decoration-color: var(--console-danger, #dc2626);
+  color: var(--console-danger, #dc2626);
+}
+
+.sheet-footnote-overlay .note-revision-del {
+  -webkit-user-modify: read-only;
+  user-select: none;
+}
+
+.note-editor-content-columns:has(
+    .note-editor-content:is(
+      [data-track-changes-markup-filter="insertions"],
+      [data-track-changes-markup-filter="simple"],
+      [data-track-changes-markup-filter="none"],
+      [data-track-changes-markup-filter="markupTypesOff"],
+      [data-track-changes-markup-filter="formatting"]
+    )
+  )
+  .sheet-footnote-overlay
+  .mrnote-tc-deletion {
+  display: none;
+}
+
+.note-editor-content-columns:has(
+    .note-editor-content:is(
+      [data-track-changes-markup-filter="deletions"],
+      [data-track-changes-markup-filter="simple"],
+      [data-track-changes-markup-filter="none"],
+      [data-track-changes-markup-filter="formatting"],
+      [data-track-changes-markup-filter="markupTypesOff"]
+    )
+  )
+  .sheet-footnote-overlay
+  .mrnote-tc-insertion {
+  color: inherit;
+  text-decoration: none;
 }
 
 /* A deleted object: Word draws a picture, chart, shape or text box with a
@@ -15434,6 +15597,10 @@ mark[data-highlight-color]:not([data-highlight-shading="true"]) :is([data-char-s
   color: var(--console-text-primary, #e2e8f0);
   caret-color: var(--console-accent, #2dd4bf);
 }
+/* Document Dark Mode's page is dark: Automatic text on it is light. */
+[data-document-dark-mode="true"] .note-editor-content {
+  --docs-page-auto-text-color: var(--console-text-primary, #e2e8f0);
+}
 
 /* Inline code in the prose editor */
 [data-document-dark-mode="true"] .note-editor-content code,
@@ -16034,9 +16201,19 @@ mark[data-highlight-color]:not([data-highlight-shading="true"]) :is([data-char-s
 }
 
 .ai-panel .ai-panel-icon-btn,
-.ai-panel .ai-panel-close,
-.ai-panel .ai-chat-model-picker__option {
+.ai-panel .ai-panel-close {
   min-height: 44px;
+}
+
+ 
+.ai-panel .ai-chat-model-picker__option {
+  min-height: 30px;
+}
+
+@media (pointer: coarse) {
+  .ai-panel .ai-chat-model-picker__option {
+    min-height: 44px;
+  }
 }
 
 .ai-panel .ai-panel-icon-btn,
@@ -18382,12 +18559,13 @@ span.document-auto-linebox .document-auto-line-fraction,
    size of its own is set at the document's default size, as the body is, and
    a line in Automatic colour is set in the document's own text colour, as
    Word prints it (black in an imported document; corpus R412-D12's page
-   number and R350-D01's masthead stood in slate grey). Pages that state no
-   colour keep the band's grey. */
+   number and R350-D01's masthead stood in slate grey). A page that states
+   no colour has Word's Automatic, as its body does (black on the paper; it
+   was the band's grey). */
 .sheet-band-rich {
   font-size: var(--doc-default-font-size, 1rem);
   line-height: 1.35;
-  color: var(--doc-default-text-color, #374151);
+  color: var(--doc-default-text-color, var(--docs-page-auto-text-color, #000000));
 }
 /* Plain multi-line text band rendered through the overlay (per-section
    documents suppress the pseudo-element band). */
@@ -18526,7 +18704,11 @@ span.document-auto-linebox .document-auto-line-fraction,
 .note-editor-content-columns
   .note-editor-content
   > article[data-page-sheet][data-page-unequal-column-flow="true"]
-  > * > .note-editor-image-resizable[data-inline-picture="true"] > img {
+  > * > .note-editor-image-resizable[data-inline-picture="true"] > img,
+.note-editor-content-columns
+  .note-editor-content
+  > article[data-page-sheet][data-page-unequal-column-flow="true"]
+  > * > span[data-text-position] > .note-editor-image-resizable[data-inline-picture="true"] > img {
   max-width: none;
 }
 
@@ -19176,6 +19358,31 @@ span.document-auto-linebox .document-auto-line-fraction,
 .sheet-band-story-tab[data-leader="hyphen"]::before,
 .note-editor-content .note-editor-toc__leader[data-leader="hyphen"]::before {
   content: "----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------";
+}
+/* A contents (or figures) row's leader (TocLeader): its run of characters
+   stands at the page number's side of the box, --toc-leader-gap from it
+   (Word's gap, layoutTocLeaders), not left to flow; the box keeps its line
+   height and baseline from a zero-width strut. */
+.note-editor-content .note-editor-toc__leader[data-leader-run] {
+  position: relative;
+}
+.note-editor-content .note-editor-toc__leader[data-leader-run]::before {
+  content: none;
+}
+.note-editor-content .note-editor-toc__leader[data-leader-run]::after {
+  content: "\200b";
+}
+.note-editor-content .note-editor-toc__leader-run {
+  position: absolute;
+  top: 0;
+  right: var(--toc-leader-gap, 0px);
+  white-space: nowrap;
+  direction: ltr;
+  unicode-bidi: isolate;
+}
+.note-editor-content .note-editor-toc__leader[data-leader-from="left"] > .note-editor-toc__leader-run {
+  right: auto;
+  left: var(--toc-leader-gap, 0px);
 }
 .sheet-band-rich__tab[data-leader="underscore"],
 .sheet-band-story-tab[data-leader="underscore"] {
@@ -25682,6 +25889,9 @@ button.office-ribbon-group-launcher.office-ribbon-group-launcher[aria-pressed="t
 .note-editor-content li[style*="--doc-list-item-shift"] {
   position: relative;
   top: calc(var(--doc-list-item-shift) - var(--doc-list-outer-shift, 0px));
+  /* What the item's content is painted down by in all: an in-line
+     picture's share of a Multiple line's extra above it (above). */
+  --picture-line-shift: var(--doc-list-item-shift);
 }
  
 .note-editor-content li[style*="--doc-list-item-shift"] :is(ol, ul) {
@@ -26275,4 +26485,57 @@ button.office-ribbon-group-launcher.office-ribbon-group-launcher[aria-pressed="t
 .mr-doc-view-switch__button:focus-visible {
   outline: 2px solid currentColor;
   outline-offset: 1px;
+}
+
+ 
+.ai-panel-landing-title .ai-panel-deck-examples {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  margin: 14px auto 0;
+  max-width: 40rem;
+}
+.ai-panel-landing-title .ai-panel-deck-example {
+  font: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  letter-spacing: 0;
+  line-height: 1.35;
+  color: var(--console-text-secondary, #4a5a63);
+  background: var(--console-surface-subtle, rgba(23, 36, 43, 0.04));
+  border: 1px solid var(--console-border-subtle, rgba(23, 36, 43, 0.1));
+  border-radius: 999px;
+  padding: 6px 12px;
+  cursor: pointer;
+  text-align: start;
+  max-width: 100%;
+}
+.ai-panel-landing-title .ai-panel-deck-example:hover {
+  color: var(--console-text-primary, #17242b);
+  border-color: var(--console-border, rgba(23, 36, 43, 0.2));
+}
+.ai-panel-landing-title .ai-panel-deck-example:focus-visible {
+  outline: 2px solid var(--console-accent, #1d7a64);
+  outline-offset: 2px;
+}
+.ai-panel-empty .ai-panel-deck-examples {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  margin-top: 14px;
+}
+.ai-panel-empty .ai-panel-deck-example {
+  font: inherit;
+  font-size: 13px;
+  line-height: 1.35;
+  color: var(--console-text-secondary, #4a5a63);
+  background: var(--console-surface-subtle, rgba(23, 36, 43, 0.04));
+  border: 1px solid var(--console-border-subtle, rgba(23, 36, 43, 0.1));
+  border-radius: 999px;
+  padding: 6px 12px;
+  cursor: pointer;
+  text-align: start;
+  max-width: 100%;
 }

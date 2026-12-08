@@ -3,7 +3,8 @@
  * Copyright (C) 2026 MRNote. SPDX-License-Identifier: AGPL-3.0-only
  * Licensed under the GNU AGPL v3 with the additional terms in NOTICE.md.
  */
-import { resolvePageItems, type PageMove } from "@mrnote/core/web/lib/pdf/page-ops.ts";
+import { isInsertedReaderPage } from "./inserted-page-identity";
+import { resolvePageItems, type PageMove } from "./page-ops";
 
 
 
@@ -26,6 +27,17 @@ export interface PdfDocumentPageMap {
   /** For each page of the file, in order: the upload's page it is (its
    * number there), or null for a page added to it. */
   readonly documentPages: readonly (number | null)[];
+  /** For each page of the file, in order: the id of the page added to it
+   * that it is (the page's `insertedPages` id), or null for an upload page.
+   * Absent on a map made without the structure's ids. */
+  readonly documentInserted?: readonly (string | null)[];
+  /** For each page of the file, in order: the reader's number of the added
+   * page it is (lib/pdf/inserted-page-identity: 1,000,000 and up, never
+   * stored), or null. Only on a map the reader made for itself
+   * (withInsertedReaderPages): the reader draws a saved added page as a page
+   * of the file under that number, and every edit made on it is addressed
+   * to this page of the file through it, as on any other page. */
+  readonly documentReaderPages?: readonly (number | null)[];
   readonly originalPageCount: number;
 }
 
@@ -49,21 +61,75 @@ export function pdfDocumentPageMap(
   return Object.freeze({
     sourceSha256: structure.sourceSha256,
     documentPages: Object.freeze(items.map((item) => (item.kind === "original" ? item.page : null))),
+    documentInserted: Object.freeze(items.map((item) => (item.kind === "inserted" ? item.page.id || null : null))),
     originalPageCount,
   });
 }
 
 /** The file's 1-based page showing the upload's page `original`; null for a
- * page deleted from it. */
+ * page deleted from it. A reader number of an added page (on a map that
+ * holds them, withInsertedReaderPages) gives the file's page that is that
+ * added page; null for one the file does not hold. */
 export function documentPageForOriginal(map: PdfDocumentPageMap, original: number): number | null {
+  if (isInsertedReaderPage(original)) {
+    const index = map.documentReaderPages?.indexOf(original) ?? -1;
+    return index < 0 ? null : index + 1;
+  }
   const index = map.documentPages.indexOf(original);
   return index < 0 ? null : index + 1;
+}
+
+/** The page the reader shows the file's 1-based page `documentPage` as: the
+ * upload's page it is, or the reader's number of the added page it is (on a
+ * map that holds them); null for neither. The reader's numbering, in which
+ * it keys and draws every page; never a number to store (an added page's
+ * records are stored on its id, lib/pdf/inserted-page-identity). */
+export function shownForDocumentPage(map: PdfDocumentPageMap, documentPage: number): number | null {
+  return map.documentPages[documentPage - 1] ?? map.documentReaderPages?.[documentPage - 1] ?? null;
+}
+
+const readerMaps = new WeakMap<PdfDocumentPageMap, WeakMap<ReadonlyMap<string, number>, PdfDocumentPageMap>>();
+const baseOfReaderMap = new WeakMap<PdfDocumentPageMap, PdfDocumentPageMap>();
+export function withInsertedReaderPages(
+  map: PdfDocumentPageMap,
+  readerPageOf: ReadonlyMap<string, number>,
+): PdfDocumentPageMap {
+  const base = baseOfReaderMap.get(map) ?? map;
+  let byNumbering = readerMaps.get(base);
+  const known = byNumbering?.get(readerPageOf);
+  if (known) return known;
+  const documentReaderPages = (base.documentInserted ?? []).map((id) => {
+    const reader = id ? readerPageOf.get(id) : undefined;
+    return reader !== undefined && isInsertedReaderPage(reader) ? reader : null;
+  });
+  const mapped = documentReaderPages.some((reader) => reader !== null)
+    ? Object.freeze({ ...base, documentReaderPages: Object.freeze(documentReaderPages) })
+    : base;
+  if (!byNumbering) readerMaps.set(base, (byNumbering = new WeakMap()));
+  byNumbering.set(readerPageOf, mapped);
+  if (mapped !== base) baseOfReaderMap.set(mapped, base);
+  return mapped;
 }
 
 /** The upload's page the file's 1-based page `documentPage` is; null for an
  * added page. */
 export function originalForDocumentPage(map: PdfDocumentPageMap, documentPage: number): number | null {
   return map.documentPages[documentPage - 1] ?? null;
+}
+
+/** The file's 1-based page that is the added page `insertedPageId` (Page ›
+ * Insert blank page, saved): where an edit made on that page is written, as
+ * on any page of the file (Acrobat's Add Text on a page Organize Pages
+ * added). Null for a page the file does not hold. */
+export function documentPageForInserted(map: PdfDocumentPageMap, insertedPageId: string): number | null {
+  const index = insertedPageId ? map.documentInserted?.indexOf(insertedPageId) ?? -1 : -1;
+  return index < 0 ? null : index + 1;
+}
+
+/** The added page the file's 1-based page `documentPage` is; null for an
+ * upload page (or a map that does not say). */
+export function insertedForDocumentPage(map: PdfDocumentPageMap, documentPage: number): string | null {
+  return map.documentInserted?.[documentPage - 1] ?? null;
 }
 
 /** Whether the page's structure now (`edits`) is the one the file holds:
@@ -101,11 +167,42 @@ interface PdfDocumentLike {
 }
 
 const STRUCTURED_MAP = Symbol("mrai.pdf.structuredMap");
+const STRUCTURED_READER_MAP = Symbol("mrai.pdf.structuredReaderMap");
+const STRUCTURED_INSERTED_PAGE = Symbol("mrai.pdf.structuredInsertedPage");
 
 /** The map a wrapped document was made with; null for a plain one. */
 export function structuredDocumentMap(document: unknown): PdfDocumentPageMap | null {
   return (document && typeof document === "object"
     ? (document as Record<symbol, PdfDocumentPageMap | undefined>)[STRUCTURED_MAP] : undefined) ?? null;
+}
+
+/** The map of a wrapped document as the reader numbers its pages: its
+ * added pages under the reader's numbers of them (withInsertedReaderPages),
+ * when the document was wrapped with the reader's numbering; the plain map
+ * otherwise; null for a plain document. */
+export function structuredReaderMap(document: unknown): PdfDocumentPageMap | null {
+  const read = document && typeof document === "object"
+    ? (document as Record<symbol, (() => PdfDocumentPageMap) | undefined>)[STRUCTURED_READER_MAP]
+    : undefined;
+  return typeof read === "function" ? read() : structuredDocumentMap(document);
+}
+
+/** The pdf.js page of the file that is the added page `insertedPageId`, of
+ * a wrapped document (wrapStructuredPdfDocument); null when the document is
+ * plain or its file does not hold that page. The page is the file's own
+ * (its `pageNumber` the file's): the reader draws an inserted page from it
+ * once a save has written that page into the file. */
+export function structuredInsertedPage(document: unknown, insertedPageId: string): Promise<unknown> | null {
+  const read = document && typeof document === "object"
+    ? (document as Record<symbol, ((id: string) => Promise<unknown> | null) | undefined>)[STRUCTURED_INSERTED_PAGE]
+    : undefined;
+  return typeof read === "function" ? read(insertedPageId) : null;
+}
+
+/** Whether a wrapped document's file holds the added page `insertedPageId`. */
+export function structuredDocumentHoldsInserted(document: unknown, insertedPageId: string): boolean {
+  const map = structuredDocumentMap(document);
+  return Boolean(map && documentPageForInserted(map, insertedPageId) !== null);
 }
 
 /**
@@ -114,9 +211,25 @@ export function structuredDocumentMap(document: unknown): PdfDocumentPageMap | n
  * upload's page n, with that number; a deleted page throws
  * PdfStructuredDeletedPageError), destinations and labels mapped back. Every
  * other member is the file's own.
+ *
+ * With the reader's numbering of the added pages (`readerPageOf`, read at
+ * each call: pdfInsertedReaderPages), `getPage(n)` of a reader number gives
+ * the file's page that is that added page, with that number, as an upload
+ * page's: the reader draws it, reads its text and edits it as any page of
+ * the file (one the file does not hold throws PdfStructuredDeletedPageError).
  */
-export function wrapStructuredPdfDocument<T extends PdfDocumentLike>(document: T, map: PdfDocumentPageMap): T {
+export function wrapStructuredPdfDocument<T extends PdfDocumentLike>(
+  document: T,
+  map: PdfDocumentPageMap,
+  options?: Readonly<{ readerPageOf?: () => ReadonlyMap<string, number> | null | undefined }>,
+): T {
   const pages = new Map<number, Promise<unknown>>();
+  const insertedPages = new Map<string, Promise<unknown>>();
+  const readerNumberedPages = new Map<string, Promise<unknown>>();
+  const readerMap = (): PdfDocumentPageMap => {
+    const numbering = options?.readerPageOf?.();
+    return numbering ? withInsertedReaderPages(map, numbering) : map;
+  };
   const pageProxy = (page: unknown, original: number) =>
     page && typeof page === "object"
       ? new Proxy(page as object, {
@@ -130,9 +243,36 @@ export function wrapStructuredPdfDocument<T extends PdfDocumentLike>(document: T
   return new Proxy(document as object, {
     get(target, key, receiver) {
       if (key === STRUCTURED_MAP) return map;
+      if (key === STRUCTURED_READER_MAP) return options?.readerPageOf ? readerMap : undefined;
+      if (key === STRUCTURED_INSERTED_PAGE) {
+        return (insertedPageId: string) => {
+          const documentPage = documentPageForInserted(map, insertedPageId);
+          if (documentPage === null) return null;
+          let page = insertedPages.get(insertedPageId);
+          if (!page) {
+            page = (target as T).getPage(documentPage);
+            page.catch(() => insertedPages.delete(insertedPageId));
+            insertedPages.set(insertedPageId, page);
+          }
+          return page;
+        };
+      }
       if (key === "numPages") return map.originalPageCount;
       if (key === "getPage") {
         return (pageNumber: number) => {
+          if (isInsertedReaderPage(pageNumber)) {
+            // An added page under the reader's number of it.
+            const documentPage = documentPageForOriginal(readerMap(), pageNumber);
+            if (documentPage === null) return Promise.reject(new PdfStructuredDeletedPageError(pageNumber));
+            const key = `${documentPage}@${pageNumber}`;
+            let page = readerNumberedPages.get(key);
+            if (!page) {
+              page = (target as T).getPage(documentPage).then((value) => pageProxy(value, pageNumber));
+              page.catch(() => readerNumberedPages.delete(key));
+              readerNumberedPages.set(key, page);
+            }
+            return page;
+          }
           const documentPage = documentPageForOriginal(map, pageNumber);
           if (documentPage === null) return Promise.reject(new PdfStructuredDeletedPageError(pageNumber));
           let page = pages.get(pageNumber);
@@ -213,7 +353,7 @@ export function selectionOnShownPages<T extends Readonly<{ pageNumber: number }>
   if (!map) return selection;
   const known = shownOf.get(selection) as T | undefined;
   if (known) return known;
-  const page = originalForDocumentPage(map, selection.pageNumber);
+  const page = shownForDocumentPage(map, selection.pageNumber);
   if (page === null) return selection;
   const shown = Object.freeze({ ...selection, pageNumber: page }) as T;
   filePagesOf(map).set(shown, selection);
@@ -262,7 +402,8 @@ export function requestOnFilePages<T>(map: PdfDocumentPageMap | null, request: T
 }
 
 /** What the page's edits hand the reader (every `pageNumber` the file's) on
- * the reader's pages; a page added to the file keeps its number. */
+ * the reader's pages (an added page the map numbers under its reader
+ * number); a page added to the file keeps its number otherwise. */
 export function outcomeOnShownPages<T>(map: PdfDocumentPageMap | null, outcome: T): T {
-  return map ? mapPageNumbers(outcome, (page) => originalForDocumentPage(map, page) ?? page) ?? outcome : outcome;
+  return map ? mapPageNumbers(outcome, (page) => shownForDocumentPage(map, page) ?? page) ?? outcome : outcome;
 }

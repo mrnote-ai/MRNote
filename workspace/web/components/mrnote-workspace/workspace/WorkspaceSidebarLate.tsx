@@ -15,7 +15,7 @@
  * Copyright (C) 2026 MRNote. SPDX-License-Identifier: AGPL-3.0-only
  * Licensed under the GNU AGPL v3 with the additional terms in NOTICE.md.
  */
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { useTranslations } from "next-intl";
 
 import { ButtonGlyph, SidebarGlyph } from "./SidebarGlyph";
@@ -26,6 +26,9 @@ import { useWindowManagerActions } from "@/components/notebook/WindowManager";
 import MinimizedTray from "@/components/notebook/MinimizedTray";
 import { X } from "@/components/office-ribbon/icons/houseIcons";
 import { apiGet, apiPost } from "@/lib/api";
+import { resolveNotebookRouteAuthority } from "@/lib/notebook-route-authority";
+import { mountWorkspaceFor } from "@/lib/workspace-mounts";
+import { CONVERSATION_CREATED_EVENT, CONVERSATION_RENAMED_EVENT, type ConversationCreatedDetail } from "@/lib/conversation-run-mark";
 import { localizedConversationTitle } from "@/components/console/conversation-title";
 
 import styles from "./WorkspaceSidebarLate.module.css";
@@ -47,13 +50,46 @@ export function ChatList({ notebookId }: { readonly notebookId: string }) {
     
     // earlier AI panel made go first, then the list (a refused tidy still lists)
     const notebook = encodeURIComponent(notebookId);
-    apiPost(`/api/v1/mrnote-workspace/conversations/tidy?notebook_id=${notebook}`, {})
+    // A notebook shared from someone else's workspace keeps its conversations there: the list is asked under the
+    
+    // "no conversations yet" for good -- the question went to the reader's own workspace, which holds none of it).
+    const workspace = () =>
+      mountWorkspaceFor(notebookId)
+        ? Promise.resolve(mountWorkspaceFor(notebookId))
+        : resolveNotebookRouteAuthority(notebookId).then((route) => route.workspaceId, () => null);
+    const scoped = (workspaceId: string | null) => (workspaceId ? { headers: { "X-Workspace-ID": workspaceId } } : undefined);
+    const list = () =>
+      workspace().then((workspaceId) =>
+        apiGet<ConversationRow[]>(`/api/v1/chat/conversations?notebook_id=${notebook}&limit=20`, scoped(workspaceId)),
+      );
+    // the tidy before the list is asked under the same workspace (it answered "not found" in a shared notebook)
+    workspace()
+      .then((workspaceId) => apiPost(`/api/v1/mrnote-workspace/conversations/tidy?notebook_id=${notebook}`, {}, scoped(workspaceId)))
       .catch(() => undefined)
-      .then(() => apiGet<ConversationRow[]>(`/api/v1/chat/conversations?notebook_id=${notebook}&limit=20`))
+      .then(list)
       .then((rows) => live && setItems(Array.isArray(rows) ? rows : []))
       .catch(() => live && setItems([]));
+    
+    // the list was read when the sidebar opened and still said "no conversations yet" beside a finished answer)
+    let timer = 0;
+    const again = () => {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => {
+        list()
+          .then((rows) => live && Array.isArray(rows) && setItems(rows))
+          .catch(() => undefined);
+      }, 400);
+    };
+    const onCreated = (event: Event) => {
+      if ((event as CustomEvent<ConversationCreatedDetail>).detail?.notebookId === notebookId) again();
+    };
+    window.addEventListener(CONVERSATION_CREATED_EVENT, onCreated);
+    window.addEventListener(CONVERSATION_RENAMED_EVENT, again);
     return () => {
       live = false;
+      window.clearTimeout(timer);
+      window.removeEventListener(CONVERSATION_CREATED_EVENT, onCreated);
+      window.removeEventListener(CONVERSATION_RENAMED_EVENT, again);
     };
   }, [notebookId]);
   if (items === null) return <div className={styles.loadingRow} aria-busy="true" />;
@@ -89,14 +125,18 @@ export function InviteCard({
   notebookId,
   variant,
   onDismiss,
+  onInvite,
 }: {
   readonly notebookId: string;
   readonly variant: "card" | "row";
   readonly onDismiss?: () => void;
+  /** In place of the share sheet (a visitor's sidebar: inviting asks for an account; no sheet, nothing read). */
+  readonly onInvite?: () => void;
 }) {
   const t = useTranslations("console-notebooks");
-  const [open, setOpen] = useState(false);
-  const sheet = <OfficeWorkspaceShareSheet notebookId={notebookId} open={open} onOpenChange={setOpen} />;
+  const [sheetOpen, setOpen] = useState(false);
+  const open = onInvite ? () => onInvite() : () => setOpen(true);
+  const sheet = onInvite ? null : <OfficeWorkspaceShareSheet notebookId={notebookId} open={sheetOpen} onOpenChange={setOpen} />;
   if (variant === "row") {
     return (
       <>
@@ -104,7 +144,7 @@ export function InviteCard({
           data-testid="workspace-sidebar-start-collaborating"
           icon={<SidebarGlyph kind="invite" />}
           label={t("mrnoteWorkspace.workspace.shared.start")}
-          onClick={() => setOpen(true)}
+          onClick={open}
         />
         {sheet}
       </>
@@ -122,7 +162,7 @@ export function InviteCard({
       >
         <X size={12} aria-hidden="true" />
       </button>
-      <button type="button" className={styles.cardBody} onClick={() => setOpen(true)} data-testid="workspace-sidebar-invite">
+      <button type="button" className={styles.cardBody} onClick={open} data-testid="workspace-sidebar-invite">
         <SidebarGlyph kind="invite" />
         <span>
           <strong>{t("mrnoteWorkspace.workspace.invite.title")}</strong>
@@ -136,7 +176,15 @@ export function InviteCard({
 
 // ---- The foot: workspace, help, apps -------------------------------------------------------
 
-export function SidebarFootLate({ notebookId }: { readonly notebookId: string }) {
+/** A visitor's foot (signed out): the workspace row is the try-it notebook's (its menu asks for an account), and the
+ * person's row is the host's signed-out row (登录, 免费注册). */
+export interface SidebarFootVisitor {
+  readonly title: string;
+  readonly onWorkspace: () => void;
+  readonly account: ReactNode;
+}
+
+export function SidebarFootLate({ notebookId, visitor }: { readonly notebookId: string; readonly visitor?: SidebarFootVisitor }) {
   const t = useTranslations("console-notebooks");
   return (
     <>
@@ -147,6 +195,7 @@ export function SidebarFootLate({ notebookId }: { readonly notebookId: string })
         <OfficeWorkspaceSwitcher
           notebookId={notebookId}
           look={{ root: styles.switcher, button: styles.switcherButton, title: styles.switcherTitle, menu: `${styles.popover} ${styles.popoverUp} ${styles.switcherMenu}` }}
+          visitor={visitor ? { title: visitor.title, onPress: visitor.onWorkspace } : undefined}
         />
         <button
           type="button"
@@ -171,9 +220,7 @@ export function SidebarFootLate({ notebookId }: { readonly notebookId: string })
           <ButtonGlyph kind="apps" size={16} />
         </a>
       </div>
-      <div className={styles.account}>
-        <NotebookSidebarAccount />
-      </div>
+      <div className={styles.account}>{visitor ? visitor.account : <NotebookSidebarAccount />}</div>
     </>
   );
 }

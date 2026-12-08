@@ -47,6 +47,35 @@ export interface LiveSheet {
 
 export type LiveWriteOutcome = "written" | "read_only" | "protected" | "not_found";
 
+
+
+
+
+
+
+
+
+export type LiveOpenUpgradeState = "ready" | "wait" | "late";
+
+/** The window's answer (LiveSpreadsheetEditor.openUpgradeState) from what it holds. */
+export function openUpgradeStateOf(window: {
+  /** Steps in the window's Undo and Redo history. */
+  steps: number;
+  /** A row or column edit or a body read is under way (its own, another member's, the API's). */
+  following: boolean;
+  /** Everything the window holds has been handed to the save and saved. */
+  saved: boolean;
+  /** A cell entry is open. */
+  editing: boolean;
+  /** The window's model has moved past the sheets it last rendered (cells a follow put back, typed cells written,
+   * not drawn yet): an upgrade read from the rendered sheets would commit the workbook as it was, over them. */
+  behind: boolean;
+}): LiveOpenUpgradeState {
+  if (window.steps > 0) return "late";
+  if (window.following || !window.saved || window.editing || window.behind) return "wait";
+  return "ready";
+}
+
 export interface LiveSpreadsheetEditor {
   readonly kind: "spreadsheet";
   /** The sheets as the window holds them now. */
@@ -89,7 +118,10 @@ export interface LiveSpreadsheetEditor {
    * (commitSheets: history, collaboration room, autosave). A whole-line edit
    * also travels to collaborators as the ribbon's does; several (one step deleting several runs of rows) travel in
    * the order given, each placed as it was after the ones before it. */
-  commitWorkbook?(sheets: readonly LiveContent[], lineEdit?: LiveLineEdit | readonly LiveLineEdit[]): LiveWriteOutcome;
+  commitWorkbook?(sheets: readonly LiveContent[], lineEdit?: LiveLineEdit | readonly LiveLineEdit[], options?: { openUpgrade?: boolean }): LiveWriteOutcome;
+  
+
+  openUpgradeState?(): LiveOpenUpgradeState;
   /** The sheet tab commands (Rename, Delete, Hide / Unhide), as the tab menu
    * runs them: Protect Workbook and the window's own notices included. */
   renameSheet?(sheetId: string, name: string): LiveWriteOutcome;

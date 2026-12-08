@@ -57,3 +57,18 @@ export function decorationsBySheet(
   });
   return children.length > 0 ? new SheetChildrenDecorationSet(children) : DecorationSet.empty;
 }
+
+// The names newer editors read from this module, which the frozen engine
+// predates: inert, as the frozen engine behaves (a projection's set is built
+// for the whole document).
+
+/** A projection's set from `build(doc)`: the whole document's. */
+export function sheetwiseDecorations(
+  doc: PmNode,
+  _kept: WeakMap<PmNode, DecorationSet>,
+  build: (parent: PmNode) => Parameters<typeof DecorationSet.create>[1],
+  _bySheet?: boolean,
+): DecorationSet {
+  const decorations = build(doc);
+  return decorations.length ? DecorationSet.create(doc, decorations) : DecorationSet.empty;
+}

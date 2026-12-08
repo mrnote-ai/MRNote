@@ -5,11 +5,11 @@
  * Copyright (C) 2026 MRNote. SPDX-License-Identifier: AGPL-3.0-only
  * Licensed under the GNU AGPL v3 with the additional terms in NOTICE.md.
  */
-import { OFFICE_TITLE_THICK_GAP_DOTS, officePrintedBaselineShiftPx, officePrintedBaselineSnapPx } from "../../../../lib/spreadsheet/office-wrapped-bottom";
+import { OFFICE_TITLE_THICK_GAP_DOTS, officeBottomPitch, officeBottomRiseDots, officePrintedBaselineShiftPx, officePrintedBaselineSnapPx } from "../../../../lib/spreadsheet/office-wrapped-bottom";
 import { nativeStrutBaselinePx } from "../../../../lib/spreadsheet/native-text-layout";
 import { PX_PER_PT, pxToPt } from "@mrnote/core/web/lib/office-units.ts";
 import { OFFICE_PRINT_IDENTITY, officePrintedDrawingFrame, officePrintedDrawingReach, type OfficePrintScale } from "../../../../lib/spreadsheet/office-print-metrics";
-import { PRINT_DOT_PT, PRINTED_DIAGONAL_VARIABLE, PRINTED_GRID_FRAME_PT, PRINTED_GRID_INSET_PT, isPrintedDiagonal, printedBorderLine, printedDiagonalEdges, printedDiagonalStroke, printedGridOffset, printedLeftEdgeFloor, printedBorderLineOfVariable, printedEdgeStrokes, printedEdgeVariable, type PrintedEdge } from "../../../../lib/spreadsheet/printed-cell-borders";
+import { EXPORTED_HAIRLINE_PT, PRINT_DOT_PT, PRINTED_DIAGONAL_VARIABLE, PRINTED_GRID_FRAME_PT, PRINTED_GRID_INSET_PT, isPrintedDiagonal, printedBorderLine, printedDiagonalEdges, printedDiagonalStroke, printedGridOffset, printedLeftEdgeFloor, printedBorderLineOfVariable, printedEdgeHairlines, printedEdgeStrokes, printedEdgeVariable, type PrintedEdge } from "../../../../lib/spreadsheet/printed-cell-borders";
 import { officeObjectKeyAction } from "@mrnote/core/web/lib/office-object-nudge.ts";
 import { isMacPlatform } from "@mrnote/core/web/lib/mac-platform.ts";
 import { officeLocaleUsesInches } from "@mrnote/core/web/lib/office-measurement-units.ts";
@@ -73,6 +73,7 @@ import {
   MAX_ROW_HEIGHT_PX,
   MIN_COLUMN_WIDTH_PX,
   MIN_ROW_HEIGHT_PX,
+  officeCombinedRowParts,
   resolvedColumnWidth,
   resolvedRowHeight,
 } from "@mrnote/core/web/lib/spreadsheet/grid-sizing.ts";
@@ -257,6 +258,9 @@ export interface SpreadsheetPageLayoutViewProps {
   /** The rows the file marks thickBot (`rowThickEdges` & 2): printed, the
    * body stands 8 printer dots below repeated print titles that end in one. */
   thickBottomRows?: ReadonlySet<number>;
+  /** Printed: the deepest descent (px) of a row's bottom-aligned faces, its
+   * cells' and its empty positions' -- where its printed row number stands. */
+  printedRowDescent?: (row: number) => number | undefined;
   /** Printing: "print" is the editor's Print (Excel's File > Print), else
    * Save as PDF's carried tails (pageLayoutCarriedRunPrints). */
   printRoute?: "export" | "print";
@@ -666,10 +670,11 @@ function PrintedNote({ text, left, top, scale, lineWidth }: {
  * them (its own PDF, measured), a frame around headings and cells, one line
  * between the headings and the cells, no lines between headings, each label
  * centred in the Normal font. Lines are eight printer dots (0.96 pt, lookwin
- * p91-lw) and lie inside the edge they
- * mark, as Excel's do. */
+ * p91-lw); the frame is centred on the block's edges and the divider lies
+ * inside the cells' edge it marks, as Excel's do. */
 function PrintedHeadings({
-  left, top, gridLeft, headingWidth, headingHeight, gridWidth, gridHeight, lineWidth, font, fontSize, columns, rows, dotPx,
+  left, top, gridLeft, headingWidth, headingHeight, gridWidth, gridHeight, lineWidth, font, fontSize, columns, rows, dotPx, pageScale, rowPrintScale,
+  rowDescent,
 }: {
   left: number; top: number; gridLeft: number; headingWidth: number; headingHeight: number;
   gridWidth: number; gridHeight: number; lineWidth: number;
@@ -678,6 +683,12 @@ function PrintedHeadings({
   rows: readonly { key: number; label: string; start: number; size: number }[];
   /** Printed: one 600-dpi dot on the page (px); `top` is then below the paper's top. */
   dotPx?: number;
+  /** Printed: the page's scale (1 at 100 %) and the grid's printed row scale (OfficePrintScale.y). */
+  pageScale?: number;
+  rowPrintScale?: number;
+  /** Printed: the deepest descent (px) of a row's bottom-aligned faces, its
+   * cells' and its empty positions' (the cells' row baseline). */
+  rowDescent?: (row: number) => number | undefined;
 }) {
   const numbersLeft = gridLeft === 0 ? gridWidth : 0;
   // Printed, a row number stands on a whole printer dot as a cell's text does
@@ -686,17 +697,47 @@ function PrintedHeadings({
   const family = font?.family ? `"${font.family}", Aptos, Calibri, sans-serif` : undefined;
   const strut = dotPx !== undefined && dotPx > 0 && fontSize > 0
     ? nativeStrutBaselinePx({ fontFamily: family, fontSize }, fontSize, nativeTypographyGeneration()) : undefined;
-  const numberPlace = (labelTop: number, height: number): CSSProperties | undefined => {
+  // Printed, a row number stands on the baseline of a bottom-aligned line of
+  // the Normal font in its row (officeBottomRiseDots, as a cell's text): the
+  // number centred in its band stood 0.24 pt above Excel's (R534-X32: 2.51 pt
+  // over the row's foot to Excel's 2.28, the cells' 2.27).
+  // A row holding a bottom-aligned line of a larger face prints its number on
+  // that line's baseline, the row's (lookwin lw209/big: Calibri 22, Arial 28
+  // and Times New Roman 36 cells under Normal Calibri 11 put the number 6.42 /
+  // 6.42 / 9.54 pt over the row's foot, beside them; a top-aligned or centred
+  // one moves nothing, 3.18 pt as a plain row's).
+  const normal = font && dotPx !== undefined && pageScale !== undefined && pageScale > 0 ? officeCombinedRowParts([font]) : undefined;
+  const riseOf = (row: number): number | undefined => normal && dotPx !== undefined && pageScale !== undefined
+    ? officeBottomRiseDots(Math.max(normal.descent, rowDescent?.(row) ?? 0), 6.25 * (rowPrintScale ?? 1), pageScale, undefined, officeBottomPitch(font)) * dotPx
+    : undefined;
+  const placeAt = (labelTop: number, above: number): CSSProperties | undefined => {
     if (strut === undefined || dotPx === undefined) return undefined;
-    const above = (height - fontSize) / 2;
     const baseline = top + labelTop + above + strut;
     const shift = officePrintedBaselineShiftPx(baseline, dotPx);
     return { display: "block", flex: "none", height: fontSize, marginTop: above + officePrintedBaselineSnapPx(baseline),
       ...(shift !== undefined ? { transform: `translateY(${shift}px)` } : {}) };
   };
+  const numberPlace = (labelTop: number, height: number, row: number): CSSProperties | undefined => {
+    if (strut === undefined) return undefined;
+    const rise = riseOf(row);
+    return placeAt(labelTop, rise !== undefined && Number.isFinite(rise) ? height - rise - strut : (height - fontSize) / 2);
+  };
+  // The frame is centred on the block's edges, as the gridlines' frame
+  // (PrintedGridFrame) and as Windows Excel prints it: its outer edge on the
+  // margin, half a line outside the block that starts four dots in (lookwin
+  // lw211 bigrow: 54.0 / 72.0 to Excel's, 0.47 pt inside before). A column
+  // letter centres in the band between the frame and the cells' divider (its
+  // box's line, ascent less descent, halved: the Office face's GDI box; x32's
+  // MS Sans Serif 8.25 and bigrow's Calibri 11 alike, 2.94 / 3.79 pt under
+  // the band's middle), 0.29 pt high in the whole band before.
+  const half = lineWidth / 2;
+  // A label centres in the room right of its box's left line, as Windows
+  // Excel prints the row numbers and column letters: half a frame line right
+  // of the box's middle (lookwin lw210 bigrow: 0.46-0.52 pt; the API's
+  // heading_centre).
   const label: CSSProperties = {
     position: "absolute", display: "flex", alignItems: "center", justifyContent: "center",
-    overflow: "hidden", whiteSpace: "nowrap", lineHeight: 1,
+    overflow: "hidden", whiteSpace: "nowrap", lineHeight: 1, boxSizing: "border-box", paddingLeft: lineWidth,
   };
   return (
     <div
@@ -717,16 +758,28 @@ function PrintedHeadings({
         style={{ position: "absolute", left: 0, top: 0, overflow: "visible", pointerEvents: "none" }}>
         {/* On the headings' fractional place, not the pixel Chromium snaps the svg to (printedSvgSnapRemainder). */}
         <g transform={printedSnapTransform({ x: left, y: top })}>
-          <path fill="#000" fillRule="evenodd" d={`M0 0H${gridWidth + headingWidth}V${gridHeight + headingHeight}H0Z M${lineWidth} ${lineWidth}V${gridHeight + headingHeight - lineWidth}H${gridWidth + headingWidth - lineWidth}V${lineWidth}Z`} />
-          <rect fill="#000" x={gridLeft} y={headingHeight} width={gridWidth} height={lineWidth} />
-          <rect fill="#000" x={gridLeft === 0 ? gridWidth - lineWidth : gridLeft} y={headingHeight} width={lineWidth} height={gridHeight} />
+          <path fill="#000" fillRule="evenodd" d={`M${-half} ${-half}H${gridWidth + headingWidth + half}V${gridHeight + headingHeight + half}H${-half}Z M${half} ${half}V${gridHeight + headingHeight - half}H${gridWidth + headingWidth - half}V${half}Z`} />
+          {/* Centred on the headings' edge, as the frame is and as Windows
+              Excel prints them: the column letters' band is one printed
+              default row of the Normal font to the divider's middle (lookwin
+              lw212 hb: ten Normal fonts, default and custom default rows),
+              the divider half a line above it and the row-number divider half
+              a line left of it (bigrow and R534-X32 printed them 0.45 pt low
+              and right, inside the cells). */}
+          <rect fill="#000" x={gridLeft} y={headingHeight - half} width={gridWidth} height={lineWidth} />
+          <rect fill="#000" x={gridLeft === 0 ? gridWidth - half : gridLeft - half} y={headingHeight - half} width={lineWidth} height={gridHeight + half} />
         </g>
       </svg>
-      {columns.map((column) => (
-        <span key={column.key} style={{ ...label, left: gridLeft + column.start, top: 0, width: column.size, height: headingHeight }}>
-          {column.label}
-        </span>
-      ))}
+      {/* Printed, a letter stands on a whole printer dot as a row number
+          does: the browser's whole pixel took the band's 0.24 pt back. */}
+      {columns.map((column) => {
+        const placed = placeAt(half, (headingHeight - half - fontSize) / 2);
+        return (
+          <span key={column.key} style={{ ...label, left: gridLeft + column.start, top: half, width: column.size, height: headingHeight - half, ...(placed ? { alignItems: "flex-start" } : {}) }}>
+            {placed ? <span style={placed}>{column.label}</span> : column.label}
+          </span>
+        );
+      })}
       {/* A row taller than the column-letter band (one line of the Normal
           font, or the default row) has its number in a band's height at its
           foot, as Windows Excel prints it and the API draws it (R534-X32: a
@@ -734,7 +787,7 @@ function PrintedHeadings({
       {rows.map((row) => {
         const labelTop = headingHeight + row.start + Math.max(0, row.size - headingHeight);
         const height = Math.min(row.size, headingHeight);
-        const placed = numberPlace(labelTop, height);
+        const placed = numberPlace(labelTop, height, row.key);
         return (
           <span key={row.key} style={{ ...label, left: numbersLeft, top: labelTop, width: headingWidth, height, ...(placed ? { alignItems: "flex-start" } : {}) }}>
             {placed ? <span style={placed}>{row.label}</span> : row.label}
@@ -810,8 +863,13 @@ function vectorizePrintedBorders(
     borderBottom: cut.bottom ? undefined : printedBorderLineOfVariable(variable("borderBottom")),
     borderLeft: sharedLeft || cut.left ? undefined : printedBorderLineOfVariable(variable("borderLeft")),
   };
+  // With no line left to print, the style stands as it is -- unless the page
+  // cuts the box: its CSS border at the cut goes too (R547-X80 page 4: F1:N1,
+  // its left line on F, printed a CSS line at G's left edge, the first column
+  // of the page; Excel and the API's writer print it on F's page alone).
   if (!sides.borderTop && !sides.borderRight && !sides.borderBottom && !sides.borderLeft &&
-    !stripped.borderTop && !stripped.borderRight && !stripped.borderBottom && !stripped.borderLeft) return style;
+    !stripped.borderTop && !stripped.borderRight && !stripped.borderBottom && !stripped.borderLeft &&
+    !cut.left && !cut.right && !cut.top && !cut.bottom) return style;
   const { left, top, width, height } = box;
   const at = {
     borderTop: { x1: left, y1: top, x2: left + width, y2: top },
@@ -971,8 +1029,10 @@ function mergedPrintedRects(rects: readonly PrintedRect[]): PrintedRect[] {
 /** The printed cells' borders as Excel prints them (printed-cell-borders):
  * vector strokes in whole printer dots at the page's scale on the grid
  * (printedLineDots). */
-function PrintedCellBorders({ edges, scale, pxPerPt, origin, rightToLeft = false }: {
+function PrintedCellBorders({ edges, scale, pxPerPt, origin, rightToLeft = false, hairline }: {
   edges: readonly PrintedEdge[]; scale: number; pxPerPt: number; origin?: PrintedLayerOrigin; rightToLeft?: boolean;
+  /** Save as PDF's hairline along a one-dot or thin edge, px (printedEdgeHairlines); none printed. */
+  hairline?: number;
 }) {
   // Each colour's solid lines are one path of rectangles, filled once, as
   // Windows Excel's printed PDF draws them (R129-X07, R214-X27): a viewer
@@ -1007,6 +1067,13 @@ function PrintedCellBorders({ edges, scale, pxPerPt, origin, rightToLeft = false
       const parts = solid.get(stroke.color) ?? [];
       parts.push({ x: stroke.x, y: stroke.y, width: stroke.width, height: stroke.height });
       solid.set(stroke.color, parts);
+    });
+    if (!hairline) return;
+    printedEdgeHairlines(edge, scale, pxPerPt, rightToLeft).forEach((line, part) => {
+      strokes.push(
+        <line key={`${index}:h${part}`} data-printed-hairline="" stroke={line.color} strokeWidth={hairline}
+          strokeDasharray={line.dash ?? undefined} x1={line.x1} y1={line.y1} x2={line.x2} y2={line.y2} />,
+      );
     });
   });
   return (
@@ -1046,8 +1113,12 @@ export function printedPathRects(d: string | null | undefined): { x: number; y: 
  * a fill hides them; Black and white
  * prints the inner ones dotted, 1 pt on and 1 pt off, in a solid frame.
  * Vector rectangles and dashes: a 1.333 px CSS border is snapped to 1 px. */
-export function PrintedGridlines({ width, height, lineWidth, innerWidth = lineWidth, dotted, columns, rows, rightToLeft, gaps, origin }: {
+export function PrintedGridlines({ width, height, lineWidth, innerWidth = lineWidth, hairline, dotted, columns, rows, rightToLeft, gaps, origin }: {
   width: number; height: number; lineWidth: number;
+  /** Save as PDF's hairline over each inner line, px (Windows Excel's
+   * exported PDF strokes 0.14 pt along each one-dot line; its print fills
+   * only). Absent: the lines are filled only. */
+  hairline?: number;
   
 
   innerWidth?: number;
@@ -1120,6 +1191,19 @@ export function PrintedGridlines({ width, height, lineWidth, innerWidth = lineWi
               ...horizontal.map(({ y, from, to }) => printedRectPath(from, y, to - from, innerWidth))].join("")} />
         ) : null
       )}
+      {!dotted && hairline ? (
+        // Save as PDF strokes a hairline along each line's dot, as the API's
+        // export route (draw_gridline_box): a viewer draws it a whole pixel.
+        <g data-printed-hairlines="" style={{ stroke: "var(--page-gridline, #000)" }} strokeWidth={hairline} fill="none">
+          {vertical.filter(({ from, to }) => to - from > innerWidth).map(({ x, from, to }) => {
+            const at = rightToLeft ? x - innerWidth / 2 : x + innerWidth / 2;
+            return <line key={`hx${x}:${from}`} x1={at} x2={at} y1={from + innerWidth / 2} y2={to - innerWidth / 2} />;
+          })}
+          {horizontal.filter(({ from, to }) => to - from > innerWidth).map(({ y, from, to }) => (
+            <line key={`hy${y}:${from}`} x1={from + innerWidth / 2} x2={to - innerWidth / 2} y1={y + innerWidth / 2} y2={y + innerWidth / 2} />
+          ))}
+        </g>
+      ) : null}
       </g>
     </svg>
   );
@@ -1773,6 +1857,7 @@ export default function SpreadsheetPageLayoutView(pageLayoutProps: SpreadsheetPa
     totalCols: columnCount,
     hiddenTailReached,
     spillWidened,
+    thickBottomRows: pageLayoutProps.thickBottomRows,
     hiddenRows,
     hiddenCols,
     tableBoxes,
@@ -3738,6 +3823,7 @@ export default function SpreadsheetPageLayoutView(pageLayoutProps: SpreadsheetPa
                       height={gridHeight}
                       lineWidth={paperScale}
                       innerWidth={PRINT_DOT_PT * paperScale}
+                      hairline={printRoute !== "print" ? EXPORTED_HAIRLINE_PT * paperScale : undefined}
                       dotted={geometry.settings.blackAndWhite === true}
                       columns={page.cols.map((col) => {
                         const size = geometry.colSizes[col] ?? geometry.colWidth;
@@ -3759,7 +3845,8 @@ export default function SpreadsheetPageLayoutView(pageLayoutProps: SpreadsheetPa
                   {continuationNodes}
                   {headNodes}
                   {printedEdges.length ? (
-                    <PrintedCellBorders edges={printedEdges} scale={geometry.contentScale} pxPerPt={paperScale} origin={{ x: dataLeft, y: dataTop }} rightToLeft={rightToLeft} />
+                    <PrintedCellBorders edges={printedEdges} scale={geometry.contentScale} pxPerPt={paperScale} origin={{ x: dataLeft, y: dataTop }} rightToLeft={rightToLeft}
+                      hairline={printRoute !== "print" ? EXPORTED_HAIRLINE_PT * paperScale : undefined} />
                   ) : null}
                   {printedStubs.length ? <PrintedCellFills fills={printedStubs} testId="spreadsheet-page-layout-printed-stubs" origin={{ x: dataLeft, y: dataTop }} /> : null}
                 </div>
@@ -3811,6 +3898,9 @@ export default function SpreadsheetPageLayoutView(pageLayoutProps: SpreadsheetPa
                     font={headingFont}
                     fontSize={(headingFont?.sizePt ?? 11) * geometry.contentScale * paperScale}
                     dotPx={printMode ? paperScale * 72 / 600 : undefined}
+                    pageScale={printMode ? geometry.contentScale : undefined}
+                    rowPrintScale={geometry.printScale?.y}
+                    rowDescent={printMode ? pageLayoutProps.printedRowDescent : undefined}
                     columns={page.cols.map((col) => {
                       const width = geometry.colSizes[col] ?? geometry.colWidth;
                       return { key: col, label: columnLabel(col), start: columnsLeft(col, width) * paperScale, size: width * paperScale };

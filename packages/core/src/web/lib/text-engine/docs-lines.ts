@@ -2292,3 +2292,9 @@ export function docsParagraphBesideFloat(element: HTMLElement, cache: DocsFloatC
   const box = element.getBoundingClientRect();
   return floats.some((rect) => rect.bottom > box.top + 0.5 && rect.top < box.bottom - 0.5 && rect.right > box.left + 0.5 && rect.left < box.right - 0.5);
 }
+
+// The names newer editors read from this module, which the frozen engine
+// predates: their types, so the editors compile against it unchanged.
+
+/** The pieces' drawn boxes of one reading of a paragraph, by piece index (the frozen engine reads each box where it needs it). */
+export type DocsPieceRects = Map<number, DOMRect | null>;

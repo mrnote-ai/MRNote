@@ -153,6 +153,13 @@ export interface CommentRecord {
    */
   nativeReference?: "deletion" | "insertion";
   nativeReferenceRevision?: string;
+  /**
+   * A reference in a deletion that a tracked insertion holds (`w:ins` /
+   * `w:moveTo` > `w:del`): that insertion's `w:id`. Rejecting it takes the
+   * deleted words and the reference with it, so the comment goes; rejecting
+   * only the deletion leaves the reference in the insertion.
+   */
+  nativeReferenceInsertion?: string;
   /** Word Web currently exposes Like as the first reaction type. */
   reactions?: CommentReaction[];
 }
@@ -617,6 +624,13 @@ export function normalizeComment(value: unknown): CommentRecord | null {
       /^[0-9]{1,10}$/.test(record.nativeReferenceRevision)
     ) {
       normalized.nativeReferenceRevision = record.nativeReferenceRevision;
+    }
+    if (
+      record.nativeReference === "deletion" &&
+      typeof record.nativeReferenceInsertion === "string" &&
+      /^[0-9]{1,10}$/.test(record.nativeReferenceInsertion)
+    ) {
+      normalized.nativeReferenceInsertion = record.nativeReferenceInsertion;
     }
   }
   const nativeBody = sanitizeCommentNativeBody(record.nativeBody);

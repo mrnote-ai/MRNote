@@ -123,7 +123,13 @@ export interface WorkspaceTreeHost<P extends WorkspaceSidebarPage> {
   /** the row's +: choose what to make inside the page (`at`: the + button, where the choice opens) */
   readonly createInside: (parent: P, at?: DOMRect) => void;
   readonly menu: (page: P, at: { x: number; y: number }) => void;
+  /** Renamed (double-click) and dragged; and, unless canAdd says otherwise, offers its + */
   readonly canEdit: (page: P) => boolean;
+  /** Whether the row offers its + (a visitor's file does, and the + asks for an account); unset: canEdit. */
+  readonly canAdd?: (page: P) => boolean;
+  /** Whether a row draws its page's paper thumbnail (asked of the server); false: its format's artwork (a visitor's
+   * files, which the server does not have). Unset: true. */
+  readonly thumbnails?: boolean;
   /** The icon the person chose for the page (an emoji), if any; otherwise its file-type icon. */
   readonly iconOf: (page: P) => string | undefined;
   /** A shared page's other readers (a few, and how many): avatars at the row's end until it is under
@@ -480,7 +486,7 @@ export function WorkspaceTree<P extends WorkspaceSidebarPage>({
               ...(entering ? { animationDelay: `${entering}ms` } : null),
             }}
             data-enter={entering === undefined ? undefined : motion.value.kind}
-            draggable={!page.pending && renaming !== page.id}
+            draggable={host.canEdit(page) && renaming !== page.id}
             onPointerDown={(event) => {
               pressRef.current = event.isPrimary === false ? null : { id: page.id, x: event.clientX, y: event.clientY, moved: false };
             }}
@@ -549,7 +555,7 @@ export function WorkspaceTree<P extends WorkspaceSidebarPage>({
                       token={icon}
                       className={styles.chosen}
                       emojiClassName={styles.emoji}
-                      fallback={<PageMiniature page={page} pending={page.pending || !thumbed.has(page.id)} artworkClassName={styles.art} className={styles.thumb} />}
+                      fallback={<PageMiniature page={page} pending={page.pending || !thumbed.has(page.id) || host.thumbnails === false} artworkClassName={styles.art} className={styles.thumb} />}
                     />
                   ) : page.page_variant === "meeting" ? (
                     <MeetingGlyph />
@@ -557,7 +563,7 @@ export function WorkspaceTree<P extends WorkspaceSidebarPage>({
                     // the rail's paper miniature with the format badge (its cache and queue: drawn
                     // only on screen); the rail's placeholder artwork until there is one -- and until
                     // the row's turn (above)
-                    <PageMiniature page={page} pending={page.pending || !thumbed.has(page.id)} artworkClassName={styles.art} className={styles.thumb} />
+                    <PageMiniature page={page} pending={page.pending || !thumbed.has(page.id) || host.thumbnails === false} artworkClassName={styles.art} className={styles.thumb} />
                   );
                 })()}
               </span>
@@ -616,7 +622,7 @@ export function WorkspaceTree<P extends WorkspaceSidebarPage>({
                 >
                   <MoreHorizontal size={14} aria-hidden="true" />
                 </button>
-                {host.canEdit(page) ? (
+                {(host.canAdd ?? host.canEdit)(page) ? (
                   <button
                     type="button"
                     tabIndex={-1}

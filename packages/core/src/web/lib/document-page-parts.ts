@@ -3,6 +3,7 @@
  * Copyright (C) 2026 MRNote. SPDX-License-Identifier: AGPL-3.0-only
  * Licensed under the GNU AGPL v3 with the additional terms in NOTICE.md.
  */
+import { blockRemovedByEdit, savedBlockIds } from "./document-part-removals";
 import { assertNoStringifiedPageKey } from "./page-key-guard";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
@@ -16,7 +17,8 @@ import { holdPageForPartRoom } from "./collab/part-room-hold";
 import { COLLAB_WRITE_REFUSED_EVENT } from "./notebook-events";
 import { holdDocumentPartOwners, layoutSnapshotPartPending, layoutSnapshotRows } from "./docs-layout-snapshot-store";
 import type { KeptPartLayout } from "../components/console/editor/native-document/paged/layoutSnapshot";
-import type { Schema } from "@tiptap/pm/model";
+import { partRoomRealignOff, viewBlockIdsOf } from "../components/console/editor/native-document/documentPartMerge";
+import type { Node as ProseMirrorNode, Schema } from "@tiptap/pm/model";
 
 export const DOCUMENT_PARTS_SCHEMA = "mrnote.document-parts.v1";
 /** The imports a document held as parts comes from (the server's
@@ -44,6 +46,10 @@ export function partSaveRetryDelay(tries: number): number {
 /** A room not read this long after it was asked for leaves its part's edits to
  * the part's own save (it is read later if it ever comes). */
 const ROOM_FIRST_READ_WAIT_MS = 15_000;
+
+
+
+const PART_ROOM_EMPTY_READ_WAIT_MS = 10_000;
 /** The body's room key on the server (`BODY_PART_KEY`). */
 const BODY_ROOM_KEY = "body";
 /** How soon after a change of the view its rooms hear of it, at the least. */
@@ -291,6 +297,79 @@ function sameBlockUnderSchema(left: unknown, right: unknown, schema: Schema | nu
   } catch {
     return false;
   }
+}
+
+/** Merges in a row of a held-back or refused part save before it waits. */
+const PART_HELD_MERGE_TRIES = 3;
+
+function partRemovalGuardOff(): boolean {
+  return typeof window !== "undefined" && (window as Window & { __docsPartRemovalGuardOff?: boolean }).__docsPartRemovalGuardOff === true;
+}
+
+/** `window.__docsStaleDraftLeftOutOff = true`: a draft is asked whether it is
+ * the view only when its parts' counts jump (old). */
+function staleDraftLeftOutOff(): boolean {
+  return typeof window !== "undefined" && (window as Window & { __docsStaleDraftLeftOutOff?: boolean }).__docsStaleDraftLeftOutOff === true;
+}
+
+/** savedBlockIds of a part's saved blocks, read once per list (a record's
+ * list is replaced, never written into, when the part is saved again). */
+const savedIdsRead = new WeakMap<readonly string[], readonly string[]>();
+function savedIdsOf(savedBlocks: readonly string[]): readonly string[] {
+  let ids = savedIdsRead.get(savedBlocks);
+  if (!ids) {
+    ids = savedBlockIds(savedBlocks);
+    savedIdsRead.set(savedBlocks, ids);
+  }
+  return ids;
+}
+
+/** The ids of the blocks a part held as last saved that a save of `blocks`
+ * leaves out (the part's saved blocks one by one when known, else its saved
+ * JSON read whole). */
+export function partSaveRemovedIds(
+  record: { readonly saved: string; readonly savedBlocks: readonly string[] | null },
+  sentBlocks: readonly string[] | null,
+  blocks: readonly unknown[],
+): string[] {
+  let before: string[];
+  if (record.savedBlocks) before = savedBlockIds(record.savedBlocks);
+  else if (record.saved) {
+    try {
+      const parsed = JSON.parse(record.saved) as unknown[];
+      before = parsed.map(blockId).filter((id): id is string => id !== null);
+    } catch {
+      return [];
+    }
+  } else return [];
+  if (!before.length) return [];
+  const after = new Set((sentBlocks ? savedBlockIds(sentBlocks) : blocks.map(blockId)).filter((id): id is string => id !== null));
+  return before.filter((id) => !after.has(id));
+}
+
+/**
+ * `local` with each block of `base` named in `keep` put back where `base` has
+ * it: after the nearest block before it that `local` holds, else first. A
+ * part's blocks the view left out with no edit taking them out stand as
+ * stored; what the author changed stands as the author changed it.
+ */
+export function withLeftOutBlocks(local: readonly unknown[], base: readonly unknown[], keep: ReadonlySet<string>): unknown[] {
+  if (!keep.size) return [...local];
+  const out = [...local];
+  const at = new Map<string, number>();
+  const reindex = () => { at.clear(); out.forEach((item, position) => { const id = blockId(item); if (id) at.set(id, position); }); };
+  reindex();
+  let previous: string | null = null;
+  for (const item of base) {
+    const id = blockId(item);
+    if (id && keep.has(id) && !at.has(id)) {
+      const after = previous !== null ? at.get(previous) : undefined;
+      out.splice(after === undefined ? 0 : after + 1, 0, item);
+      reindex();
+    }
+    if (id && at.has(id)) previous = id;
+  }
+  return out;
 }
 
 function blockId(block: unknown): string | null {
@@ -766,6 +845,14 @@ function fillEmptyParts(parts: unknown[][]): unknown[][] {
  * Null -- no attributes -- for a page not held as parts, and once every part
  * is in and none is being read.
  */
+
+
+
+
+export function documentPartsViewStopped(partsPage: boolean, state: Pick<DocumentPartsState, "blocked">): boolean {
+  return partsPage && state.blocked !== null;
+}
+
 export function documentPartsArrivingAttrs(
   partsPage: boolean,
   state: Pick<DocumentPartsState, "count" | "loaded" | "loading" | "eager">,
@@ -854,6 +941,62 @@ export function withPartsLoadedSince<T>(
 
 
 
+
+
+
+
+
+
+
+
+
+
+
+/** `window.__docsBodyRoomWaitHeld = true`: a body whose room is still being
+ * connected to is taken as held by it (nothing of it in the page's save), as
+ * before. */
+/** `window.__docsPartRoomEmptyReadGuardOff = true`: a part's room read as
+ * holding no block is merged as any reading (as before): the part's blocks
+ * taken out of the view as if a member had deleted them all. */
+function partRoomEmptyReadGuardOff(): boolean {
+  return typeof window !== "undefined" &&
+    (window as Window & { __docsPartRoomEmptyReadGuardOff?: boolean }).__docsPartRoomEmptyReadGuardOff === true;
+}
+
+function bodyRoomWaitSaysHeld(): boolean {
+  return typeof window !== "undefined" &&
+    (window as Window & { __docsBodyRoomWaitHeld?: boolean }).__docsBodyRoomWaitHeld === true;
+}
+
+export function partReIdedAs(base: readonly unknown[], remote: readonly unknown[]): Map<string, string> | null {
+  if (base.length === 0 || base.length !== remote.length) return null;
+  const idOf = (item: unknown) => {
+    const id = isRecord(item) && isRecord(item.attrs) ? item.attrs.block_id : undefined;
+    return typeof id === "string" && id ? id : null;
+  };
+  const withId = (item: unknown, id: string | null) => isRecord(item) && isRecord(item.attrs)
+    ? { ...item, attrs: { ...item.attrs, block_id: id } } : item;
+  const baseIds = new Set(base.map(idOf));
+  const remoteIds = new Set(remote.map(idOf));
+  const renamed = new Map<string, string>();
+  for (let at = 0; at < base.length; at += 1) {
+    const was = idOf(base[at]), now = idOf(remote[at]);
+    if (was === now) continue;
+    if (!was || !now || remoteIds.has(was) || baseIds.has(now)) return null;
+    if (!sameAuthoredBlock(withId(base[at], null), withId(remote[at], null))) return null;
+    renamed.set(was, now);
+  }
+  return renamed.size > 0 ? renamed : null;
+}
+
+/** `blocks` with each id `renamed` names given its new one. */
+export function withRenamedBlockIds<T>(blocks: readonly T[], renamed: ReadonlyMap<string, string>): T[] {
+  return blocks.map((item) => {
+    const id = isRecord(item) && isRecord(item.attrs) ? item.attrs.block_id : undefined;
+    const now = typeof id === "string" ? renamed.get(id) : undefined;
+    return now && isRecord(item) && isRecord(item.attrs) ? { ...item, attrs: { ...item.attrs, block_id: now } } as T : item;
+  });
+}
 
 export function withStoredIdsForEmptyBlocks<T>(stored: readonly T[], view: readonly T[]): T[] {
   const idOf = (item: unknown) => {
@@ -973,16 +1116,69 @@ export function storedFormOfBlocks(blocks: readonly unknown[], schema: Schema): 
   return blocks.map((block) => strip(block, "node"));
 }
 
+
+
+
+
+
+
+
+
+
+
+
+
+export const DOCUMENT_DEFINITION_ATTRS = [
+  "listStyles",
+  "styleDefinitions",
+  "tableStyleVisualCatalog",
+  "documentThemeColors",
+  "wordSettings",
+] as const;
+
+function definitionUnstated(value: unknown): boolean {
+  if (value === null || value === undefined) return true;
+  if (Array.isArray(value)) return value.length === 0;
+  if (isRecord(value)) return Object.keys(value).length === 0;
+  return typeof value === "string" && value.length === 0;
+}
+
+/** The definitions `stored` states that `view` does not: what the view takes. */
+export function definitionsToTake(
+  view: Readonly<Record<string, unknown>> | null | undefined,
+  stored: Readonly<Record<string, unknown>> | null | undefined,
+): Record<string, unknown> {
+  const take: Record<string, unknown> = {};
+  if (!stored) return take;
+  for (const key of DOCUMENT_DEFINITION_ATTRS) {
+    if (!definitionUnstated(stored[key]) && definitionUnstated(view?.[key])) take[key] = stored[key];
+  }
+  return take;
+}
+
+
+
+
+function definitionsTakenOff(): boolean {
+  return typeof window !== "undefined" && (window as Window & { __docsDefinitionsTakenOff?: boolean }).__docsDefinitionsTakenOff === true;
+}
+
 /** The page body to save: the document's attrs (without the loaded
  * document's layout receipts) over the body's blocks, with every top-level
- * key the stored body has beyond them (the parts marker above all). */
+ * key the stored body has beyond them (the parts marker above all).
+ * `definitionsHeld` false: the view has not taken the document's definitions
+ * (DOCUMENT_DEFINITION_ATTRS), which are left out (the stored ones stand). */
 export function bodyContentForSave(
   merged: Record<string, unknown>,
   storedBody: Record<string, unknown>,
   bodyBlocks: readonly unknown[],
+  definitionsHeld = true,
 ): Record<string, unknown> {
   const attrs = isRecord(merged.attrs) ? { ...merged.attrs } : null;
   const storedAttrs = isRecord(storedBody.attrs) ? storedBody.attrs : {};
+  if (attrs && !definitionsHeld) {
+    for (const key of DOCUMENT_DEFINITION_ATTRS) delete attrs[key];
+  }
   if (attrs) {
     // The loaded whole's layout receipts are not the body's: the body keeps
     // the ones it has (an unedited body is then the stored body exactly).
@@ -1039,7 +1235,7 @@ interface DocumentPartReceipt {
   readonly revision: number;
 }
 
-export type DocumentPartsBlock = "order" | "empty-part" | "duplicate-block" | "unreadable" | "count-jump";
+export type DocumentPartsBlock = "order" | "empty-part" | "duplicate-block" | "unreadable" | "count-jump" | "room-unread";
 
 export interface DocumentPartsState {
   /** How many parts the page holds (1: an ordinary page). */
@@ -1203,6 +1399,9 @@ interface LivePartRoom {
   viewPlaces: Map<string, number> | null;
   /** When this member last changed each block of the part (by id). */
   mine: Map<string, number>;
+  /** Since when the room has read as holding no block at all while the part
+   * holds blocks: not a reading of the part (see roomRead), null otherwise. */
+  emptySince: number | null;
 }
 
 /** What a closing window holds of a document held as parts (closingParts). */
@@ -1636,6 +1835,17 @@ export function useDocumentPageParts(options: UseDocumentPagePartsOptions): Docu
   const openedMidImport = useRef(false);
   /** The page was read once for the whole read's document attributes. */
   const importAttrsRead = useRef(false);
+  /** The view holds the document's definitions (DOCUMENT_DEFINITION_ATTRS) as
+   * a reading of the whole document states them: taken from the body this
+   * reading opened (takeDefinitions), or brought by the body's room or the
+   * import's whole read. Until then a body save leaves them out. */
+  const definitionsTaken = useRef(false);
+  /** The parts marker the import restated once it read the whole file
+   * (`finish_word_import`: the body's and the document's block counts), read
+   * with the whole read's attributes, and the stored body it restates: the
+   * body's saves send it in place of the marker the view was opened with
+   * (restatedBodyMarker). */
+  const restatedMarker = useRef<{ readonly body: unknown; readonly marker: Record<string, unknown> } | null>(null);
   /** `bodyVersion` as of the body's baseline: a later part answered at a later
    * version says the body was written since (an import's whole read). */
   const openedVersion = useRef<number | null>(null);
@@ -1648,6 +1858,11 @@ export function useDocumentPageParts(options: UseDocumentPagePartsOptions): Docu
   const saveTries = useRef(0);
   /** Parts whose conflict could not be merged at once, said once each. */
   const conflictReported = useRef(new Set<number>());
+  const removalHeldReported = useRef(new Set<number>());
+  // Merges in a row of a part held back for left-out blocks / refused for
+  // leaving out blocks unnamed (flushSaves), by part.
+  const heldMerges = useRef(new Map<number, number>());
+  const undeclaredMerges = useRef(new Map<number, number>());
   const savingRef = useRef(false);
   /** A later part's blocks on their way to the server, one by one. */
   const sendingBlocks = useRef(new Map<number, readonly string[]>());
@@ -1847,6 +2062,45 @@ export function useDocumentPageParts(options: UseDocumentPagePartsOptions): Docu
     if (held.length !== drafted.length) return true;
     return held.some((block, index) => blockId(block) !== blockId(drafted[index]));
   }, []);
+  
+
+
+
+
+
+
+
+
+
+
+
+
+  const draftLeavesOutPartBlocks = useCallback((parts: readonly (readonly unknown[])[]): boolean => {
+    if (staleDraftLeftOutOff()) return false;
+    let drafted: Set<string> | null = null;
+    for (let index = 1; index < parts.length; index += 1) {
+      if (index === arrivingPart.current) continue;
+      const record = records.current.get(index);
+      if (!record?.savedBlocks) continue;
+      const here = new Set<string>();
+      for (const item of parts[index]) {
+        const id = blockId(item);
+        if (id) here.add(id);
+      }
+      for (const id of savedIdsOf(record.savedBlocks)) {
+        if (here.has(id) || owner.current.get(id) !== index || blockRemovedByEdit(pageId ?? "", id)) continue;
+        if (!drafted) {
+          drafted = new Set<string>();
+          for (const blocks of parts) for (const item of blocks) {
+            const other = blockId(item);
+            if (other) drafted.add(other);
+          }
+        }
+        if (!drafted.has(id)) return true;
+      }
+    }
+    return false;
+  }, [pageId]);
   const partsReadRight = useCallback((parts: readonly (readonly unknown[])[]): boolean => {
     if (blockedRef.current) return false;
     // Whatever the reader just did: no gesture holds a Word element twice.
@@ -1881,6 +2135,7 @@ export function useDocumentPageParts(options: UseDocumentPagePartsOptions): Docu
     resetToken.current = optionsRef.current.hydrationToken?.();
     closeRooms();
     bodyBaseline.current = null;
+    definitionsTaken.current = false;
     openedBody.current = null;
     openedAttrs.current = null;
     preparedBodyCount.current = null;
@@ -1895,6 +2150,7 @@ export function useDocumentPageParts(options: UseDocumentPagePartsOptions): Docu
     blockedRef.current = null;
     openedMidImport.current = false;
     importAttrsRead.current = false;
+    restatedMarker.current = null;
     openedVersion.current = null;
     prefetched.current.clear();
     readyAhead.current.clear();
@@ -1972,7 +2228,34 @@ export function useDocumentPageParts(options: UseDocumentPagePartsOptions): Docu
     setBaselineTaken((count) => count + 1);
     return true;
   }, []);
-  useEffect(() => { takeBodyBaseline(); }, [hydrated, hydration, takeBodyBaseline]);
+  /** The definitions the stored body states that the view does not hold yet
+   * go into the view now (the view's own reading leaves them at the schema's
+   * defaults until the body's room brings them); taken, the view holds them. */
+  const takeDefinitions = useCallback((): boolean => {
+    if (definitionsTaken.current) return true;
+    if (definitionsTakenOff() || !optionsRef.current.hydrated || !viewIsThisReading()) return false;
+    const stored = optionsRef.current.body;
+    const serialized = optionsRef.current.serialize() as { attrs?: unknown } | null;
+    if (!isRecord(serialized)) return false;
+    const take = definitionsToTake(isRecord(serialized.attrs) ? serialized.attrs : null, isRecord(stored) && isRecord(stored.attrs) ? stored.attrs : null);
+    if (Object.keys(take).length > 0) {
+      const apply = optionsRef.current.partRooms?.applyAttrs;
+      if (!apply) return false;
+      apply(take);
+      // Taken from the stored body, they are no edit of it: the body as
+      // opened holds them (a body nobody edited is still not saved).
+      const baseline = bodyBaseline.current;
+      if (baseline && isRecord(serialized.attrs)) {
+        bodyBaseline.current = { ...baseline, attrs: withoutLayoutAttrs({ ...serialized.attrs, ...take }) };
+      }
+      if (openedAttrs.current) openedAttrs.current = { ...openedAttrs.current, ...take };
+      traceDocsHandoverPart({ step: "definitions-taken", keys: Object.keys(take) });
+    }
+    definitionsTaken.current = true;
+    return true;
+  }, [viewIsThisReading]);
+
+  useEffect(() => { if (takeBodyBaseline()) takeDefinitions(); }, [hydrated, hydration, takeBodyBaseline, takeDefinitions]);
 
   // A part's edit not yet saved is kept (and, once saved, let go) as the
   // page body's unsaved draft is: see DocumentPartRecovery.
@@ -1989,7 +2272,7 @@ export function useDocumentPageParts(options: UseDocumentPagePartsOptions): Docu
   /** A part another save moved on: the server's blocks, this editor's and
    * the ones both last agreed on merged (`mergeCanonicalBlocks`, a block both
    * changed kept twice), shown in the editor and queued on the new revision. */
-  const mergeConflictedPart = useCallback(async (index: number, record: PartRecord): Promise<"merged" | "later"> => {
+  const mergeConflictedPart = useCallback(async (index: number, record: PartRecord, keep?: ReadonlySet<string>): Promise<"merged" | "later"> => {
     const current = optionsRef.current;
     if (!pageId || !current.editorFormOf || !current.mergePartIntoView) return "later";
     try {
@@ -2006,10 +2289,13 @@ export function useDocumentPageParts(options: UseDocumentPagePartsOptions): Docu
       const serialized = current.serialize();
       const split = serialized ? splitDocumentParts(serialized, owner.current, loadedRef.current) : null;
       if (!remote || !split?.ok) return "later";
-      const local = split.parts[index] as MergeBlock[];
+      const viewLocal = split.parts[index] as MergeBlock[];
       const base = (record.savedBlocks
         ? record.savedBlocks.map((json) => JSON.parse(json))
         : record.saved ? JSON.parse(record.saved) : record.recoveredBase ?? []) as MergeBlock[];
+      // A part held back for blocks the view left out (flushSaves): those
+      // blocks are read as unchanged, so the stored ones stand.
+      const local = (keep?.size ? withLeftOutBlocks(viewLocal, base, keep) : viewLocal) as MergeBlock[];
       const merged = mergeCanonicalBlocks(base, local, remote as MergeBlock[], { typedIntoBoth: true, mergeText: true });
       if (docsTraceOn()) traceDocsHandoverPart({ step: "part-conflict-shape", index, base: base.length, local: local.length,
         remote: remote.length, merged: merged.blocks.length, localInRemote: sharedIds(local, remote), localInBase: sharedIds(local, base),
@@ -2021,7 +2307,7 @@ export function useDocumentPageParts(options: UseDocumentPagePartsOptions): Docu
       }
       // A view the merge cannot be written into exactly (a block cut across pages
       // being laid out): this view's edit stays kept, the part is merged again later.
-      if (merged.changedLocal && !current.mergePartIntoView(local, merged.blocks)) return "later";
+      if (merged.changedLocal && !current.mergePartIntoView(viewLocal, merged.blocks)) return "later";
       partCounts.current.delete(index);
       for (const item of merged.blocks) {
         const id = blockId(item);
@@ -2082,6 +2368,51 @@ export function useDocumentPageParts(options: UseDocumentPagePartsOptions): Docu
           refuseJump(index, record.baseCount, blocks.length, "save-repeated-anchors");
           return;
         }
+        // A block the part holds as stored and this save leaves out must have
+        // gone somewhere: moved to another part of the view, or taken out by
+        // an edit (document-part-removals). Otherwise the view does not hold
+        // it (not come in, unloaded, mis-owned) and the save would delete it:
+        // this save is not sent, the stored part stands, and the part is
+        
+        
+        // section break alone, under a long hold of the main thread).
+        // `window.__docsPartRemovalGuardOff = true`: sent as before.
+        const removedIds = partSaveRemovedIds(record, sentBlocks, blocks);
+        if (removedIds.length && !partRemovalGuardOff()) {
+          const unaccounted = removedIds.filter((id) => {
+            const now = owner.current.get(id);
+            return !(now !== undefined && now !== index) && !blockRemovedByEdit(pageId ?? "", id);
+          });
+          if (unaccounted.length) {
+            traceDocsHandoverPart({ step: "part-removal-held", index, removed: removedIds.length, unaccounted: unaccounted.slice(0, 20) });
+            if (!removalHeldReported.current.has(index)) {
+              removalHeldReported.current.add(index);
+              reportClientError(Object.assign(new Error(`part ${index} save held: ${unaccounted.length} block(s) left out with no edit taking them out`), { name: "DocumentPartRemovalHeld" }));
+            }
+            // Read the part as stored and merge the author's changes into it,
+            // the left-out blocks standing as stored; the merge is saved next.
+            // Not readable now: the edit is kept and tried again shortly. A
+            // run of merges that keeps coming back held stops for a while.
+            const tries = heldMerges.current.get(index) ?? 0;
+            const outcome = tries < PART_HELD_MERGE_TRIES ? await mergeConflictedPart(index, record, new Set(unaccounted)) : "later";
+            if (generation.current !== started) return;
+            heldMerges.current.set(index, tries + 1);
+            if (outcome === "merged") continue;
+            if (!pending.current.has(index)) {
+              pending.current.set(index, json);
+              if (sentBlocks) pendingBlocks.current.set(index, sentBlocks);
+            }
+            keepPartEdit(index, false);
+            publish({ retrying: true });
+            saveTries.current += 1;
+            if (tries >= PART_HELD_MERGE_TRIES) heldMerges.current.set(index, 0);
+            saveTimer.current = setTimeout(() => {
+              saveTimer.current = null;
+              void flushSaves();
+            }, partSaveRetryDelay(saveTries.current));
+            return;
+          }
+        }
         if (sentBlocks) {
           writeDocumentPartRecovery(pageId, index, documentPartRecovery(
             record.savedBlocks, record.baseCount, sentBlocks, record.revision, true,
@@ -2098,10 +2429,13 @@ export function useDocumentPageParts(options: UseDocumentPagePartsOptions): Docu
               content_json: { type: "doc", content: optionsRef.current.storedForm?.(blocks) ?? blocks },
               expected_revision: record.revision,
               ...(declared ? { large_removal: true } : {}),
+              ...(removedIds.length ? { deleted_block_ids: removedIds } : {}),
             },
           );
           sendingBlocks.current.delete(index);
           if (generation.current !== started) return;
+          heldMerges.current.delete(index);
+          undeclaredMerges.current.delete(index);
           record.revision = receipt.revision;
           record.saved = json;
           record.savedBlocks = sentBlocks;
@@ -2131,13 +2465,26 @@ export function useDocumentPageParts(options: UseDocumentPagePartsOptions): Docu
             refuseJump(index, record.baseCount, blocks.length, "server-blocks-in-other-part");
             return;
           }
-          if (!heldElsewhere && error instanceof ApiRequestError && error.status === 409) {
+          // The server found the save leaving out a large block it did not name
+          // (document_part_undeclared_removal): read the stored part again and
+          // merge, as a conflict is, never dropping the block.
+          let undeclared = error instanceof ApiRequestError && error.code === "document_part_undeclared_removal";
+          if (undeclared) {
+            // At most a few merges in a row for this refusal, each against the
+            // part as stored then; past them the edit is kept and tried later.
+            const tries = (undeclaredMerges.current.get(index) ?? 0) + 1;
+            undeclaredMerges.current.set(index, tries);
+            // Past them, until a save of the part goes through, each try waits
+            // longer (partSaveRetryDelay) and merges no more.
+            if (tries > PART_HELD_MERGE_TRIES) undeclared = false;
+          }
+          if (!heldElsewhere && error instanceof ApiRequestError && (error.status === 409 || undeclared)) {
             // The part was saved elsewhere (another tab, another member):
             // both sides are kept, merged block by block, and saved again
             
             if (await mergeConflictedPart(index, record) === "merged") {
               if (generation.current !== started) return;
-              saveTries.current = 0;
+              if (!undeclared) saveTries.current = 0;
               continue;
             }
             if (generation.current !== started) return;
@@ -2239,7 +2586,9 @@ export function useDocumentPageParts(options: UseDocumentPagePartsOptions): Docu
     /** One part as the view now holds it, to its room (and, the body, its attrs). */
     const publishPart = (index: number, blocks: readonly unknown[], attrs: Record<string, unknown> | undefined): boolean => {
       const live = rooms.current.get(index);
-      if (!live?.room.accepting || !live.inView) return true;
+      // A room read as holding nothing of a part that holds blocks is not
+      // written into until it reads as the part (roomRead).
+      if (!live?.room.accepting || !live.inView || live.emptySince !== null) return true;
       if (index > 0 && handAt.current === null && records.current.get(index)?.saved) return true;
       const each = blocks.map(jsonOfBlock);
       const json = `[${each.join(",")}]`;
@@ -2393,6 +2742,7 @@ export function useDocumentPageParts(options: UseDocumentPagePartsOptions): Docu
   /** A room read (first, or afresh after the server seeded it again): what it
    * says, what the view holds and the two's last agreement are merged, the
    * view shows the result and the room is told what it did not know. */
+  const roomReadRef = useRef<((live: LivePartRoom) => void) | null>(null);
   const roomRead = useCallback((live: LivePartRoom) => {
     const current = optionsRef.current;
     const view = current.partRooms;
@@ -2409,6 +2759,50 @@ export function useDocumentPageParts(options: UseDocumentPagePartsOptions): Docu
     if (!shownBlocks || !remote) {
       block("unreadable");
       return;
+    }
+    // A room that holds no block at all is no reading of a part that holds
+    // blocks: every part holds at least one block (fillEmptyParts; a member
+    // who deletes all of a part's blocks leaves it a block taken from a
+    // neighbour, or an empty paragraph), so an empty room is one not read
+    // yet -- seeded while the stored part was empty, or read in a gap of its
+    // seeding. Merged, it read as a member's deletion of the whole part: the
+    
+    
+    // the view, the view stopped and the key typed then never stored). Not
+    // merged, published or saved: its next frames or its seeding again are
+    // waited for, PART_ROOM_EMPTY_READ_WAIT_MS at most, then the view stops
+    // and offers to be opened again (what was typed in the part meanwhile is
+    // kept for that opening). A part whose own blocks are none (stored empty)
+    // reads its empty room as any room: a part stored with no block (its
+    // record's baseCount 0; the view gives it a block of its own, so its base
+    // is not empty) is read as before. Switch: partRoomEmptyReadGuardOff.
+    const storedBlocks = live.index > 0 ? records.current.get(live.index)?.baseCount ?? live.base.length : live.base.length;
+    if (live.base.length > 0 && storedBlocks > 0 && live.room.blocks().length === 0 && !partRoomEmptyReadGuardOff()) {
+      if (live.emptySince === null) {
+        live.emptySince = Date.now();
+        traceDocsHandoverPart({ step: "pr-read-empty-room", index: live.index, base: live.base.length });
+        const started = generation.current;
+        const look = () => {
+          if (generation.current !== started || rooms.current.get(live.index) !== live || live.emptySince === null ||
+              blockedRef.current) return;
+          if (live.room.blocks().length > 0) {
+            roomReadRef.current?.(live);
+            return;
+          }
+          if (Date.now() - live.emptySince >= PART_ROOM_EMPTY_READ_WAIT_MS) {
+            traceDocsHandoverPart({ step: "pr-read-empty-room-gave-up", index: live.index });
+            block("room-unread");
+            return;
+          }
+          setTimeout(look, 500);
+        };
+        setTimeout(look, 500);
+      }
+      return;
+    }
+    if (live.emptySince !== null) {
+      traceDocsHandoverPart({ step: "pr-read-empty-room-read", index: live.index, waited: Date.now() - live.emptySince });
+      live.emptySince = null;
     }
     // The view's own blocks (what it shows), and as read against the room.
     const shown = shownBlocks as MergeBlock[];
@@ -2435,7 +2829,34 @@ export function useDocumentPageParts(options: UseDocumentPagePartsOptions): Docu
       noteRoomsState();
       return;
     }
-    const local = withStoredIdsForEmptyBlocks(live.base as MergeBlock[], shown);
+    // The room holds the part as the store wrote it anew, its blocks under ids
+    // the view does not hold (a whole-page save): the view's blocks take the
+    // room's ids and are merged against the room's part, so a key typed into
+    // the part meanwhile stays and goes into the room (partReIdedAs).
+    // Only a room the server seeded again from the store, and only to ids the
+    // view holds nowhere: a first reading under other ids, or one whose ids
+    // stand elsewhere in the view, is a part stored twice (R482-D04 LIVE) and
+    // stops the view as before.
+    const viewIds = (): ReadonlySet<string> | null => {
+      const held = current.viewBlockIds?.();
+      if (held) return held;
+      const doc = view.viewDoc() as { forEach?: unknown } | null;
+      return doc && typeof doc.forEach === "function" ? viewBlockIdsOf(doc as ProseMirrorNode) : null;
+    };
+    // Read against the part as the view was read (no edit since) or as it
+    // shows it now (the store holds the view as a whole-page save wrote it,
+    // the part's edits in it).
+    const reIded = !partRoomRealignOff() && live.room.seededAgainPending()
+      ? partReIdedAs(live.base, remote) ?? partReIdedAs(shown, remote) : null;
+    const held = reIded ? viewIds() : null;
+    const renamed = reIded && held && ![...reIded.values()].some((id) => held.has(id)) ? reIded : null;
+    if (renamed) {
+      traceDocsHandoverPart({ step: "pr-read-realigned", index: live.index, renamed: renamed.size });
+      live.base = remote;
+    }
+    const local = renamed
+      ? withRenamedBlockIds(withStoredIdsForEmptyBlocks(live.base as MergeBlock[], shown), renamed)
+      : withStoredIdsForEmptyBlocks(live.base as MergeBlock[], shown);
     // The room and the view must be two readings of one part: a room holding
     // none of the blocks the view shows of it (the part as loaded does), with
     // blocks the view changed, is not merged -- merged, each changed block went
@@ -2513,6 +2934,7 @@ export function useDocumentPageParts(options: UseDocumentPagePartsOptions): Docu
       }
       view.applyAttrs?.(live.room.attrs());
       live.viewAttrs = null;
+      takeDefinitions();
     }
     // What the room holds beyond the stored part, left by a member who went
     // before their save: it is saved now, as anything of this member's is.
@@ -2537,7 +2959,9 @@ export function useDocumentPageParts(options: UseDocumentPagePartsOptions): Docu
     // stored; s7c2-1 likewise).
     if (viewChanged) roomsInStepWith.current = null;
     noteRoomsState();
-  }, [block, noteRoomsState, refuseJump]);
+  }, [block, noteRoomsState, refuseJump, takeDefinitions]);
+  // (A room read empty looks again at itself after a moment: roomRead, by reference.)
+  useEffect(() => { roomReadRef.current = roomRead; }, [roomRead]);
 
   const startRoom = useCallback((index: number, partKey: string, base: readonly unknown[], inView = true): LivePartRoom | null => {
     const current = optionsRef.current;
@@ -2559,6 +2983,7 @@ export function useDocumentPageParts(options: UseDocumentPagePartsOptions): Docu
       viewBlocks: null,
       viewPlaces: null,
       mine: new Map(),
+      emptySince: null,
       room: new WordPartRoom({
         pageId,
         partKey,
@@ -2745,12 +3170,14 @@ export function useDocumentPageParts(options: UseDocumentPagePartsOptions): Docu
       return undefined;
     }
     const split = splitDocumentParts(content, owner.current, loadedRef.current);
-    if (split.ok && !blockedRef.current && partsJumped(split.parts) && draftIsNotTheView(content)) {
+    if (split.ok && !blockedRef.current && (partsJumped(split.parts) || draftLeavesOutPartBlocks(split.parts)) &&
+        draftIsNotTheView(content)) {
       // A draft serialized before this reading (the page read again under it,
       // its save made a moment later) is not the view: split against this
       
-      // a body of 389 blocks drafted as 1827, the view itself 389). Not yet:
-      // the page drafts the view again.
+      // a body of 389 blocks drafted as 1827, the view itself 389), or one
+      // made before a part's last blocks came in (draftLeavesOutPartBlocks).
+      // Not yet: the page drafts the view again.
       traceDocsHandoverPart({ step: "prepare-stale-draft" });
       return undefined;
     }
@@ -2806,6 +3233,18 @@ export function useDocumentPageParts(options: UseDocumentPagePartsOptions): Docu
       // to holds nothing yet: the edit waits as any unsaved edit does, kept for a
       // reload, until that room reads it or turns out not to be had. A word
       // typed with the room out of reach was in no save and no kept edit.
+      // A part whose room read as holding nothing of it (roomRead) is not
+      // saved; what the view holds of it, if not as saved, is kept for the
+      // recovery should the view stop (block).
+      if (index > 0 && rooms.current.get(index)?.emptySince != null) {
+        const unread = records.current.get(index);
+        if (unread) {
+          const each = blocks.map((item) => JSON.stringify(item));
+          if (`[${each.join(",")}]` !== unread.saved) pendingBlocks.current.set(index, each);
+          else pendingBlocks.current.delete(index);
+        }
+        return;
+      }
       if (index === 0 || (optionsRef.current.partRooms && rooms.current.get(index)?.room.accepting)) return;
       const record = records.current.get(index);
       if (!record) return;
@@ -2838,15 +3277,36 @@ export function useDocumentPageParts(options: UseDocumentPagePartsOptions): Docu
       }
     });
     if (changed) scheduleSaves();
-    if (roomHolds(0)) return null;
+    // The body's room read as holding nothing of a body that holds blocks
+    // (roomRead): the body is "not yet", never saved from here meanwhile.
+    if (rooms.current.get(0)?.emptySince != null) {
+      traceDocsHandoverPart({ step: "prepare-body-room-empty" });
+      return undefined;
+    }
+    if (roomHolds(0)) {
+      // The body's room holds the body only once it has been read (it takes
+      // input). One still being connected to holds nothing yet: the body is
+      // "not yet" -- the page asks again a moment later, and once the wait for
+      // the room is over (or the room gave up) the body goes in the page's own
+      // save. Said "held" then, the draft was dropped with nothing to ask it
+      // again: a key typed while the body's room could not be reached (its
+      // socket no hello, its HTTP read 503 under load) was in no save at all
+      
+      // save, the key never stored). Switch: bodyRoomWaitSaysHeld.
+      if (rooms.current.get(0)?.room.accepting || bodyRoomWaitSaysHeld()) return null;
+      traceDocsHandoverPart({ step: "prepare-body-room-not-read" });
+      return undefined;
+    }
     // A body nobody edited since it was opened or last prepared (the draft a
     // part's load or a later part's edit made) is that same body again:
     // nothing new of it is saved.
     const baseline = bodyBaseline.current;
     const blocksJson = JSON.stringify(split.parts[0]);
     const attrsJson = withoutLayoutAttrs(content.attrs);
+    const restated = restatedMarker.current;
+    const restates = restated !== null && restated.body === stored;
     if (baseline && baseline.blocks === blocksJson && baseline.attrs === attrsJson) {
-      return baseline.prepared ?? unchangedBody();
+      return baseline.prepared && restates ? { ...baseline.prepared, oversizedImport: restated.marker } : baseline.prepared ?? unchangedBody();
     }
     // Most of the body gone at once with nobody having asked is no edit of
     
@@ -2861,11 +3321,14 @@ export function useDocumentPageParts(options: UseDocumentPagePartsOptions): Docu
       refuseJump(0, storedBlocks.length, split.parts[0].length, "body");
       return unchangedBody();
     }
-    const prepared = bodyContentForSave(content, stored, optionsRef.current.storedForm?.(split.parts[0]) ?? split.parts[0]);
+    const storedNow = restates ? { ...stored, oversizedImport: restated.marker } : stored;
+    const prepared = bodyContentForSave(content, storedNow, optionsRef.current.storedForm?.(split.parts[0]) ?? split.parts[0],
+      definitionsTaken.current || definitionsTakenOff());
+    if (!definitionsTaken.current && !definitionsTakenOff()) traceDocsHandoverPart({ step: "definitions-left-out" });
     bodyBaseline.current = { blocks: blocksJson, attrs: attrsJson, prepared };
     preparedBodyCount.current = split.parts[0].length;
     return prepared;
-  }, [block, bulkGestureLately, draftIsNotTheView, keepPartEdit, pageId, partsJumped, partsReadRight, publishViewToRooms, refuseJump, roomHolds, scheduleSaves, takeBodyBaseline, viewIsThisReading]);
+  }, [block, bulkGestureLately, draftIsNotTheView, draftLeavesOutPartBlocks, keepPartEdit, pageId, partsJumped, partsReadRight, publishViewToRooms, refuseJump, roomHolds, scheduleSaves, takeBodyBaseline, viewIsThisReading]);
   /** Whether this reading's reader did something that cuts many blocks at
    * once (a part's PUT says `large_removal` on the same ground). */
   const bodyCutSaidMeant = useCallback(() => lastBulkGestureAt.current !== null, []);
@@ -2906,9 +3369,16 @@ export function useDocumentPageParts(options: UseDocumentPagePartsOptions): Docu
         (record.saved !== "" && samePartAsSaved(blocks, each, record.saved, record.savedBlocks));
       if (unchanged && !sending) return;
       const parse = (list: readonly string[]) => list.map((json) => JSON.parse(json) as unknown);
+      // Blocks the view left out with no edit taking them out stand as stored
+      // (see flushSaves): the closing edit carries only what the author changed.
+      const leftOut = partRemovalGuardOff() ? [] : partSaveRemovedIds(record, each, blocks).filter((id) => {
+        const now = owner.current.get(id);
+        return !(now !== undefined && now !== index) && !blockRemovedByEdit(current.pageId ?? "", id);
+      });
+      const savedBlocks = leftOut.length ? (record.savedBlocks ? parse(record.savedBlocks) : record.saved ? (JSON.parse(record.saved) as unknown[]) : []) : null;
       parts.push({
         index,
-        current: blocks,
+        current: leftOut.length && savedBlocks ? withLeftOutBlocks(blocks, savedBlocks, new Set(leftOut)) : blocks,
         saved: record.savedBlocks ? parse(record.savedBlocks) : record.saved ? (JSON.parse(record.saved) as unknown[]) : null,
         sending: sending ? parse(sending) : null,
         sendingRevision: sending ? record.revision : null,
@@ -3010,19 +3480,43 @@ export function useDocumentPageParts(options: UseDocumentPagePartsOptions): Docu
   // the stored one; the blocks are not touched (the author's, and the server
   // keeps them on the whole read's attributes: carry_word_import_fields).
   // `window.__docsImportAttrsNotRead = true`: not read (old).
+  // The same reading takes the parts marker the import restated with them
+  
+  // was opened with, the whole read having restated its block counts, and the
+  // server refused every save of the body as an edit of a read-only preview).
+  // `window.__docsRestatedMarkerNotTaken = true`: not taken (old).
   const readImportedAttrs = useCallback(async () => {
     const started = generation.current;
     const view = optionsRef.current.partRooms;
-    if (!pageId || !view?.applyAttrs || rooms.current.get(0)?.room.accepting) return;
-    if (typeof window !== "undefined" && (window as Window & { __docsImportAttrsNotRead?: boolean }).__docsImportAttrsNotRead === true) return;
+    const roomHolds = () => Boolean(rooms.current.get(0)?.room.accepting);
+    // A body its room holds is saved by the room, under the stored marker.
+    if (!pageId || roomHolds()) return;
+    const takesMarker = typeof window === "undefined" ||
+      (window as Window & { __docsRestatedMarkerNotTaken?: boolean }).__docsRestatedMarkerNotTaken !== true;
+    const readsAttrs = Boolean(view?.applyAttrs) &&
+      (typeof window === "undefined" || (window as Window & { __docsImportAttrsNotRead?: boolean }).__docsImportAttrsNotRead !== true);
+    if (!readsAttrs && !takesMarker) return;
+    const heldBody = optionsRef.current.body;
     let page: { content_json?: unknown } | null = null;
     try {
       page = await apiGet<{ content_json?: unknown }>(`/api/v1/pages/${encodeURIComponent(pageId)}`, { cache: "no-store" });
     } catch {
       return;
     }
+    if (takesMarker && heldBody === optionsRef.current.body) {
+      const fresh = isRecord(page?.content_json) ? page.content_json.oversizedImport : undefined;
+      const held = isRecord(heldBody) ? heldBody.oversizedImport : undefined;
+      // Only a restatement of the same parts: anything else is a page read
+      // again, and is the page's own to install.
+      if (isRecord(fresh) && isRecord(held) && sameJsonData(fresh.parts, held.parts) &&
+          fresh.sourceKind === held.sourceKind && !sameJsonData(fresh, held)) {
+        restatedMarker.current = { body: heldBody, marker: fresh };
+        traceDocsHandoverPart({ step: "import-marker-restated", blockCount: fresh.blockCount ?? null, blocksShown: fresh.blocksShown ?? null });
+      }
+    }
+    if (!readsAttrs || !view?.applyAttrs) return;
     // Read since by the body's room (it applied the room's), or another reading now.
-    if (generation.current !== started || !viewIsThisReading() || rooms.current.get(0)?.room.accepting) return;
+    if (generation.current !== started || !viewIsThisReading() || roomHolds()) return;
     const stored = isRecord(page?.content_json) && isRecord(page.content_json.attrs) ? page.content_json.attrs : null;
     const opened = openedAttrs.current;
     const serialized = optionsRef.current.serialize() as { attrs?: unknown } | null;
@@ -3035,7 +3529,8 @@ export function useDocumentPageParts(options: UseDocumentPagePartsOptions): Docu
     }
     traceDocsHandoverPart({ step: "import-attrs-read", keys: Object.keys(take).slice(0, 20) });
     if (Object.keys(take).length > 0) view.applyAttrs(take);
-  }, [pageId, viewIsThisReading]);
+    takeDefinitions();
+  }, [pageId, takeDefinitions, viewIsThisReading]);
   const loadNext = useCallback(async () => {
     const current = optionsRef.current;
     // A view read again that this hook has yet to hear of (a render later) holds

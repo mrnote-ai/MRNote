@@ -13,6 +13,17 @@ export interface PageContentVersion {
   /** Consume a catalogue update in this mounted editor, retaining history.
    * Ownership of a refresh is not a saved acknowledgement. */
   refresh?: (minimumVersion: number) => void;
+  
+
+
+
+
+
+
+
+
+
+  floorVersion?: number;
 }
 
 export type PageContentVersionReader = () => PageContentVersion | null;
@@ -45,13 +56,17 @@ export function hasObservedPageContentVersion(
     readers.size === 0
   )
     return false;
-  for (const read of readers) {
-    const current = read();
+  const current = [...readers].map((read) => read());
+  if (current.some((value) =>
+    value?.pageId === pageId &&
+    Number.isSafeInteger(value.floorVersion) &&
+    (value.floorVersion as number) >= incomingVersion)) return true;
+  for (const value of current) {
     if (
-      !current ||
-      current.pageId !== pageId ||
-      !Number.isSafeInteger(current.contentVersion) ||
-      current.contentVersion < incomingVersion
+      !value ||
+      value.pageId !== pageId ||
+      !Number.isSafeInteger(value.contentVersion) ||
+      value.contentVersion < incomingVersion
     )
       return false;
   }

@@ -36,6 +36,9 @@ type RunLook = {
   underline?: string | null;
   /** The style's Superscript / Subscript (`w:vertAlign`); null for the baseline. */
   vertAlign?: "superscript" | "subscript" | null;
+  /** The style's Small Caps / All Caps (`w:smallCaps`, `w:caps`); null when it states none. */
+  smallCaps?: boolean | null;
+  caps?: boolean | null;
 };
 
 const record = (value: unknown): Record<string, unknown> | null =>
@@ -92,6 +95,8 @@ export function paragraphStyleRunLook(docAttrs: Record<string, unknown>, styleId
     if (typeof color === "string" && /^[0-9a-f]{6}$/i.test(color)) look.color = `#${color.toLowerCase()}`;
     if (rPr.bold === true || rPr.bold === false) look.bold = rPr.bold;
     if (rPr.italic === true || rPr.italic === false) look.italic = rPr.italic;
+    if (rPr.smallCaps === true || rPr.smallCaps === false) look.smallCaps = rPr.smallCaps;
+    if (rPr.caps === true || rPr.caps === false) look.caps = rPr.caps;
     // Word's `wave` is the editor's `wavy` (underlineStyles.ts).
     if (typeof rPr.underline === "string") {
       look.underline = rPr.underline === "none" ? null : rPr.underline === "wave" ? "wavy" : rPr.underline;

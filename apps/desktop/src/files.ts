@@ -132,8 +132,12 @@ export interface OpenedFile {
   /** MR Note Classic: what the page sends in place of the bytes, for its
    * API to read the file where it is (classic/local-files.ts). */
   readonly localToken?: string;
-  /** MR Note Classic: the page this file became, the file unchanged since. */
+  /** MR Note Classic, and a document opened from Locations: the page this
+   * file became, the file unchanged since. */
   readonly existingPage?: { readonly pageId: string; readonly notebookId: string };
+  /** A document opened from Locations (./locations-ipc.ts): the token the
+   * page it becomes is linked to it by, so Save writes back to it. */
+  readonly originalToken?: string;
 }
 
 /**

@@ -23,7 +23,7 @@ import { HANGUL_EM_PREFIX, hangulEmFamilyOf, sheetHangulEmFamily, stackPrimaryFa
 import powerPointTable from "./powerpoint-substitutes.json";
 import { notedFontFaces, noteFamilyRegistration, noteFontFaceSource, type DeclaredFontFace } from "../font-face-declarations";
 import { loadOfficeDataParts, officeDataObtainable, officeDataPartKnown, officeDataPartsRetryDelay } from "../office-data/store";
-import { parseUnicodeRange } from "../text-engine/face-index";
+import { parseUnicodeRange, stylesheetFontFaceRules } from "../text-engine/face-index";
 import { officeFamilyHasNoBold } from "./faux-bold";
 
 export type OfficeFontMetric = "exact" | "cloned" | "near" | "style" | "fallback" | "none";
@@ -894,19 +894,18 @@ export function ensureOfficeRangedAliasFamily(
   if (done.has(alias)) return;
   const wanted = families.map(normalize);
   const rules: { family: number; weight: number; italic: 0 | 1; src: string; range: string }[] = [];
+  // The sheets' faces as read once for every reader (`stylesheetFontFaceRules`):
+  // reading the document's rules again here was 19 ms of a deck's first
+  
   for (const sheet of Array.from(doc.styleSheets)) {
-    let list: CSSRuleList;
-    try {
-      list = sheet.cssRules;
-    } catch {
-      continue; // another origin's sheet
-    }
-    for (const rule of Array.from(list)) {
-      if (!(typeof CSSFontFaceRule !== "undefined" && rule instanceof CSSFontFaceRule)) continue;
-      const family = wanted.indexOf(normalize(rule.style.getPropertyValue("font-family")));
-      const src = rule.style.getPropertyValue("src");
+    const list = stylesheetFontFaceRules(sheet);
+    if (!list) continue; // another origin's sheet
+    for (const rule of list) {
+      if (!rule.topLevel) continue;
+      const family = wanted.indexOf(normalize(rule.family));
+      const src = rule.src;
       if (family < 0 || !src) continue;
-      const own = parseUnicodeRange(rule.style.getPropertyValue("unicode-range")) ?? [[0, 0x10ffff]];
+      const own = parseUnicodeRange(rule.unicodeRange) ?? [[0, 0x10ffff]];
       const kept: string[] = [];
       for (const [a, b] of own) {
         for (const [c, d] of ranges) {
@@ -915,8 +914,8 @@ export function ensureOfficeRangedAliasFamily(
         }
       }
       if (!kept.length) continue;
-      const weight = rule.style.getPropertyValue("font-weight").trim() === "bold" ? 700 : Number.parseInt(rule.style.getPropertyValue("font-weight"), 10) || 400;
-      const italic = /italic|oblique/.test(rule.style.getPropertyValue("font-style")) ? 1 : 0;
+      const weight = rule.weight.trim() === "bold" ? 700 : Number.parseInt(rule.weight, 10) || 400;
+      const italic = /italic|oblique/.test(rule.style) ? 1 : 0;
       rules.push({ family, weight, italic, src, range: kept.join(", ") });
     }
   }
@@ -1010,22 +1009,17 @@ function staticFaceRules(
   const wanted = normalize(family);
   const out: { weight: number; italic: 0 | 1; ranges: readonly (readonly [number, number])[] | null; urls: string[]; locals: string[] }[] = [];
   for (const sheet of Array.from(doc.styleSheets ?? [])) {
-    let list: CSSRuleList;
-    try {
-      list = sheet.cssRules;
-    } catch {
-      continue; // another origin's sheet
-    }
-    for (const rule of Array.from(list)) {
-      if (!(typeof CSSFontFaceRule !== "undefined" && rule instanceof CSSFontFaceRule)) continue;
-      if (normalize(rule.style.getPropertyValue("font-family")) !== wanted) continue;
-      const src = rule.style.getPropertyValue("src");
+    const list = stylesheetFontFaceRules(sheet);
+    if (!list) continue; // another origin's sheet
+    for (const rule of list) {
+      if (!rule.topLevel || normalize(rule.family) !== wanted) continue;
+      const src = rule.src;
       const parts = src.match(/(?:local|url)\([^)]*\)(?:\s*format\([^)]*\))?/g) ?? [];
-      const weight = rule.style.getPropertyValue("font-weight").trim() === "bold" ? 700 : Number.parseInt(rule.style.getPropertyValue("font-weight"), 10) || 400;
+      const weight = rule.weight.trim() === "bold" ? 700 : Number.parseInt(rule.weight, 10) || 400;
       out.push({
         weight,
-        italic: /italic|oblique/.test(rule.style.getPropertyValue("font-style")) ? 1 : 0,
-        ranges: parseUnicodeRange(rule.style.getPropertyValue("unicode-range")),
+        italic: /italic|oblique/.test(rule.style) ? 1 : 0,
+        ranges: parseUnicodeRange(rule.unicodeRange),
         urls: parts.filter((part) => part.startsWith("url(")),
         locals: parts.filter((part) => part.startsWith("local(")),
       });

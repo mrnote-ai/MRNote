@@ -35,6 +35,7 @@ import * as Y from "yjs";
 import type { CollabSession } from "./collab-provider";
 import { installBranchSafeHistory } from "./branch-safe-undo";
 import { isLocalUsersOtherConnection, sanitizeCollabUser } from "./collab-state";
+import { registerDocAwareness } from "./doc-awareness";
 import { cachedSelfCollabIdentity } from "./self-identity";
 import { PagedDocumentBridge, PAGED_CANONICAL_REMOTE_META, type PagedDocumentBridgeIssue } from "./paged-document-bridge";
 import { MAX_DRAWN_CARETS, publishPeerCarets, type PeerCaret } from "./peer-caret-overlay";
@@ -459,6 +460,8 @@ export function buildCollabExtensions(
 ): AnyExtension[] {
   if (!options?.session?.ydoc) return [];
   const { session, user, field } = options;
+  // Plugins that hold only the document reach the members' presence through it.
+  registerDocAwareness(session.ydoc, session.awareness);
   // Configure the caret with the RESOLVED profile whenever it is already
   // known. This matters because CollaborationCaret re-stamps its CONFIGURED
   // user into awareness on every plugin-view init (every editor rebuild), so

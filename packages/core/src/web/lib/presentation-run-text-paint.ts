@@ -34,7 +34,13 @@ import {
   officeTextPaintWithFontColor,
   type OfficeTextPaint,
 } from "./office-text-paint";
+import type { OfficeTextPaintStated } from "./office-text-paint-stated";
+import { officeTextPaintStatedIsAuthentic, officeTextPaintStatement } from "./office-text-3d";
+import type { SlideMaster } from "./presentation-master";
 import { shapeTextPaintPatch } from "./presentation-shape-buttons";
+import { resolvePresentationTextStyle } from "./presentation-text-style-resolve";
+import type { DeckTheme } from "./presentation-theme";
+import { presentationBlockWithTextPaint } from "./presentation-wordart-buttons";
 import {
   formatTextBlockRunSelection,
   normalizeParagraphsWithRuns,
@@ -269,6 +275,11 @@ export function presentationBlockWithTextPaintIn(
             textOutlineMiterLimit: undefined, textOutlineCap: undefined, textOutlineDash: undefined,
           }
           : {}),
+        // A paint stated without a fill leaves the words their inherited
+        // colour (`stated.inheritedFill`): the colour stays their level's.
+        ...(paint?.stated && !paint.stated.fill && paint.stated.inheritedFill !== undefined && style?.inheritedKeys?.includes("color")
+          ? { inheritedKeys: style.inheritedKeys }
+          : {}),
       };
     },
   );
@@ -427,4 +438,178 @@ export function presentationObjectBlocksWithFontColor(
     return recolored;
   });
   return painted ? next : written;
+}
+
+// --- A WordArt pick on a box's words: the ribbon, the Format Shape pane and the
+// `presentation.shape.text_*` commands share this, so the paths cannot drift.
+
+/** Text Effects kinds that are the text body's (`a:bodyPr`), not a run's. */
+export const PRESENTATION_TEXT_BODY_EFFECTS: ReadonlySet<string> = new Set(["bevel", "rotation3d", "format3d"]);
+
+/**
+ * The colour a text box's words inherit when neither they nor the box state
+ * one: its placeholder's, its master's, its theme's, as the canvas draws it.
+ */
+export function presentationInheritedWordColor(
+  slide: Parameters<typeof resolvePresentationTextStyle>[0],
+  block: PresentationBlock,
+  masters: readonly SlideMaster[] | undefined,
+  theme: DeckTheme | undefined,
+): string | undefined {
+  const color = resolvePresentationTextStyle(slide, block, masters as SlideMaster[] | undefined, theme).color;
+  return typeof color === "string" && /^#[0-9a-f]{6}$/i.test(color) ? color.toLowerCase() : undefined;
+}
+
+/** Whether any of the block's runs (flat or in its rows) states a colour of its own. */
+function blockRunsStateColor(block: PresentationBlock): boolean {
+  const record = block as unknown as { runs?: unknown; paragraphs?: unknown };
+  const runLists: unknown[] = [record.runs];
+  if (Array.isArray(record.paragraphs)) {
+    for (const row of record.paragraphs) runLists.push((row as { runs?: unknown } | null)?.runs);
+  }
+  return runLists.some((runs) =>
+    Array.isArray(runs) &&
+    runs.some((run) => typeof (run as { style?: { color?: unknown } } | null)?.style?.color === "string"),
+  );
+}
+
+/**
+ * A paint edited over words that state no colour of their own, stated as
+ * Office states it: its outline and effects, no fill -- the words go on
+ * inheriting their colour, in the file as on the page. It draws the inherited
+ * colour (`inheritedFill`, which a later theme draws again). The paint as it
+ * is when the edit gave the words a fill of their own, or when no statement
+ * draws it. A part the edit left as `before` stated it keeps that statement.
+ */
+function withInheritedFillStated(
+  paint: OfficeTextPaint | null,
+  inherited: string,
+  before?: OfficeTextPaintStated,
+): OfficeTextPaint | null {
+  if (!paint || paint.fill.toLowerCase() !== inherited || paint.fillGradient || paint.fillPattern || paint.fillOpacity !== undefined) return paint;
+  // A shadow neither scaled nor skewed draws the same about any anchor: the
+  // gallery's (Offset: Bottom Right, `algn="tl"`) is stated with its anchor
+  // and drawn without it, as a statement draws it.
+  const shadow = paint.shadow;
+  const anchorOnly =
+    shadow?.align !== undefined && shadow.scale === undefined && shadow.scaleY === undefined && !shadow.skewX && !shadow.skewY;
+  let drawn: OfficeTextPaint = paint;
+  if (anchorOnly) {
+    const plain = { ...shadow };
+    delete plain.align;
+    drawn = { ...paint, shadow: plain };
+  }
+  const statement = officeTextPaintStatement(drawn);
+  if (!statement) return paint;
+  let stated: OfficeTextPaintStated = { ...statement, inheritedFill: inherited };
+  delete stated.fill;
+  if (anchorOnly && stated.effects?.outerShadow) {
+    stated = { ...stated, effects: { ...stated.effects, outerShadow: { ...stated.effects.outerShadow, align: shadow.align } } };
+  }
+  const authentic = (candidate: OfficeTextPaintStated) => {
+    const next = normalizeOfficeTextPaint({ ...drawn, stated: candidate });
+    return next && officeTextPaintStatedIsAuthentic(next) ? next : null;
+  };
+  for (const key of ["line", "scene3d", "shape3d"] as const) {
+    if (before?.[key] === undefined || stated[key] === undefined) continue;
+    const kept = authentic({ ...stated, [key]: before[key] });
+    if (kept) stated = kept.stated!;
+  }
+  for (const key of ["outerShadow", "innerShadow", "glow", "reflection"] as const) {
+    const was = before?.effects?.[key];
+    if (was === undefined || stated.effects?.[key] === undefined) continue;
+    const kept = authentic({ ...stated, effects: { ...stated.effects, [key]: was } });
+    if (kept) stated = kept.stated!;
+  }
+  return authentic(stated) ?? paint;
+}
+
+/** One WordArt pick: the characters' part and the text body's part. */
+export interface PresentationWordArtPick {
+  /** What the pick does to the target characters' paint (outline, fill, shadow, glow, reflection). */
+  readonly edit: ((paint: OfficeTextPaint) => OfficeTextPaint | null) | null;
+  
+
+
+
+
+
+
+  readonly bodyEdit?: (paint: OfficeTextPaint) => OfficeTextPaint | null;
+  /** Text Fill: the pick states the fill itself (a colour picked is the run's own). */
+  readonly setsFill?: boolean;
+}
+
+
+
+
+
+
+
+
+
+
+export function presentationWordArtRunTransform(
+  part: (paint: OfficeTextPaint) => OfficeTextPaint | null,
+  block: PresentationBlock,
+  { inherited, setsFill = false }: { readonly inherited?: string; readonly setsFill?: boolean },
+): RunTextPaintTransform {
+  const boxColor = (block.style as { color?: unknown } | undefined)?.color;
+  const boxInk = typeof boxColor === "string" ? undefined : inherited;
+  return (paint, style) => {
+    // A paint already stated without a fill (one made here, or the file's
+    // own) goes on inheriting under the next pick.
+    const kept = paint?.stated && !paint.stated.fill ? paint.stated.inheritedFill : undefined;
+    if (paint && kept && !setsFill) return withInheritedFillStated(part(paint), kept, paint.stated);
+    const runInherits =
+      typeof style?.color === "string" && Array.isArray(style.inheritedKeys) && style.inheritedKeys.includes("color");
+    if (!paint && runInherits && !setsFill) {
+      const ink = style.color!.toLowerCase();
+      return withInheritedFillStated(part({ fill: ink, outline: "none", outlineWidthPt: 0 }), ink);
+    }
+    if (paint || style?.color || typeof boxColor === "string" || !boxInk) {
+      return part(paint ?? { fill: style?.color ?? (typeof boxColor === "string" ? boxColor : "#111827"), outline: "none", outlineWidthPt: 0 });
+    }
+    const next = part({ fill: boxInk, outline: "none", outlineWidthPt: 0 });
+    return setsFill ? next : withInheritedFillStated(next, boxInk);
+  };
+}
+
+/**
+ * The block after one WordArt pick on its words (`words` null: every
+ * character), or null when the pick changes nothing there. Each run's own
+ * paint is edited where the target is some characters, where the runs wear
+ * paints of their own or state colours of their own; else the box takes one
+ * paint (or each run its colour seen through: Text Fill > Transparency,
+ * readings row 1052).
+ */
+export function presentationBlockWithWordArtPick(
+  block: PresentationBlock,
+  words: LiveTextSelection,
+  pick: PresentationWordArtPick,
+  { inherited, runPatch = {} }: { readonly inherited?: string; readonly runPatch?: Partial<RunStyle> } = {},
+): PresentationBlock | null {
+  const transformOf = (part: (paint: OfficeTextPaint) => OfficeTextPaint | null) =>
+    presentationWordArtRunTransform(part, block, { inherited, setsFill: pick.setsFill });
+  const { edit, bodyEdit } = pick;
+  const changed = (next: PresentationBlock | null) => (next && JSON.stringify(next) !== JSON.stringify(block) ? next : null);
+  if (words !== null && bodyEdit) {
+    // The 3-D first, on every character; then the characters' own part.
+    const body = presentationBlockWithTextPaintIn(block, null, transformOf(bodyEdit), runPatch) ?? block;
+    const written = edit ? presentationBlockWithTextPaintIn(body, words, transformOf(edit), runPatch) : null;
+    return changed(written ?? body);
+  }
+  const whole = edit && bodyEdit ? (paint: OfficeTextPaint) => {
+    const own = edit(paint);
+    return own ? bodyEdit(own) : own;
+  } : edit ?? bodyEdit;
+  if (!whole) return null;
+  const transform = transformOf(whole);
+  const perRun = words !== null || presentationBlockHasRunTextPaint(block) || blockRunsStateColor(block);
+  const written = perRun ? presentationBlockWithTextPaintIn(block, words, transform, runPatch) : null;
+  if (written) return changed(written);
+  if (words !== null) return null;
+  const paint = transform(presentationTextPaintAt(block, null) ?? null, undefined);
+  const flat = officeTextPaintFlatFill(paint) ? presentationBlockWithTextPaintIn(block, null, transform, runPatch) : null;
+  return changed(flat ?? presentationBlockWithTextPaint(block, paint));
 }

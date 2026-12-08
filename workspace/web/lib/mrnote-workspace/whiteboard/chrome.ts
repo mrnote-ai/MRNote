@@ -11,7 +11,30 @@ export const CANVAS_CHROME =
 
 
 
-export const CANVAS_INK_HOLES = `${CANVAS_CHROME}, .wm-window, .wm-minimized-tray, [data-workspace-sidebar]`;
+
+export const WINDOW_RESIZE_HANDLE_CLASS = "wm-window-resize";
+
+/** react-rnd's `resizeHandleClasses`: every edge and corner of a window carries WINDOW_RESIZE_HANDLE_CLASS. */
+export const WINDOW_RESIZE_HANDLE_CLASSES = {
+  top: WINDOW_RESIZE_HANDLE_CLASS,
+  right: WINDOW_RESIZE_HANDLE_CLASS,
+  bottom: WINDOW_RESIZE_HANDLE_CLASS,
+  left: WINDOW_RESIZE_HANDLE_CLASS,
+  topRight: WINDOW_RESIZE_HANDLE_CLASS,
+  bottomRight: WINDOW_RESIZE_HANDLE_CLASS,
+  bottomLeft: WINDOW_RESIZE_HANDLE_CLASS,
+  topLeft: WINDOW_RESIZE_HANDLE_CLASS,
+} as const;
+
+/** A window whole, its resize edges included: a press on any of it is the window's. */
+export const CANVAS_WINDOW = `.wm-window, .${WINDOW_RESIZE_HANDLE_CLASS}`;
+
+
+
+
+
+
+export const CANVAS_INK_HOLES = `${CANVAS_CHROME}, ${CANVAS_WINDOW}, .wm-minimized-tray, [data-workspace-sidebar]`;
 
 /**
  * A clip path for a surface at `surface` that cuts holes where `holes` are (evenodd: the surface's rectangle, then

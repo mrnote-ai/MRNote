@@ -61,13 +61,14 @@ export const PageTypeArtwork = memo(function PageTypeArtwork({
 }: {
   pageType: string;
   /** The page row's variant (`page_variant`): "handwriting" for a
-   *  handwriting document, which is a document page. */
+   *  handwriting document, which is a document page; "ai_deck" for an AI
+   *  deck (a code page), drawn as the presentation it is. */
   variant?: string | null;
   className?: string;
 }) {
   return (
     <FileFormatArtwork
-      format={variant === "handwriting" ? "handwriting" : variant === "database" ? "database" : variant === "meeting" ? "meeting" : normalizePageType(pageType)}
+      format={variant === "handwriting" ? "handwriting" : variant === "database" ? "database" : variant === "meeting" ? "meeting" : variant === "ai_deck" ? "presentation" : normalizePageType(pageType)}
       className={className}
     />
   );

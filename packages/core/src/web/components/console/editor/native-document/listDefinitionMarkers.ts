@@ -46,7 +46,7 @@ import {
 } from "@tiptap/pm/state";
 import { Decoration, DecorationSet } from "@tiptap/pm/view";
 
-import { BULK_FILL_CHUNK_META, mappedThroughBulkFill, rebuildsAfterFill } from "./bulkFillTransaction";
+import { BULK_FILL_CHUNK_META, bulkFillRebuildAsked, mappedThroughBulkFill, rebuildsAfterFill } from "./bulkFillTransaction";
 import { bulletGlyph, normalizeBulletStyle } from "./bulletListStyle";
 import { readDocumentNumberingMarkerFact } from "./documentNumberingLayout";
 import { officePrimaryFontFamily } from "../../../office-ribbon/officeTypographyCatalog";
@@ -1281,7 +1281,7 @@ export function headingToolbarChain(style: string): string {
   return `headings-${style}`;
 }
 
-function setHeadingListAttrs(
+export function setHeadingListAttrs(
   tr: Transaction,
   headings: Array<{ pos: number; node: PmNode }>,
   kind: HeadingListKind | null,
@@ -1534,6 +1534,8 @@ export const ListDefinitionMarkers = Extension.create({
         state: {
           init: (_, state) => buildListDefinitionDecorations(state.doc),
           apply: (tr, previous, _old, next) => {
+            // Its set built in a task of its own once a later part is in (bulkFillTransaction).
+            if (bulkFillRebuildAsked(tr, "listDefinitionMarkers")) return rebuildsAfterFill(previous) ? buildListDefinitionDecorations(next.doc) : previous;
             if (!tr.docChanged) return previous;
             // A fill's chunk or a later part's task but the last
             // (bulkFillTransaction, paged/partFrames): the numbers once, on the

@@ -110,6 +110,12 @@ export function OfficeHomeRibbonGroup(props: {
   ariaBusy?: boolean;
   /** Extra `data-*` attributes on the group (a host's own tab gating). */
   dataAttributes?: Record<`data-${string}`, string | undefined>;
+  /** A group the band never folds (OfficeRibbonGroup `noFold`). */
+  noFold?: boolean;
+  /** OfficeRibbonGroup `compactable`. */
+  compactable?: boolean;
+  /** OfficeRibbonGroup `yieldsFirst`. */
+  yieldsFirst?: boolean;
   children: ReactNode;
 }) {
   const {
@@ -123,6 +129,9 @@ export function OfficeHomeRibbonGroup(props: {
     launcher,
     ariaBusy,
     dataAttributes,
+    noFold,
+    compactable,
+    yieldsFirst,
     children,
   } = props;
   const style: CSSProperties | undefined =
@@ -143,6 +152,9 @@ export function OfficeHomeRibbonGroup(props: {
       launcher={launcher}
       ariaBusy={ariaBusy}
       dataAttributes={dataAttributes}
+      noFold={noFold}
+      compactable={compactable}
+      yieldsFirst={yieldsFirst}
     >
       {children}
     </OfficeRibbonGroup>

@@ -624,19 +624,29 @@ export function normalizeSlideLayoutRef(value: unknown): LayoutId {
   return normalizeLayoutId(value);
 }
 
-/**
- * The blocks a slide keeps once everything on it is removed. A slide on the
- * Blank layout (one that says so: `layout: "blank"`) stays empty, as
- * PowerPoint's does -- the layout has no placeholder to leave behind. Any
- * other slide keeps the one empty body text block it has always been left
- * with, which a legacy stacked slide needs to type into.
- */
+
+
+
+
+
+
+
+
+
+
+
+
+
 export function blocksLeftOnSlide<B>(
-  slide: { readonly layout?: unknown },
+  slide: { readonly layout?: unknown; readonly source?: unknown },
   remaining: B[],
   makeId: () => string,
 ): B[] {
   if (remaining.length > 0 || slide.layout === DEFAULT_LAYOUT_ID) return remaining;
+  const source = slide.source;
+  if (source && typeof source === "object" && typeof (source as { slideId?: unknown }).slideId === "string") {
+    return remaining;
+  }
   return [{ id: makeId(), type: "text", text: "" } as unknown as B];
 }
 
@@ -3394,7 +3404,11 @@ export function resetNativeSlideToLayout(
       for (const key of NATIVE_LAYOUT_GEOMETRY_KEYS) delete next[key];
       Object.assign(next, resized ? resized.geometry(baseline.layoutGeometry) : baseline.layoutGeometry);
     }
-    if (next.type === "text" && [...kinds].some((kind) => kind !== "geometry")) {
+    
+    // sld258/shp2, "Titel 1") has its words reset too: the save clears their
+    // run format (`a:rPr@sz`) and autofit as for a text placeholder, and the
+    // page kept a 36 pt the reopened file drew at the layout's 44 pt.
+    if ((next.type === "text" || next.type === "shape") && [...kinds].some((kind) => kind !== "geometry")) {
       const style =
         next.style && typeof next.style === "object" && !Array.isArray(next.style)
           ? { ...(next.style as Record<string, unknown>) }
@@ -3418,6 +3432,10 @@ export function resetNativeSlideToLayout(
         }
       }
       nativeResetTextDetails(next, baseline.layoutStyle);
+      // A shape draws its default fill where it states none; the reset
+      // placeholder's is its layout's, none where the layout states none
+      // (the save writes an empty `p:spPr`).
+      if (next.type === "shape" && next.fill === undefined) next.fill = "none";
     }
     return next;
   });

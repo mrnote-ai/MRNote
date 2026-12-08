@@ -18,6 +18,8 @@ import {
   type Transaction,
 } from "@tiptap/pm/state";
 import { ySyncPluginKey } from "@tiptap/y-tiptap";
+import type * as Y from "yjs";
+import { docAwareness } from "@mrnote/core/web/lib/collab/doc-awareness.ts";
 
 import { MRNOTE_BLOCK_IDENTITY_META } from "@mrnote/core/web/components/console/editor/native-document/blockIds.ts";
 import {
@@ -1742,8 +1744,23 @@ interface RepairClaim {
   readonly clientId: number;
 }
 
-const REPAIR_COORDINATOR_MAP = "mrnote:document-altchunk-repair-v1";
+/** The members' claims to make a carrier repair are presence (the session's
+ * awareness), never the shared document: a claim written into the document as
+ * a root map of its own ("mrnote:document-altchunk-repair-v1") made every
+ * later save of the page refused page_causal_unsupported_model, the page's
+ * collaborative model holding only "default" and "document-attrs-v1".
+ * `window.__docsAltChunkRepairClaimInDocument = true` writes it as before. */
+export const ALTCHUNK_REPAIR_CLAIM_FIELD = "mrnoteAltChunkRepair";
+const LEGACY_REPAIR_COORDINATOR_MAP = "mrnote:document-altchunk-repair-v1";
 const REPAIR_COORDINATOR_CLAIM = "claim";
+
+function claimInDocumentAsBefore(): boolean {
+  return (
+    typeof window !== "undefined" &&
+    (window as unknown as { __docsAltChunkRepairClaimInDocument?: boolean })
+      .__docsAltChunkRepairClaimInDocument === true
+  );
+}
 
 function shortCoordinationHash(value: string): string {
   let hash = 0xcbf29ce484222325n;
@@ -1806,16 +1823,58 @@ function claimCollaborativeRepair(
   if (!ydoc) return null;
   const repairKey = repairCoordinationKey(state, authority);
   const claim: RepairClaim = { repairKey, clientId: ydoc.clientID };
-  const coordinator = ydoc.getMap(REPAIR_COORDINATOR_MAP);
-  coordinator.set(REPAIR_COORDINATOR_CLAIM, claim);
-  return () => {
-    const winner = coordinator.get(REPAIR_COORDINATOR_CLAIM);
+  if (claimInDocumentAsBefore()) {
+    const coordinator = ydoc.getMap(LEGACY_REPAIR_COORDINATOR_MAP);
+    coordinator.set(REPAIR_COORDINATOR_CLAIM, claim);
+    return () => {
+      const winner = coordinator.get(REPAIR_COORDINATOR_CLAIM);
+      return (
+        typeof winner === "object" &&
+        winner !== null &&
+        (winner as Partial<RepairClaim>).repairKey === repairKey &&
+        (winner as Partial<RepairClaim>).clientId === ydoc.clientID
+      );
+    };
+  }
+  // A window of an earlier build (still open after a release) claims in the
+  // document and makes every repair it claims. While a member that claimed
+  // there is present, repairs are left to it (it claims each new one itself);
+  // a claim whose member is gone has run out. Read without making the root.
+  const legacyClaim = (): Partial<RepairClaim> | null => {
+    const shared = (ydoc as unknown as Y.Doc).share;
+    if (!shared?.has(LEGACY_REPAIR_COORDINATOR_MAP)) return null;
+    const value = ydoc.getMap(LEGACY_REPAIR_COORDINATOR_MAP).get(REPAIR_COORDINATOR_CLAIM);
+    return typeof value === "object" && value !== null ? (value as Partial<RepairClaim>) : null;
+  };
+  const awareness = docAwareness(ydoc as unknown as Y.Doc);
+  const claimedByAnEarlierBuild = () => {
+    const legacy = legacyClaim();
     return (
-      typeof winner === "object" &&
-      winner !== null &&
-      (winner as Partial<RepairClaim>).repairKey === repairKey &&
-      (winner as Partial<RepairClaim>).clientId === ydoc.clientID
+      typeof legacy?.clientId === "number" &&
+      legacy.clientId !== ydoc.clientID &&
+      Boolean(awareness?.getStates().has(legacy.clientId))
     );
+  };
+  // Presence: every member claiming the same repair states it, and the one
+  // with the lowest client id makes it. Without a session (one window, no
+  // room) the claim is this window's.
+  if (!awareness) return () => true;
+  awareness.setLocalStateField(ALTCHUNK_REPAIR_CLAIM_FIELD, claim);
+  return () => {
+    if (claimedByAnEarlierBuild()) return false;
+    const own = awareness.getLocalState()?.[ALTCHUNK_REPAIR_CLAIM_FIELD] as
+      | Partial<RepairClaim>
+      | undefined;
+    if (!own || own.repairKey !== repairKey) return false;
+    for (const [clientId, member] of awareness.getStates()) {
+      const other = (member as Record<string, unknown> | undefined)?.[
+        ALTCHUNK_REPAIR_CLAIM_FIELD
+      ] as Partial<RepairClaim> | undefined;
+      if (other?.repairKey === repairKey && clientId < ydoc.clientID) {
+        return false;
+      }
+    }
+    return true;
   };
 }
 

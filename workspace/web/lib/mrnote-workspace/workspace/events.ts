@@ -107,12 +107,36 @@ export function fitCanvasToBoard(notebookId: string): void {
   window.dispatchEvent(new CustomEvent(CANVAS_AI_FIT_EVENT, { detail: { notebookId } }));
 }
 
-let asked: { notebookId: string; question: string; send: boolean } | null = null;
 
-/** `send`: the prompt sends it as the person's own message (a card's "make it a window" press), not only fills it. */
-export function askAiQuestion(notebookId: string, question: string, options: { open?: boolean; send?: boolean } = {}): void {
+
+
+export interface AskedExtras {
+  files?: readonly File[];
+  modelId?: string;
+  think?: "auto" | "on" | "off";
+}
+
+export type AskedQuestion = { question: string; send: boolean; fresh: boolean } & AskedExtras;
+
+let asked: ({ notebookId: string } & AskedQuestion) | null = null;
+
+/** `send`: the prompt sends it as the person's own message (a card's "make it a window" press), not only fills it.
+ *  `fresh`: in a new conversation, not the one the window shows (the home's ask box: a new request is a new chat). */
+export function askAiQuestion(
+  notebookId: string,
+  question: string,
+  options: { open?: boolean; send?: boolean; fresh?: boolean } & AskedExtras = {},
+): void {
   if (typeof window === "undefined" || !question.trim()) return;
-  asked = { notebookId, question: question.trim(), send: options.send === true };
+  asked = {
+    notebookId,
+    question: question.trim(),
+    send: options.send === true,
+    fresh: options.fresh === true,
+    ...(options.files?.length ? { files: [...options.files] } : {}),
+    ...(options.modelId ? { modelId: options.modelId } : {}),
+    ...(options.think ? { think: options.think } : {}),
+  };
   // `open`: the notebook's desk also opens its AI window (for a caller with no window manager, e.g. a "/" item)
   window.dispatchEvent(new CustomEvent(ASK_AI_EVENT, { detail: { notebookId, open: options.open === true } }));
 }
@@ -122,12 +146,12 @@ export function takeAskedQuestion(notebookId: string): string | null {
   return takeAsked(notebookId)?.question ?? null;
 }
 
-/** The question waiting for this notebook's prompt and whether it is to be sent, once. */
-export function takeAsked(notebookId: string): { question: string; send: boolean } | null {
+/** The question waiting for this notebook's prompt, whether it is to be sent, and what came with it, once. */
+export function takeAsked(notebookId: string): AskedQuestion | null {
   if (!asked || asked.notebookId !== notebookId) return null;
-  const taken = { question: asked.question, send: asked.send };
+  const { question, send, fresh, files, modelId, think } = asked;
   asked = null;
-  return taken;
+  return { question, send, fresh, ...(files ? { files } : {}), ...(modelId ? { modelId } : {}), ...(think ? { think } : {}) };
 }
 
 /**

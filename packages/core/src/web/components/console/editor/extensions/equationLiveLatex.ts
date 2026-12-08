@@ -61,7 +61,117 @@ const LIVE_BOLD_ITALIC = /\\mathbfit(?![A-Za-z])/g;
 const DOCUMENT_BOLD_ITALIC = /\\(?:boldsymbol|bm)(?![A-Za-z])/g;
 
 export function latexForLiveField(latex: string): string {
-  return latexForLiveFieldStacks(liveRunUnderlines(latex.replace(DOCUMENT_BOLD_ITALIC, "\\mathbfit")));
+  return latexForLiveFieldStacks(liveRunUnderlines(liveOrdinaryAtoms(liveScriptBases(latex.replace(DOCUMENT_BOLD_ITALIC, "\\mathbfit")))));
+}
+
+
+
+
+
+
+
+
+
+
+
+
+
+const SINGLE_TOKEN_BASE = /^(?:[A-Za-z0-9]|\\[A-Za-z]+|\\[^A-Za-z])$/;
+
+function liveScriptBasesOff(): boolean {
+  return typeof window !== "undefined" &&
+    (window as Window & { __mathLiveBracedBasesKept?: boolean }).__mathLiveBracedBasesKept === true;
+}
+
+export function liveScriptBases(latex: string): string {
+  if (!latex.includes("{")) return latex;
+  if (liveScriptBasesOff()) return latex;
+  let out = "";
+  let index = 0;
+  while (index < latex.length) {
+    const char = latex[index];
+    if (char === "\\") {
+      // A control sequence passes whole; its braced arguments follow it and
+      // are recognised below by what precedes them.
+      const word = /^\\(?:[A-Za-z]+|.)/.exec(latex.slice(index));
+      const length = word ? word[0].length : 1;
+      out += latex.slice(index, index + length);
+      index += length;
+      continue;
+    }
+    if (char === "{") {
+      const group = readGroup(latex, index);
+      const before = out.replace(/\s+$/, "");
+      const isArgument = /\\[A-Za-z]+$/.test(before) || /[}\]_^]$/.test(before);
+      const inner = group?.inner.trim() ?? "";
+      const isScriptBase = latex[group?.end ?? -1] === "_" || latex[group?.end ?? -1] === "^";
+      // A script's one-token base; or a one-letter or one-digit group standing
+      // alone (`{x}=y`), which TeX reads as the same ordinary atom. A lone group
+      // holding an operator (`{+}`, `{\cdot}`) keeps its braces: unbraced it
+      // would turn from an ordinary atom into an operator and be spaced as one.
+      if (group && !isArgument && (isScriptBase ? SINGLE_TOKEN_BASE.test(inner) : /^[A-Za-z0-9]$/.test(inner))) {
+        out += inner;
+        index = group.end;
+        continue;
+      }
+    }
+    out += char;
+    index += 1;
+  }
+  return out;
+}
+
+
+
+
+
+
+
+
+
+
+
+const LIVE_ORDINARY_COMMANDS = ["overline", "underline", "cancel", "bcancel", "xcancel", "text"];
+const LIVE_ORDINARY = new RegExp(`\\\\(?:${LIVE_ORDINARY_COMMANDS.join("|")})(?![A-Za-z])`, "g");
+
+export function liveOrdinaryAtoms(latex: string): string {
+  if (liveScriptBasesOff() || !LIVE_ORDINARY.test(latex)) return latex;
+  LIVE_ORDINARY.lastIndex = 0;
+  let out = "";
+  let cursor = 0;
+  for (const match of latex.matchAll(LIVE_ORDINARY)) {
+    const at = match.index ?? 0;
+    if (at < cursor) continue;
+    const group = readGroup(latex, at + match[0].length);
+    if (!group) continue;
+    const already = /\\mathord\{\s*$/.test(latex.slice(0, at)) && latex[group.end] === "}";
+    if (already) continue;
+    out += `${latex.slice(cursor, at)}\\mathord{${match[0]}{${liveOrdinaryAtoms(group.inner)}}}`;
+    cursor = group.end;
+  }
+  return out + latex.slice(cursor);
+}
+
+/** The live field's \mathord{...} wrappers (liveOrdinaryAtoms) taken off again. */
+function documentOrdinaryAtoms(value: string): string {
+  if (!value.includes("\\mathord{")) return value;
+  let out = "";
+  let cursor = 0;
+  for (;;) {
+    const at = value.indexOf("\\mathord{", cursor);
+    if (at < 0) break;
+    const group = readGroup(value, at + "\\mathord".length);
+    const command = group ? new RegExp(`^\\\\(?:${LIVE_ORDINARY_COMMANDS.join("|")})(?![A-Za-z])`).exec(group.inner) : null;
+    const argument = command && group ? readGroup(group.inner, command[0].length) : null;
+    if (!group || !command || !argument || argument.end !== group.inner.length) {
+      out += value.slice(cursor, at + "\\mathord{".length);
+      cursor = at + "\\mathord{".length;
+      continue;
+    }
+    out += `${value.slice(cursor, at)}${command[0]}{${documentOrdinaryAtoms(argument.inner)}}`;
+    cursor = group.end;
+  }
+  return out + value.slice(cursor);
 }
 
 /**
@@ -181,7 +291,7 @@ function liveBoldItalicAsDocument(value: string): string {
 }
 
 export function latexFromLiveField(value: string): string {
-  let out = liveBoldItalicAsDocument(documentRunUnderlines(value));
+  let out = liveBoldItalicAsDocument(documentRunUnderlines(documentOrdinaryAtoms(value)));
   for (let guard = 0; guard < 64; guard += 1) {
     const converted = convertOneAtop(out);
     if (converted === null) return out;

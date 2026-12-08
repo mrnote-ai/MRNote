@@ -37,7 +37,12 @@ export type OfficeThemeFontScript = (typeof OFFICE_THEME_FONT_SCRIPTS)[number];
 export interface OfficeThemeFontCollection {
   readonly latin: string;
   readonly ea: string;
+  /** `<a:cs>`: the complex-script face (Office's themes leave it empty). */
+  readonly cs?: string;
   readonly scripts: Readonly<Partial<Record<OfficeThemeFontScript, string>>>;
+  /** The bidi scripts' faces, taken when `cs` is empty (a run bound to
+   * `majorBidi` / `minorBidi`): the document's bidi language, Arabic by default. */
+  readonly bidi?: Readonly<Partial<Record<"Arab" | "Hebr", string>>>;
 }
 
 /** Office's name for an entry: English plus each language that differs. */

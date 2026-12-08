@@ -45,6 +45,28 @@ export function beginPdfCreatedTextTyping(anchor: string | null | undefined, wri
   return anchor && words ? { anchor, words, origin: null, resumeBy: null } : null;
 }
 
+
+
+
+
+
+
+
+
+
+
+
+
+
+export function beginPdfLineTypingAtPause(anchor: string | null | undefined, written: string,
+  line: PdfCreatedTextLine, now: number): PdfCreatedTextTyping | null {
+  const typing = beginPdfCreatedTextTyping(anchor, written);
+  if (!typing) return null;
+  typing.origin = originOf(line);
+  pdfCreatedTextTypingClosed(typing, now, PDF_CREATED_TEXT_PAUSE_REOPEN_MS);
+  return typing;
+}
+
 /** The line editor opened on the first words: alone they are its line, or
  * they joined older words on the same baseline -- that line is the box's
  * then, as the editor reads it. */

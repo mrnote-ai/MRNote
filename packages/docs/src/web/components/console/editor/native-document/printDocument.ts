@@ -53,6 +53,8 @@ export const PRINT_TYPOGRAPHY_PROPERTIES = [
   "--doc-default-font",
   "--doc-default-font-size",
   "--doc-default-text-color",
+  // Word's Automatic on a dark page colour (white): useDocumentPagedSurface.
+  "--docs-page-auto-text-color",
   "--doc-default-line-height",
   "--doc-default-paragraph-space-before",
   "--doc-default-paragraph-space-after",
@@ -302,7 +304,8 @@ interface PageBandValues {
 const PAGE_BAND_TYPOGRAPHY =
   "font-family:var(--doc-default-font,system-ui,sans-serif);" +
   "font-size:var(--doc-default-font-size,13px);" +
-  "color:var(--doc-default-text-color,#6b7280);" +
+  // A band line that states no colour is Word's Automatic, as the body.
+  "color:var(--doc-default-text-color,var(--docs-page-auto-text-color,#000000));" +
   "line-height:var(--doc-default-line-height,1.4);";
 
 function pageMarginBox(name: string, content: string): string {

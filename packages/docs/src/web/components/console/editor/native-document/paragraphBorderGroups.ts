@@ -7,6 +7,7 @@
  */
 import { querySheetsAll } from "@mrnote/core/web/components/console/editor/native-document/paged/sheetMeasureMemo.ts";
 import { plainTextEdits } from "@mrnote/core/web/components/console/editor/native-document/textblockOnlyEdits.ts";
+import { mergedRanges, touchedRanges } from "@mrnote/core/web/components/console/editor/native-document/touchedTextblocks.ts";
 import { Extension } from "@tiptap/core";
 import type { Node as ProseMirrorNode, Slice } from "@tiptap/pm/model";
 import { Plugin, PluginKey, type Transaction } from "@tiptap/pm/state";
@@ -229,7 +230,20 @@ function entryFor(doc: ProseMirrorNode, node: ProseMirrorNode, pos: number): Bor
  */
 function collectEntries(doc: ProseMirrorNode): Array<BorderedEntry | null> {
   const out: Array<BorderedEntry | null> = [];
-  const visit = (node: ProseMirrorNode, pos: number): boolean => {
+  const visit = entryVisitor(doc, out);
+  if (doc.firstChild?.type.name === PAGE_TYPE) {
+    doc.forEach((page, offset) => {
+      out.push(null);
+      page.descendants((node, relative) => visit(node, offset + 1 + relative));
+    });
+  } else {
+    doc.descendants(visit);
+  }
+  return out;
+}
+
+function entryVisitor(doc: ProseMirrorNode, out: Array<BorderedEntry | null>): (node: ProseMirrorNode, pos: number) => boolean {
+  return (node, pos) => {
     if (node.isTextblock) {
       out.push(entryFor(doc, node, pos));
       return false;
@@ -240,14 +254,13 @@ function collectEntries(doc: ProseMirrorNode): Array<BorderedEntry | null> {
     }
     return true;
   };
-  if (doc.firstChild?.type.name === PAGE_TYPE) {
-    doc.forEach((page, offset) => {
-      out.push(null);
-      page.descendants((node, relative) => visit(node, offset + 1 + relative));
-    });
-  } else {
-    doc.descendants(visit);
-  }
+}
+
+/** One sheet's entries (a group never runs on from one sheet to the next). */
+function sheetEntries(doc: ProseMirrorNode, page: ProseMirrorNode, offset: number): Array<BorderedEntry | null> {
+  const out: Array<BorderedEntry | null> = [null];
+  const visit = entryVisitor(doc, out);
+  page.descendants((node, relative) => visit(node, offset + 1 + relative));
   return out;
 }
 
@@ -278,9 +291,10 @@ function linked(upper: BorderedEntry, lower: BorderedEntry): "same" | "sides" | 
  * indent: a member left alone when its group broke up lost its top edge and
  * its border spacing until it was drawn afresh (the WUA 030 pattern).
  */
-export function paragraphBorderGroupDecorations(doc: ProseMirrorNode): DecorationSet {
-  const entries = collectEntries(doc);
-  if (entries.every((entry) => entry === null)) unframedDocuments.add(doc);
+type BorderItem = readonly [from: number, to: number, attrs: Record<string, string>];
+
+/** The decorations' places and attributes for `entries` (positions as the entries'). */
+function groupItems(entries: ReadonlyArray<BorderedEntry | null>): BorderItem[] {
   const styles = new Map<BorderedEntry, string[]>();
   const attrs = new Map<BorderedEntry, Record<string, string>>();
   const style = (entry: BorderedEntry) => {
@@ -359,20 +373,97 @@ export function paragraphBorderGroupDecorations(doc: ProseMirrorNode): Decoratio
     }
   }
 
-  const decorations: Decoration[] = [];
+  const items: BorderItem[] = [];
   for (const entry of entries) {
     if (!entry) continue;
     const entryStyles = styles.get(entry);
     const entryAttrs = attrs.get(entry);
     if (!entryStyles && !entryAttrs) continue;
-    decorations.push(
-      Decoration.node(entry.pos, entry.pos + entry.node.nodeSize, {
-        ...(entryAttrs ?? {}),
-        ...(entryStyles ? { style: entryStyles.join(";") } : {}),
-      }),
-    );
+    items.push([entry.pos, entry.pos + entry.node.nodeSize, {
+      ...(entryAttrs ?? {}),
+      ...(entryStyles ? { style: entryStyles.join(";") } : {}),
+    }]);
+  }
+  return items;
+}
+
+
+
+
+
+
+
+
+function borderGroupSheetsOn(): boolean {
+  return typeof window === "undefined" || (window as Window & { __docsBorderGroupSheetsOff?: boolean }).__docsBorderGroupSheetsOff !== true;
+}
+
+/** A sheet's items, relative to the sheet's start, and whether it holds any entry. */
+const sheetItemsMemo = new WeakMap<ProseMirrorNode, { items: readonly BorderItem[]; framed: boolean }>();
+
+function sheetItems(doc: ProseMirrorNode, page: ProseMirrorNode, offset: number): { items: readonly BorderItem[]; framed: boolean } {
+  const kept = sheetItemsMemo.get(page);
+  if (kept) return kept;
+  const entries = sheetEntries(doc, page, offset);
+  const made = {
+    items: groupItems(entries).map(([from, to, attrs]) => [from - offset, to - offset, attrs] as const),
+    framed: entries.some((entry) => entry !== null),
+  };
+  sheetItemsMemo.set(page, made);
+  return made;
+}
+
+function itemDecorations(items: readonly BorderItem[], offset: number, out: Decoration[]): void {
+  for (const [from, to, attrs] of items) out.push(Decoration.node(offset + from, offset + to, attrs));
+}
+
+export function paragraphBorderGroupDecorations(doc: ProseMirrorNode): DecorationSet {
+  const decorations: Decoration[] = [];
+  if (borderGroupSheetsOn() && doc.firstChild?.type.name === PAGE_TYPE) {
+    let framed = false;
+    doc.forEach((page, offset) => {
+      const made = sheetItems(doc, page, offset);
+      framed ||= made.framed;
+      itemDecorations(made.items, offset, decorations);
+    });
+    if (!framed) unframedDocuments.add(doc);
+  } else {
+    const entries = collectEntries(doc);
+    if (entries.every((entry) => entry === null)) unframedDocuments.add(doc);
+    for (const [from, to, attrs] of groupItems(entries)) decorations.push(Decoration.node(from, to, attrs));
   }
   return decorations.length ? DecorationSet.create(doc, decorations) : DecorationSet.empty;
+}
+
+/** `value` mapped through `tr`, the sheets its steps reached read again; null
+ * when the document is not paged or the steps reached most of it. */
+function rescopedBorderGroups(value: DecorationSet, tr: Transaction): DecorationSet | null {
+  const doc = tr.doc;
+  if (!borderGroupSheetsOn() || doc.firstChild?.type.name !== PAGE_TYPE || tr.before.firstChild?.type.name !== PAGE_TYPE) return null;
+  const size = doc.content.size;
+  const reached = new Map<number, ProseMirrorNode>();
+  let reachedSize = 0;
+  for (const [from, to] of mergedRanges(touchedRanges(tr))) {
+    doc.nodesBetween(Math.max(0, from), Math.min(size, to), (page, offset) => {
+      if (!reached.has(offset)) {
+        reached.set(offset, page);
+        reachedSize += page.nodeSize;
+      }
+      return false;
+    });
+  }
+  if (reachedSize * 2 > size) return null;
+  let set = value.map(tr.mapping, doc);
+  const stale: Decoration[] = [];
+  const fresh: Decoration[] = [];
+  for (const [offset, page] of reached) {
+    for (const item of set.find(offset, offset + page.nodeSize)) {
+      if (item.from >= offset && item.to <= offset + page.nodeSize) stale.push(item);
+    }
+    itemDecorations(sheetItems(doc, page, offset).items, offset, fresh);
+  }
+  if (stale.length) set = set.remove(stale);
+  return fresh.length ? set.add(doc, fresh) : set;
 }
 
 /** The gap from a joined member to the next one, on the member itself. */
@@ -393,13 +484,49 @@ const GAP_PROPERTY = "--doc-border-gap-below";
  * paragraph drawn anew (its attributes changed) takes its gap at the next
  * measurement, in the frame its view update schedules, as before.
  */
+
+
+
+
+
+
+
+function borderGapMemoOn(win: Window | null): boolean {
+  return !win || (win as Window & { __docsBorderGapMemoOff?: boolean }).__docsBorderGapMemoOff !== true;
+}
+
+/** What a member's box below depends on, its own measured gap left out. */
+function memberKey(element: HTMLElement): string {
+  let key = "";
+  for (const attribute of Array.from(element.attributes)) {
+    const value = attribute.name === "style"
+      ? attribute.value.replace(/\s*--doc-border-gap-below:[^;]*;?/g, "").trim()
+      : attribute.value;
+    key += `${attribute.name}=${value}\u0001`;
+  }
+  return key;
+}
+
 class BorderGapView {
   private frame: number | null = null;
   private resize: ResizeObserver | null = null;
+  /** The gap measured below an upper member, with the lower member it was
+   * measured to and both members' keys. */
+  private gaps = new WeakMap<HTMLElement, { lower: HTMLElement; key: string; gap: string }>();
+  private width = -1;
 
   constructor(private readonly view: EditorView) {
     if (typeof ResizeObserver !== "undefined") {
-      this.resize = new ResizeObserver(() => this.schedule());
+      this.resize = new ResizeObserver((entries) => {
+        // A width of its own changes where every line wraps: every gap is
+        // read again. A height alone (a page added) leaves each pair as it was.
+        const width = entries[entries.length - 1]?.contentRect.width ?? -1;
+        if (width !== this.width) {
+          this.width = width;
+          this.gaps = new WeakMap();
+        }
+        this.schedule();
+      });
       this.resize.observe(view.dom);
     }
     this.schedule();
@@ -421,6 +548,7 @@ class BorderGapView {
 
   private measure() {
     if (!this.view.dom.isConnected || this.view.isDestroyed) return;
+    const memo = borderGapMemoOn(this.view.dom.ownerDocument.defaultView);
     const members = querySheetsAll(this.view.dom as HTMLElement, "[data-border-member]");
     const writes: Array<[HTMLElement, string | null]> = [];
     members.forEach((element, index) => {
@@ -430,10 +558,20 @@ class BorderGapView {
         if (current !== "") writes.push([element, null]);
         return;
       }
-      const upper = element.getBoundingClientRect();
-      const lower = below.getBoundingClientRect();
-      const scale = element.offsetHeight > 0 ? upper.height / element.offsetHeight : 1;
-      const gap = `${Math.max(0, (lower.top - upper.bottom) / (scale || 1)).toFixed(2)}px`;
+      // Side by side, nothing between them: the gap is their margins'.
+      const adjacent = memo && element.nextElementSibling === below;
+      const key = adjacent ? `${memberKey(element)}\u0002${memberKey(below)}` : "";
+      const known = adjacent ? this.gaps.get(element) : undefined;
+      let gap: string;
+      if (known && known.lower === below && known.key === key) {
+        gap = known.gap;
+      } else {
+        const upper = element.getBoundingClientRect();
+        const lower = below.getBoundingClientRect();
+        const scale = element.offsetHeight > 0 ? upper.height / element.offsetHeight : 1;
+        gap = `${Math.max(0, (lower.top - upper.bottom) / (scale || 1)).toFixed(2)}px`;
+        if (adjacent) this.gaps.set(element, { lower: below, key, gap });
+      }
       if (current !== gap) writes.push([element, gap]);
     });
     if (!writes.length) return;
@@ -472,7 +610,7 @@ export const ParagraphBorderGroups = Extension.create({
               unframedDocuments.add(tr.doc);
               return DecorationSet.empty;
             }
-            return paragraphBorderGroupDecorations(tr.doc);
+            return rescopedBorderGroups(value, tr) ?? paragraphBorderGroupDecorations(tr.doc);
           },
         },
         props: {

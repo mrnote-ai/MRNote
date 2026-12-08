@@ -1456,7 +1456,7 @@ function normalizeStoredSlide(
     title: String(title ?? ""),
     // An empty Blank slide stays empty; the editor draws it as an empty
     // canvas (`slideUsesCanvas`). Any other empty slide gets its body.
-    blocks: blocksLeftOnSlide({ layout }, listedBlocks, () => randomUUID()),
+    blocks: blocksLeftOnSlide({ layout, source: slideExtras.source }, listedBlocks, () => randomUUID()),
   };
 }
 

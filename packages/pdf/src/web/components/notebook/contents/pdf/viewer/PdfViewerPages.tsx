@@ -494,6 +494,7 @@ import { PdfEraseOverlay } from "./PdfEraseOverlay";
 import { PdfSplitPageOverlay } from "./PdfSplitPageOverlay";
 import { HeldPageFrameBackdrop } from "./HeldPageFrameBackdrop";
 import { PdfDuplicatePagePreview } from "./PdfDuplicatePagePreview";
+import { documentPageForOriginal, structuredReaderMap } from "@mrnote/core/web/lib/pdf/structured-document.ts";
 import { PdfHeldPageTextLayer } from "./PdfHeldPageTextLayer";
 import { heldPageFrameLayout, type PdfHeldPageFrame } from "../../../../../lib/pdf/held-page-frame";
 import type { PdfSplitPageModeView } from "./hooks/usePdfSplitPageMode";
@@ -505,7 +506,8 @@ import {
   SNAPSHOT_ROUNDED_RADIUS_CSS,
   type SnapshotShape,
 } from "../../../../../lib/pdf/snapshot-region";
-import type { PdfInsertedReaderPages } from "@mrnote/core/web/lib/pdf/inserted-page-identity.ts";
+import { isInsertedReaderPage, type PdfInsertedReaderPages } from "@mrnote/core/web/lib/pdf/inserted-page-identity.ts";
+import { textBoxAuthoringOnReaderPages } from "./insertedPageTextBoxes";
 
 export interface PdfViewerPagesModel {
   /** The page room another member's object gestures arrive on, and this
@@ -1604,7 +1606,7 @@ export function PdfViewerPages({ viewport }: { viewport: PdfViewerPagesModel }) 
     noteMode,
     addTextMode,
     addTextKind,
-    textBoxAuthoring,
+    textBoxAuthoring: textBoxAuthoringAsKept,
     tableAuthoring,
     tableSelection,
     onTableSelectionChange,
@@ -1934,6 +1936,13 @@ export function PdfViewerPages({ viewport }: { viewport: PdfViewerPagesModel }) 
   // A placed object in another member's hand follows it here; this member's
   // own frame gestures go out (pdfLiveTransform).
   const pdfLive = usePdfLiveTransforms(viewport.liveTransformRoom);
+  // The window's text boxes as the layers draw them: one on a page inserted
+  // here under that page's reader number, as the ink there is
+  // (insertedPageTextBoxes.ts).
+  const textBoxAuthoring = useMemo(
+    () => textBoxAuthoringOnReaderPages(textBoxAuthoringAsKept, insertedReaderPages),
+    [insertedReaderPages, textBoxAuthoringAsKept],
+  );
   // This member's selection goes out on the same presence (pdfPeerSelections).
   usePdfSelectionPresence(viewport.liveTransformRoom, scrollContainerRef);
   // Notes the author leaves open show their text until the reader closes
@@ -2117,6 +2126,48 @@ export function PdfViewerPages({ viewport }: { viewport: PdfViewerPagesModel }) 
   // used to rebuild all of a document's pages with all of their layers (a
   
   const lightPagesRef = useRef(new Map<number, { deps: string; element: ReactElement }>());
+  // A saved inserted page as a page of the shown file, by its reader number
+  // (the page list's insertedPageOnFile): the same record while the pages
+  // and the file shown stay, as an upload page's record does.
+  const readerFileMap = structuredReaderMap(pdfDoc);
+  const insertedOnFile = useMemo(() => {
+    const byReader = new Map<number, Readonly<{ id: string; copyOf: number | null; record: PageRecord }>>();
+    if (!readerFileMap) return byReader;
+    for (const item of visiblePageItems) {
+      if (item.kind !== "inserted") continue;
+      const readerPage = insertedReaderPages.readerPageOf.get(item.page.id);
+      // (A page imported and held for Save is drawn from its own picture.)
+      if (readerPage === undefined || item.page.image ||
+        documentPageForOriginal(readerFileMap, readerPage) === null) continue;
+      byReader.set(readerPage, Object.freeze({ id: item.page.id, copyOf: item.page.copyOfPage ?? null, record: {
+        pageNumber: readerPage, width: item.page.width, height: item.page.height, nativeRotation: 0 as const } }));
+    }
+    return byReader;
+  }, [insertedReaderPages, readerFileMap, visiblePageItems]);
+  const insertedPageOnFileOf = (inserted: Readonly<{ id: string }>) => {
+    const readerPage = insertedReaderPages.readerPageOf.get(inserted.id);
+    return readerPage === undefined ? null : insertedOnFile.get(readerPage) ?? null;
+  };
+  /** What a page element of a saved inserted page also says of itself (the
+   * inserted branch's attributes, which tools and checks find it by); none
+   * for an upload page. */
+  const insertedPageAttributes = (pageNumber: number) => {
+    if (!isInsertedReaderPage(pageNumber)) return null;
+    const known = insertedOnFile.get(pageNumber);
+    return known ? {
+      "data-inserted-page-id": known.id,
+      "data-reader-page-number": pageNumber,
+      "data-inserted-page-from-file": "true",
+      "data-copy-of-page": known.copyOf ?? undefined,
+    } : null;
+  };
+  /** A page element's key: an upload page's number; a saved inserted page's
+   * id, as its element had before the file held it (the branch above), so
+   * the box being typed on it is not mounted anew when it gets there. */
+  const pageElementKey = (pageNumber: number): string | number => {
+    const known = isInsertedReaderPage(pageNumber) ? insertedOnFile.get(pageNumber) : undefined;
+    return known ? `inserted-${known.id}` : pageNumber;
+  };
   const lightPageElement = (page: PageRecord, itemIndex: number, hidden: boolean): ReactElement => {
     const rotation = resolvedPageRotation(page.pageNumber);
     const rotated = rotation === 90 || rotation === 270;
@@ -2125,13 +2176,15 @@ export function PdfViewerPages({ viewport }: { viewport: PdfViewerPagesModel }) 
     const filePageNumber = viewport.filePageNumberFor(page.pageNumber) ?? "";
     const className = pageWrapperClassName(false);
     const deps = [itemIndex, rotation, width, height, hidden, className, canvasReadFilter, filePageNumber, renderLifecycleV2].join("|");
+    const inserted = insertedPageAttributes(page.pageNumber);
     const cached = lightPagesRef.current.get(page.pageNumber);
-    if (cached && cached.deps === deps) return cached.element;
+    if (cached && cached.deps === `${deps}|${inserted?.["data-inserted-page-id"] ?? ""}`) return cached.element;
     const pageNumber = page.pageNumber;
     const element = (
       <div
-        key={pageNumber}
+        key={pageElementKey(pageNumber)}
         ref={(el) => attachPageWrapper(pageNumber, itemIndex, el)}
+        {...(inserted ?? {})}
         data-page-number={pageNumber}
         data-file-page-number={filePageNumber}
         data-pdf-render-rotation={rotation}
@@ -2150,7 +2203,7 @@ export function PdfViewerPages({ viewport }: { viewport: PdfViewerPagesModel }) 
         <div key="pdf-page-text-layer" data-pdf-text-layer className="pdf-viewer__text-layer" />
       </div>
     );
-    lightPagesRef.current.set(pageNumber, { deps, element });
+    lightPagesRef.current.set(pageNumber, { deps: `${deps}|${inserted?.["data-inserted-page-id"] ?? ""}`, element });
     return element;
   };
   // The mode classes every page wrapper wears. A page away from the view has
@@ -2282,7 +2335,16 @@ export function PdfViewerPages({ viewport }: { viewport: PdfViewerPagesModel }) 
                 aria-hidden
               />
             ) : null;
-          if (item.kind === "inserted") {
+          // A saved inserted page, as a page of the file the reader shows:
+          // its reader number (lib/pdf/inserted-page-identity), which the
+          // reader's map of the file (structuredReaderMap) gives that page of
+          // the file for, so the page path below draws, reads and edits it
+          // as it does every other page. Null for a page the file does not
+          // hold (drawn by the branch below as before).
+          const insertedPageOnFile = item.kind === "inserted"
+            ? insertedPageOnFileOf(item.page)
+            : null;
+          if (item.kind === "inserted" && !insertedPageOnFile) {
             const visibleOrdinal = itemIndex + 1;
             const hidden =
               viewMode === "single" &&
@@ -2306,6 +2368,14 @@ export function PdfViewerPages({ viewport }: { viewport: PdfViewerPagesModel }) 
               : (nativeInkStrokesByPage.get(readerPage) ?? EMPTY_NATIVE_INK_STROKES);
             const insertedDrawingStroke =
               readerPage !== null && drawingStroke && drawingStroke.page === readerPage ? drawingStroke : null;
+            // Saved, the page is in the file the reader shows: it is drawn as
+            // a page of that file under its reader number (below, after this
+            // branch), its canvas, text layer and Edit Content as any file
+            // page's -- what was written on it (Insert Text's words, page
+            // content) is on it and opens in the line editor, as Acrobat
+            // edits the text of a page Organize Pages added. Here: the page
+            // the file does not hold yet (its insertion saving, held for
+            // Save, a copy not written yet).
             return [
               rowBreak,
               <div
@@ -2480,10 +2550,33 @@ export function PdfViewerPages({ viewport }: { viewport: PdfViewerPagesModel }) 
                       : null}
                   </svg>
                 ) : null}
+                {readerRecord && textBoxAuthoring ? (
+                  // Insert › Text places a box here as on any page (Acrobat's
+                  // Edit › Add Text works on an inserted blank page): kept by
+                  // the window on this page's id, written by the text-box
+                  // writer on this page of the file. Without it the press
+                  // went to the paper, the typing nowhere, and nothing was
+                  
+                  <PdfReaderTextBoxLayer
+                    // Kept by key when the save that writes the page into
+                    // the file makes it a page of the file (the branch
+                    // below): a box being typed keeps its caret.
+                    key="pdf-reader-text-box-layer"
+                    authoring={textBoxAuthoring}
+                    pageIndex={readerRecord.pageNumber - 1}
+                    cssWidth={item.page.width * scale}
+                    cssHeight={item.page.height * scale}
+                    documentHeight={item.page.height}
+                    addMode={addTextMode && (addTextKind ?? "text") === "text"}
+                    createKind="text"
+                    onPlaced={onAddTextPlaced}
+                    t={t}
+                  />
+                ) : null}
               </div>,
             ];
           }
-          const page = item.page;
+          const page: PageRecord = item.kind === "original" ? item.page : insertedPageOnFile!.record;
           if (
             fullPageBand &&
             (itemIndex + 1 < fullPageBand.first || itemIndex + 1 > fullPageBand.last) &&
@@ -3871,16 +3964,28 @@ export function PdfViewerPages({ viewport }: { viewport: PdfViewerPagesModel }) 
           const hidden =
             viewMode === "single" &&
             itemIndex + 1 !== currentVisibleOrdinal;
+          // On a saved inserted page the tools that keep a record by page
+          // number (a note, a stamp, a shape, a link, a redaction, ...) are
+          // not offered: such a record names its page by the page's id
+          // (lib/pdf/inserted-page-identity), which only the pen's strokes
+          // and Insert › Text's boxes do so far -- the rest would store the
+          // reader's number, which is no page (they took no press on the
+          // inserted page before either). The pen and its eraser, Insert ›
+          // Text and Edit Content (written on the file's page through the
+          // reader's map) work there as on any page.
+          const pageKeepsRecords = !insertedPageOnFile;
           return [
             rowBreak,
             <div
-              key={page.pageNumber}
+              key={pageElementKey(page.pageNumber)}
               ref={(el) => attachPageWrapper(page.pageNumber, itemIndex, el)}
+              {...(insertedPageAttributes(page.pageNumber) ?? {})}
               data-page-number={page.pageNumber}
               data-file-page-number={viewport.filePageNumberFor(page.pageNumber) ?? ""}
               data-pdf-render-rotation={rotation}
               data-visible-page-ordinal={itemIndex + 1}
-              className={pageWrapperClassName()}
+              className={`${pageWrapperClassName()}${insertedPageOnFile ? ` pdf-viewer__page--inserted${
+                insertedPageOnFile.copyOf ? " pdf-viewer__page--duplicate" : ""}` : ""}`}
               data-pdf-held-page-frame={heldFrameLayout ? "true" : undefined}
               style={{
                 width: (rotated ? page.height : page.width) * scale,
@@ -3898,6 +4003,7 @@ export function PdfViewerPages({ viewport }: { viewport: PdfViewerPagesModel }) 
                   : null),
               }}
               onClick={(e) => {
+                if (!pageKeepsRecords) return;
                 handlePagePlaceNote(page.pageNumber, e);
                 handlePagePlaceAttachment(page.pageNumber, e);
                 handlePagePlaceSignature(page.pageNumber, e);
@@ -3919,6 +4025,7 @@ export function PdfViewerPages({ viewport }: { viewport: PdfViewerPagesModel }) 
                 }
               }}
               onDoubleClick={() => {
+                if (!pageKeepsRecords) return;
                 if (shapeMode && shapeKind === "polygon") {
                   void finishPolygon();
                   return;
@@ -3933,6 +4040,7 @@ export function PdfViewerPages({ viewport }: { viewport: PdfViewerPagesModel }) 
                 // Each handler internally gates on its own mode, so calling
                 // them all is safe (only the active mode reacts).
                 handleInkPointerDown(page.pageNumber, e);
+                if (!pageKeepsRecords) return;
                 handleRedactionPointerDown(page.pageNumber, e);
                 handleShapePointerDown(page.pageNumber, e);
                 handleLinkPointerDown(page.pageNumber, e);
@@ -3942,6 +4050,7 @@ export function PdfViewerPages({ viewport }: { viewport: PdfViewerPagesModel }) 
               onPointerMove={(e) => {
                 nativeVectorMarquee.pointerMove(page.pageNumber, e);
                 handleInkPointerMove(page.pageNumber, e);
+                if (!pageKeepsRecords) return;
                 handleRedactionPointerMove(page.pageNumber, e);
                 handleShapePointerMove(page.pageNumber, e);
                 handleLinkPointerMove(page.pageNumber, e);
@@ -3951,6 +4060,7 @@ export function PdfViewerPages({ viewport }: { viewport: PdfViewerPagesModel }) 
               onPointerUp={(e) => {
                 nativeVectorMarquee.finish(page.pageNumber, e);
                 finishStroke(page.pageNumber, e);
+                if (!pageKeepsRecords) return;
                 finishRedaction(page.pageNumber, e);
                 finishShape(page.pageNumber, e);
                 finishLink(page.pageNumber, e);
@@ -3960,6 +4070,7 @@ export function PdfViewerPages({ viewport }: { viewport: PdfViewerPagesModel }) 
               onPointerCancel={(e) => {
                 nativeVectorMarquee.finish(page.pageNumber, e);
                 finishStroke(page.pageNumber, e);
+                if (!pageKeepsRecords) return;
                 finishRedaction(page.pageNumber, e);
                 finishShape(page.pageNumber, e);
                 finishLink(page.pageNumber, e);
@@ -3967,6 +4078,31 @@ export function PdfViewerPages({ viewport }: { viewport: PdfViewerPagesModel }) 
                 eraseTool.finish(page.pageNumber, e);
               }}
             >
+              {insertedPageOnFile?.copyOf ? (
+                // Which page it is a copy of, as the inserted branch says.
+                <span
+                  className="pdf-viewer__duplicate-label"
+                  data-testid="pdf-duplicate-page-label"
+                  style={{
+                    position: "absolute",
+                    top: 8,
+                    left: "50%",
+                    transform: "translateX(-50%)",
+                    zIndex: 2,
+                    color: "#475569",
+                    background: "rgba(255, 255, 255, 0.92)",
+                    border: "1px solid rgba(100, 116, 139, 0.35)",
+                    borderRadius: 999,
+                    fontSize: 12,
+                    lineHeight: "18px",
+                    padding: "1px 10px",
+                    whiteSpace: "nowrap",
+                    pointerEvents: "none",
+                  }}
+                >
+                  {t("pdfViewer.duplicatePageLabel", { page: insertedPageOnFile.copyOf })}
+                </span>
+              ) : null}
               {/* The other members' selections on this page (pdfPeerSelections). */}
               <PdfPeerSelections
                 awareness={viewport.liveTransformRoom?.awareness}
@@ -7675,16 +7811,21 @@ export function PdfViewerPages({ viewport }: { viewport: PdfViewerPagesModel }) 
               ) : null}
               {textBoxAuthoring ? (
                 <PdfReaderTextBoxLayer
+                  // (The inserted branch's layer, kept when the page gets
+                  // here: see its key there.)
+                  key="pdf-reader-text-box-layer"
                   stackRanks={pageAnnotationStackRanks}
                   authoring={textBoxAuthoring}
                   pageIndex={page.pageNumber - 1}
                   cssWidth={(rotated ? page.height : page.width) * scale}
                   cssHeight={(rotated ? page.width : page.height) * scale}
                   documentHeight={rotated ? page.width : page.height}
-                  addMode={addTextMode}
-                  createKind={addTextKind}
+                  // (On a saved inserted page, a text box only: see
+                  // pageKeepsRecords.)
+                  addMode={pageKeepsRecords ? addTextMode : addTextMode && (addTextKind ?? "text") === "text"}
+                  createKind={pageKeepsRecords ? addTextKind : "text"}
                   onPlaced={onAddTextPlaced}
-                  onCreateTable={tableAuthoring?.writable ? (x, y, rows, columns) => {
+                  onCreateTable={pageKeepsRecords && tableAuthoring?.writable ? (x, y, rows, columns) => {
                     const width = (rotated ? page.height : page.width);
                     const height = (rotated ? page.width : page.height);
                     const table = createPdfTable({

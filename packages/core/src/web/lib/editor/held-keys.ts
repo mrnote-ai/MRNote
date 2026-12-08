@@ -37,6 +37,16 @@ export function hostHasTheKeyboard(host: Element | null | undefined, doc: Docume
   return !active || active === doc.body || host.contains(active);
 }
 
+
+
+
+
+
+
+const EDITABLE_SELECTOR = "[contenteditable]:not([contenteditable='false'])";
+/** A field of a window's own, whose keys are its own. */
+const OWN_FIELD_SELECTOR = `input, textarea, select, ${EDITABLE_SELECTOR}, [role='dialog']`;
+
 /**
  * The window hold (a document window opening: a file double-clicked, an import's
  * window, a page's window before its editor exists). It starts as soon as the window
@@ -57,6 +67,12 @@ let held: {
   stop: () => void;
   /** The capture field placed again in the window that holds now. */
   placeCapture: () => void;
+  /** Listens again, for another LONGEST_HOLD_MS. */
+  relisten: () => void;
+  /** Held until an editor takes the keys, while its window is there. */
+  untilTaken: boolean;
+  /** Its window was not there at the last look. */
+  goneOnce: boolean;
 } | null = null;
 
 /** A held shortcut that could not be typed safely later (Undo, Save, ...): not
@@ -142,26 +158,134 @@ function keepKeysTypedBefore(keys: readonly HeldKey[]): void {
   held.keys = merged;
 }
 
+/** The words of the hold's notices, in the window's language (set by the import window's duties). */
+export interface HeldKeysNoticeLabels {
+  waiting: (count: number) => string;
+  readOnly: string;
+  closed: string;
+  copy: string;
+  copied: string;
+}
+let noticeLabels: HeldKeysNoticeLabels | null = null;
+export function setHeldKeysNoticeLabels(labels: HeldKeysNoticeLabels | null): void {
+  noticeLabels = labels;
+}
+/** A hold notice shows once a key has waited this long untaken. */
+export const HELD_KEYS_NOTICE_AFTER_MS = 2_000;
+const NOTICE_ATTR = "data-held-keys-notice";
+/** A capture field refused because another element has the focus is looked at again this often, this many times. */
+const CAPTURE_RETRY_MS = 50;
+const CAPTURE_RETRIES = 40;
+
+function heldText(keys: readonly HeldKey[]): string {
+  return keys.map((key) => (key.kind === "text" ? key.text : key.kind === "enter" ? "\n" : key.kind === "tab" ? "\t" : "")).join("");
+}
+
+/**
+ * The hold says what it holds: an author typing into a window whose page is
+ * still opening sees that what they type is kept (no typing blind at a screen
+ * that shows nothing of it), and what the page could not take in the end (it
+ * opened read-only, the window went) is copied and shown to copy, never
+ * dropped without a word.
+ */
+function showHeldNotice(doc: Document, host: Element | null, kind: "waiting" | "readOnly" | "closed", keys: readonly HeldKey[]): void {
+  const labels = noticeLabels;
+  if (!labels) return;
+  const text = heldText(keys);
+  const place = host ?? doc.body;
+  let notice = place.querySelector<HTMLElement>(`[${NOTICE_ATTR}]`);
+  if (!notice) {
+    notice = doc.createElement("div");
+    notice.setAttribute(NOTICE_ATTR, "");
+    notice.setAttribute("role", "status");
+    notice.style.cssText = `position:${host ? "absolute" : "fixed"};left:50%;bottom:16px;transform:translateX(-50%);z-index:2147483000;` +
+      "max-width:min(520px,90%);padding:8px 12px;border-radius:8px;background:rgba(32,33,36,.92);color:#fff;font:13px/1.4 system-ui,sans-serif;pointer-events:auto;box-shadow:0 2px 8px rgba(0,0,0,.3);";
+    place.appendChild(notice);
+  }
+  notice.setAttribute("data-kind", kind);
+  notice.textContent = "";
+  const line = doc.createElement("div");
+  line.textContent = kind === "waiting" ? labels.waiting(Array.from(text).length) : kind === "readOnly" ? labels.readOnly : labels.closed;
+  notice.appendChild(line);
+  if (kind !== "waiting") {
+    const area = doc.createElement("textarea");
+    area.readOnly = true;
+    area.value = text;
+    area.rows = 3;
+    area.style.cssText = "display:block;width:100%;margin-top:6px;font-size:13px;color:#000;";
+    const copy = doc.createElement("button");
+    copy.type = "button";
+    copy.textContent = labels.copy;
+    copy.style.cssText = "margin-top:6px;";
+    // Written only on the author's press (never over what they copied before,
+    // never "copied" said for a write the browser refused): the field holds
+    // the text either way.
+    const said = doc.createElement("span");
+    said.style.cssText = "margin-inline-start:8px;";
+    copy.addEventListener("click", () => {
+      const done = () => { said.textContent = labels.copied; };
+      const viaField = () => {
+        area.select();
+        try { if (doc.execCommand?.("copy")) done(); } catch { /* the field still holds it */ }
+      };
+      const write = navigator.clipboard?.writeText(text);
+      if (write) void write.then(done, viaField);
+      else viaField();
+    });
+    notice.append(area, copy, said);
+  }
+}
+
+function clearHeldNotice(doc: Document, host: Element | null): void {
+  host?.querySelector(`[${NOTICE_ATTR}][data-kind="waiting"]`)?.remove();
+  doc.querySelector(`[${NOTICE_ATTR}][data-kind="waiting"]`)?.remove();
+}
+
 /** Starts holding the keys typed into window `windowId` until the editor takes them.
  * Held already for a window that is gone (it became this one): its keys carry over. */
-export function holdKeysWhileWindowOpens(windowId: string): void {
+export function holdKeysWhileWindowOpens(windowId: string, options: { untilTaken?: boolean } = {}): void {
   if (typeof document === "undefined") return;
   const doc = document;
   if (held) {
+    if (options.untilTaken) held.untilTaken = true;
     if (held.windowId !== windowId && !windowElement(doc, held.windowId)) {
       held.windowId = windowId;
-      if (!held.listening) held.listening = true;
+      held.goneOnce = false;
+      held.relisten();
       // The field went with the window it stood in: an input method composing
       // in the new window composes into a field of its own again.
+      held.placeCapture();
+    } else if (held.windowId === windowId) {
+      // Asked again for the same window after its hold stopped listening (past
+      // its time, its keys kept for the editor): it listens again. It used to
+      // stay deaf: a key typed as an import's first pages handed over to the
+      // page, the hold of the import's opening long past its time, reached
+      // only <body> (sp22 a12c5: one of 50 keys lost).
+      if (!held.listening) held.relisten();
+      // Asked again (the first pages going with the focus): its field takes
+      // the focus once the editor that had it is gone, so text committed with
+      // no key event (an input method, a platform's insertText) lands there,
+      // not on <body> (sp22 a12c6: the key typed in that gap lost).
       held.placeCapture();
     }
     return;
   }
   let capture: HTMLTextAreaElement | null = null;
   let composing = false;
+  let noticeTimer: ReturnType<typeof setTimeout> | null = null;
   const take = (key: HeldKey) => {
     if (!held) return;
     heldWithCorrection(held.keys, key);
+    const host = windowElement(doc, held.windowId);
+    // Shown already: kept up to date; else once a key has waited a moment.
+    if (host?.querySelector(`[${NOTICE_ATTR}][data-kind="waiting"]`)) {
+      showHeldNotice(doc, host, "waiting", held.keys);
+    } else if (noticeTimer === null) {
+      noticeTimer = setTimeout(() => {
+        noticeTimer = null;
+        if (held && held.keys.length) showHeldNotice(doc, windowElement(doc, held.windowId), "waiting", held.keys);
+      }, HELD_KEYS_NOTICE_AFTER_MS);
+    }
   };
   const ours = (event: Event): HTMLElement | null => {
     // Held for a document whose window does not exist yet (holdKeysForOpeningDocument):
@@ -176,16 +300,39 @@ export function holdKeysWhileWindowOpens(windowId: string): void {
     const host = windowElement(doc, held?.windowId ?? windowId);
     if (!host?.classList.contains("wm-window--focused") || !hostHasTheKeyboard(host, doc)) return null;
     const target = event.target;
-    // A field of the window's own (a title, a find box) keeps its keys.
-    if (target instanceof Element && target !== capture && target !== doc.body && target.closest("input, textarea, select, [contenteditable='true'], [role='dialog']")) return null;
+    // A field of the window's own (a title, a find box, a text box) keeps its keys.
+    if (target instanceof Element && target !== capture && target !== doc.body && target.closest(OWN_FIELD_SELECTOR)) return null;
     return host;
   };
+  let captureRetries = 0;
+  let captureRetry: ReturnType<typeof setTimeout> | null = null;
   const placeCapture = () => {
     const opening = (held?.windowId ?? windowId) === OPENING_WINDOW;
     const host = opening ? doc.body : windowElement(doc, held?.windowId ?? windowId);
     if (!host) return;
+    const retryLater = () => {
+      // The editor that has the focus may be on its way out (an import's first
+      // pages handing over): looked at again a moment later, for a while.
+      if (captureRetries >= CAPTURE_RETRIES) return;
+      captureRetries += 1;
+      if (captureRetry !== null) clearTimeout(captureRetry);
+      captureRetry = setTimeout(() => {
+        captureRetry = null;
+        if (held?.listening) placeCapture();
+      }, CAPTURE_RETRY_MS);
+    };
     if (capture && capture.isConnected) {
-      if (host.contains(capture)) return;
+      if (host.contains(capture)) {
+        // Placed before another element took the focus: it takes it back once
+        // nothing else has it.
+        const now = doc.activeElement;
+        if (now === capture) return;
+        if (!now || now === doc.body) {
+          captureRetries = 0;
+          capture.focus({ preventScroll: true });
+        } else retryLater();
+        return;
+      }
       // The opening's field (in the body) gives way to the window's own; a
       // composition still going in it ends there (its committed text is held).
       capture.remove();
@@ -193,7 +340,11 @@ export function holdKeysWhileWindowOpens(windowId: string): void {
       composing = false;
     }
     const active = doc.activeElement;
-    if (active && active !== doc.body) return;
+    if (active && active !== doc.body) {
+      retryLater();
+      return;
+    }
+    captureRetries = 0;
     capture = doc.createElement("textarea");
     capture.setAttribute(CAPTURE_ATTR, "");
     capture.setAttribute("aria-hidden", "true");
@@ -234,19 +385,56 @@ export function holdKeysWhileWindowOpens(windowId: string): void {
     event.preventDefault();
     take(key);
   };
-  const timer = setTimeout(() => {
-    // Past its time it listens no more; what it held waits for the editor.
-    if (held) held.listening = false;
-    capture?.remove();
-  }, LONGEST_HOLD_MS);
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  const listenFor = () => {
+    if (timer !== null) clearTimeout(timer);
+    timer = setTimeout(() => {
+      // A Word file's window held until its page's editor takes the keys
+      // (untilTaken): a large file's page takes input past this time as a
+      // rule, and a key typed then reached nothing. It goes on listening
+      // while its window is there and no editor in it has opened read-only
+      // (an editor that takes input takes the keys and ends the hold).
+      if (held?.untilTaken) {
+        const host = windowElement(doc, held.windowId);
+        const opened = host?.querySelector('.ProseMirror[data-page-hydrated]');
+        if (host && !(opened && opened.getAttribute("contenteditable") !== "true")) {
+          listenFor();
+          return;
+        }
+        // Gone a moment ago: its page's window may yet take the hold on
+        // (a window swapped for another holds again): looked at once more.
+        if (!host && !held.goneOnce) {
+          held.goneOnce = true;
+          listenFor();
+          return;
+        }
+        // The page opened read-only, or its window went: what was typed is
+        // copied and shown to copy.
+        if (held.keys.length) {
+          clearHeldNotice(doc, host ?? null);
+          showHeldNotice(doc, host ?? null, host ? "readOnly" : "closed", held.keys);
+        }
+      }
+      // Past its time it listens no more; what it held waits for the editor.
+      if (held) held.listening = false;
+      capture?.remove();
+    }, LONGEST_HOLD_MS);
+  };
+  listenFor();
   doc.addEventListener("keydown", onKey, true);
   held = {
     windowId,
+    untilTaken: options.untilTaken === true,
+    goneOnce: false,
     keys: [],
     listening: true,
     stop: () => {
       if (held?.windowId) lastHeldWindowId = held.windowId;
-      clearTimeout(timer);
+      if (timer !== null) clearTimeout(timer);
+      if (noticeTimer !== null) clearTimeout(noticeTimer);
+      if (captureRetry !== null) clearTimeout(captureRetry);
+      // Taken by the editor: the keys are in the page, the waiting notice goes.
+      clearHeldNotice(doc, held ? windowElement(doc, held.windowId) : null);
       doc.removeEventListener("keydown", onKey, true);
       const hadFocus = capture !== null && doc.activeElement === capture;
       capture?.remove();
@@ -255,8 +443,31 @@ export function holdKeysWhileWindowOpens(windowId: string): void {
       held = null;
     },
     placeCapture: () => placeCapture(),
+    relisten: () => {
+      if (held) held.listening = true;
+      listenFor();
+    },
   };
   placeCapture();
+}
+
+/** The hold's capture field, placed again now that nothing has the focus (a view
+ * that had it went after the hold began): text an input method or a platform's
+ * insertText commits, with no key event, is held there too. */
+export function placeHeldKeysCapture(): void {
+  held?.placeCapture();
+}
+
+/**
+ * Ends the hold of window `windowId` without an editor taking it: the window
+ * turned out to show a page whose editor takes no held keys (a PDF, a
+ * workbook, a deck, code -- only a document's editor does, `takeHeldKeysForWindow`).
+ * Its keys are its own surface's from here on. Left to its 30 s, the hold
+ * kept every character typed into such a window where no form field had the
+ * focus, for an editor that never came.
+ */
+export function releaseKeysHeldForWindow(windowId: string): void {
+  if (held && windowId && held.windowId === windowId) held.stop();
 }
 
 /** The window around `element`, for `returnKeysToWindow`. */
@@ -337,7 +548,7 @@ function keyIsTheDocuments(target: EventTarget | null, host: Element): boolean {
   if (target.closest("input, textarea, select, [role='dialog']")) return false;
   // Another editable surface in the window (a comment, a field) keeps its keys;
   // the document's own editor (.ProseMirror) is the one being handed over.
-  const editable = target.closest<HTMLElement>("[contenteditable='true']");
+  const editable = target.closest<HTMLElement>(EDITABLE_SELECTOR);
   // An import's editable first pages over the window (LocalFilePreviewLayer,
   // marked only while importEditableFirstPagesEnabled) take their own keys:
   // they are handed to the page with what was typed there
@@ -484,8 +695,19 @@ export function keyHeldForDocument(event: KeyboardEvent, host: Element | null): 
 }
 
 /** The view `typeHeldKeys` types into (a TipTap editor's, or a bare one). */
+/**
+ * Dispatched on the editor's DOM (bubbling) just before held keys are typed
+ * into it: they are the author's typing, made by no event of theirs on that
+ * editor. A first-pages preview counts it as the author's touch
+ * (DocxFirstPagesPreview: the document before them is the one its edits are
+ * planned against; taken after them, the hand-over paired nothing and gave
+ * every key back, sp0x ab-05 R546-D75).
+ */
+export const HELD_KEYS_TYPING_EVENT = "mrai-held-keys-typing";
+
 export interface HeldKeysTarget {
   readonly view: {
+    readonly dom?: EventTarget;
     readonly state: { readonly selection: { readonly from: number; readonly to: number }; readonly tr: { insertText(text: string, from?: number, to?: number): unknown } };
     dispatch(tr: never): void;
     someProp(name: "handleTextInput", f: (handler: (view: never, from: number, to: number, text: string, deflt: () => unknown) => boolean | void) => boolean | void): boolean | void;
@@ -498,6 +720,13 @@ export interface HeldKeysTarget {
  * keys through its key bindings. */
 export function typeHeldKeys(editor: HeldKeysTarget, keys: readonly HeldKey[]): void {
   const { view } = editor;
+  if (keys.length) {
+    try {
+      view.dom?.dispatchEvent(new Event(HELD_KEYS_TYPING_EVENT, { bubbles: true }));
+    } catch {
+      // no DOM to tell: typed all the same
+    }
+  }
   for (const key of keys) {
     if (key.kind === "arrow") {
       moveCaretFor(view as unknown as EditorView, key.key);

@@ -14,6 +14,11 @@
  */
 
 import { nearestKnownCellMap } from "./cell-map-lineage";
+import {
+  type ConditionalFormatRule,
+  MAX_CONDITIONAL_FORMATS,
+  ruleSplitByLineEdit,
+} from "./conditional-format";
 import { recordFontDrawn } from "./cell-record-font";
 import { filterResultMovedWithColumns, remappedFilterResult } from "./filter-result";
 import { spreadsheetDefaultNames } from "./default-names";
@@ -1364,6 +1369,44 @@ function remapRanged<R extends StructuralRanged>(
     out.push({ ...moved, range });
   }
   return out;
+}
+
+
+
+
+
+
+
+
+
+function remapConditionalFormats(
+  rules: StructuralRanged[] | undefined,
+  axis: StructuralAxis,
+  at: number,
+  delta: number,
+  scope?: StructuralChangeScope,
+): StructuralRanged[] | undefined {
+  if (!rules || !scope) return remapRanged(rules, axis, at, delta, scope);
+  const edit = (rule: ConditionalFormatRule): ConditionalFormatRule | null => {
+    const moved = remapRanged([rule as unknown as StructuralRanged], axis, at, delta, scope);
+    return (moved?.[0] as unknown as ConditionalFormatRule | undefined) ?? null;
+  };
+  const out: StructuralRanged[] = [];
+  const after: StructuralRanged[] = [];
+  for (const rule of rules) {
+    const split = ruleSplitByLineEdit(rule as unknown as ConditionalFormatRule, axis, at, delta, edit);
+    const first = split?.[0];
+    if (split && first) {
+      out.push(first as unknown as StructuralRanged);
+      for (const rest of split.slice(1)) after.push(rest as unknown as StructuralRanged);
+      continue;
+    }
+    const moved = remapRanged([rule], axis, at, delta, scope)?.[0];
+    if (moved) out.push(moved);
+  }
+  if (after.length === 0) return out;
+  if (out.length + after.length > MAX_CONDITIONAL_FORMATS) return remapRanged(rules, axis, at, delta, scope);
+  return [...out, ...after];
 }
 
 /** One {r1,c1,r2,c2} box after a line insert/delete, or null when erased. */
@@ -3009,7 +3052,7 @@ function remapOverlays<T extends StructuralSheet>(
   // line). Previously carried through verbatim at OLD coordinates = the blind
   // spot: a rule recoloring a deleted/shifted band after the next edit.
   if (sheet.conditionalFormats)
-    patch.conditionalFormats = remapRanged(sheet.conditionalFormats, axis, at, delta, scope);
+    patch.conditionalFormats = remapConditionalFormats(sheet.conditionalFormats, axis, at, delta, scope);
   // The sheet's Ignore Error ranges move with their cells, as Excel moves an
   
   if (sheet.ignoredErrorRanges)
@@ -3831,12 +3874,68 @@ export function inheritInsertedLineFormats<T extends StructuralSheet>(
     const capped = sizes as { rowHeights?: Record<string, number> };
     capped.rowHeights = withinCap(capped.rowHeights ?? {}, MAX_GRID_ROW_SIZE_OVERRIDES) as Record<string, number>;
   }
-  if (!cells && !nextLineStyles && !sizes) return sheet;
+  // The conditional formats and validations of the line above (left) come
+  // with its format: Excel grows each area that ends on the source line over
+  // the inserted ones (Windows Excel 16, xlsx-rounds night179 x1053: A1:A5
+  // with row 6 inserted reads A1:A6, 6:8 inserted A1:A8, B1:B5 with column C
+  // inserted B1:C5, a validation on C1:C5 C1:C6; an area starting on the
+  
+  // A table's own row (`span`) is not a line insert.
+  const rules = span ? null : rulesGrownOverInsertedLines(sheet, axis, source, n);
+  if (!cells && !nextLineStyles && !sizes && !rules) return sheet;
   return {
     ...sheet,
     ...(cells ? { cells } : {}),
     ...(nextLineStyles ? { [field]: nextLineStyles } : {}),
     ...(sizes ?? {}),
+    ...(rules ?? {}),
+  };
+}
+
+
+
+
+
+function rulesGrownOverInsertedLines(
+  sheet: StructuralSheet,
+  axis: StructuralAxis,
+  source: number,
+  count: number,
+): { conditionalFormats?: StructuralRanged[]; validations?: StructuralRanged[] } | null {
+  if ((globalThis as { __xlsxInsertGrowsRulesOff?: unknown }).__xlsxInsertGrowsRulesOff === true) return null;
+  const last = (axis === "row" ? MAX_ROWS : MAX_COLS) - 1;
+  const grow = (box: StructuralRanged["range"]): StructuralRanged["range"] => {
+    const end = axis === "row" ? box.r2 : box.c2;
+    if (end !== source) return box;
+    const grown = Math.min(source + count, last);
+    return axis === "row" ? { ...box, r2: grown } : { ...box, c2: grown };
+  };
+  const growRules = (rules: StructuralRanged[] | undefined): StructuralRanged[] | null => {
+    if (!rules) return null;
+    let changed = false;
+    const out = rules.map((rule) => {
+      const rawAreas = (rule as { areas?: unknown }).areas;
+      const areas = Array.isArray(rawAreas) && rawAreas.length > 0 ? (rawAreas as StructuralRanged["range"][]) : null;
+      if (areas) {
+        // The first area stays the rule's `range`, as remapRanged keeps it.
+        const grownAreas = areas.map(grow);
+        if (grownAreas.every((area, index) => area === areas[index])) return rule;
+        changed = true;
+        return { ...rule, range: grownAreas[0] ?? rule.range, areas: grownAreas };
+      }
+      const range = grow(rule.range);
+      if (range === rule.range) return rule;
+      changed = true;
+      return { ...rule, range };
+    });
+    return changed ? out : null;
+  };
+  const conditionalFormats = growRules(sheet.conditionalFormats);
+  const validations = growRules(sheet.validations);
+  if (!conditionalFormats && !validations) return null;
+  return {
+    ...(conditionalFormats ? { conditionalFormats } : {}),
+    ...(validations ? { validations } : {}),
   };
 }
 

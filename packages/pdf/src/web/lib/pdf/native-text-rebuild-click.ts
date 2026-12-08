@@ -34,6 +34,75 @@ export type PdfNativeTextRebuildClickHandle = (() => void) & { repeat: () => voi
 const REPEAT_WINDOW_MS = 500;
 const REPEAT_DISTANCE_PX = 8;
 
+let pressOrder = 0;
+
+
+
+
+
+
+
+export function nextPdfNativeTextPressSeq(): number { return ++pressOrder; }
+export function lastPdfNativeTextPressSeq(): number { return pressOrder; }
+
+
+
+
+
+
+
+
+
+
+export function pdfNativeTextPressRepeatsClick(
+  press: Readonly<{ clientX: number; clientY: number; at?: number; seq?: number }> | null | undefined,
+  click: Readonly<{ clientX: number; clientY: number; timeStamp: number; pressSeq?: number }>,
+): boolean {
+  if (!press || press.at === undefined) return false;
+  const after = press.seq !== undefined && click.pressSeq !== undefined
+    ? press.seq > click.pressSeq && press.at >= click.timeStamp
+    : press.at > click.timeStamp;
+  return after && press.at - click.timeStamp <= REPEAT_WINDOW_MS &&
+    Math.hypot(press.clientX - click.clientX, press.clientY - click.clientY) <= REPEAT_DISTANCE_PX;
+}
+
+
+
+
+
+
+
+
+export function pdfNativeTextKeptClickTakenByEditor(
+  press: Readonly<{ clientX: number; clientY: number; at?: number; seq?: number; inEditor?: boolean }> | null | undefined,
+  click: Readonly<{ clientX: number; clientY: number; timeStamp: number; pressSeq?: number }>,
+  lineOpen: boolean,
+): boolean {
+  return lineOpen && press?.inEditor === true && pdfNativeTextPressRepeatsClick(press, click);
+}
+
+/** The line editor's input (PdfNativeListTextEditDialog renders it with this
+ * test id). The press record looked for it by an id it never had
+ * (`#pdf-native-list-text-edit-input`): no press was ever "in the editor",
+ * and a kept click still put the caret again over the one the second press
+ * placed (ribbon walk rw0154/rw0179/rw0204/rw0207, 12-07/08: the caret two
+ * to four characters before the word pressed, a few hundred ms later). */
+export const PDF_NATIVE_TEXT_LINE_EDITOR_TEST_ID = "pdf-native-list-text-edit-input";
+const LINE_EDITOR = `textarea[data-testid="${PDF_NATIVE_TEXT_LINE_EDITOR_TEST_ID}"]`;
+
+/** Whether a press landed in a line's editor. */
+export function pdfNativeTextPressInLineEditor(target: EventTarget | null): boolean {
+  return typeof Element !== "undefined" && target instanceof Element && target.closest(LINE_EDITOR) !== null;
+}
+
+/** Whether a line is open for the kept click's purpose: the window counts
+ * the line as edited (`editing`), or a line's editor is shown -- also the
+ * provisional one shown while a line pressed during a rebuild is prepared,
+ * which the window does not count yet and whose caret the second press of
+ * the double click placed all the same. */
+export function pdfNativeTextLineOpenForKeptClick(editing: boolean, doc: Document | null | undefined): boolean {
+  return editing || Boolean(doc?.querySelector(LINE_EDITOR)?.isConnected);
+}
 const EDIT_BOX = 'span[data-pdf-native-text-edit-box="true"]';
 const SELECTED = "data-pdf-native-text-edit-selected";
 /** A box held as a picture while the layer is rebuilt (text-layer-ghost). */
@@ -72,6 +141,13 @@ export function queuePdfNativeTextRebuildClick(input: Readonly<{
   onSettled?: (outcome: "activated" | "expired" | "superseded") => void;
   /** Whether what the reader did since makes this click out of date. */
   isSuperseded?: () => boolean;
+  /** The kept click is already known to be part of a double click (its
+   * `detail` was 2 or more). */
+  repeated?: boolean;
+  /** Whether the reader pressed again for this click since, where the page's
+   * own `repeat` cannot hear it (pdfNativeTextPressRepeatsClick). Read when
+   * the box is activated. */
+  pressedAgain?: () => boolean;
 }>): PdfNativeTextRebuildClickHandle {
   const findPage = () => input.root.querySelector<HTMLElement>(`.pdf-viewer__page[data-page-number="${input.pageNumber}"]`);
   const page = findPage();
@@ -80,7 +156,7 @@ export function queuePdfNativeTextRebuildClick(input: Readonly<{
     return Object.assign(() => undefined, { repeat: () => undefined });
   }
   const keptAt = Date.now();
-  let repeated = false;
+  let repeated = input.repeated === true;
   const fraction = { x: (input.clientX - rect.left) / rect.width, y: (input.clientY - rect.top) / rect.height };
   let frame = 0;
   let done = false;
@@ -118,6 +194,11 @@ export function queuePdfNativeTextRebuildClick(input: Readonly<{
     if (input.isSuperseded?.()) { finish("superseded"); return; }
     const current = findPage();
     const hit = current ? findPdfNativeTextBoxAtPagePoint(current, fraction) : null;
+    // (A double click whose first press opened the line: activated as one
+    // click, the open line was taken back to a block selected, its caret
+    // gone -- Home did nothing and the words typed went after the line's
+    
+    if (!repeated && input.pressedAgain?.()) repeated = true;
     if (hit && input.activate(hit.span, hit.point, repeated)) { activated = hit.span; finish("activated"); return; }
     // Interactivity can return without a DOM change this observer sees.
     clearTimeout(poll);

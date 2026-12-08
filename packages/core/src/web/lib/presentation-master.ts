@@ -329,6 +329,9 @@ export function normalizeCatalogBackground(
  * bundle, layered on top of the deck theme. Both are optional so a bare master
  * (just an id + name) is valid and contributes nothing beyond grouping.
  */
+/** A colour scheme's twelve slots (ECMA-376 20.1.6.2 `a:clrScheme`). */
+const MASTER_SCHEME_SLOTS = ["dk1", "lt1", "dk2", "lt2", "accent1", "accent2", "accent3", "accent4", "accent5", "accent6", "hlink", "folHlink"] as const;
+
 export interface SlideMaster {
   id: string;
   name: string;
@@ -360,6 +363,13 @@ export interface SlideMaster {
    * surface draws its links in `hlink` (`presentationHyperlinkStyle`).
    */
   linkColors?: { hlink?: string; folHlink?: string };
+  /**
+   * The colour scheme of the theme this master is bound to, its twelve
+   * slots as drawn (readings row 1056); read-only. A theme change repaints
+   * this master's slides from it (`nativeSlideThemeFollow`): the deck theme
+   * states only the first slide's master's scheme.
+   */
+  colorSlots?: Partial<Record<string, string>>;
   /**
    * The master's own colour map (`p:clrMap`: Background 1 / Text 1 /
    * Background 2 / Text 2 to a theme slot) and the colour each names in the
@@ -454,6 +464,15 @@ export function normalizeMaster(
       if (typeof value === "string" && /^#[0-9a-f]{6}$/i.test(value)) linkColors[slot] = value.toLowerCase();
     }
     if (linkColors.hlink || linkColors.folHlink) master.linkColors = linkColors;
+  }
+  if (record.colorSlots && typeof record.colorSlots === "object" && !Array.isArray(record.colorSlots)) {
+    const raw = record.colorSlots as Record<string, unknown>;
+    const colorSlots: Record<string, string> = {};
+    for (const slot of MASTER_SCHEME_SLOTS) {
+      const value = raw[slot];
+      if (typeof value === "string" && /^#[0-9a-f]{6}$/i.test(value)) colorSlots[slot] = value.toLowerCase();
+    }
+    if (Object.keys(colorSlots).length) master.colorSlots = colorSlots;
   }
   // Both or neither: a map without its colours (or the colours without the
   // map) cannot be drawn exactly, and the deck theme's is then the one.
@@ -1136,15 +1155,29 @@ const MASTER_BACKGROUND_FIELDS = [
   "backgroundPattern",
 ] as const satisfies readonly (keyof DeckTheme)[];
 
-/**
- * What a master states of its own that Design > Themes takes away: its
- * background, and Slide Master > Fonts (`fontFamily`), which is the fonts of
- * the master's theme part -- a theme picked replaces that part whole
- * (ISO/IEC 29500-1 §20.1.6.10), its font scheme with it.
- */
+
+
+
+
+
+
+
+
+
+
+
+
 const MASTER_THEME_PICK_FIELDS = [
   ...MASTER_BACKGROUND_FIELDS,
   "fontFamily",
+  "titleFontSize",
+  "titleColor",
+  "titleBold",
+  "titleItalic",
+  "bodyFontSize",
+  "bodyTextColor",
+  "bodyBold",
+  "bodyItalic",
 ] as const satisfies readonly (keyof DeckTheme)[];
 
 

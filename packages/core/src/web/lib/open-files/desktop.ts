@@ -12,7 +12,13 @@
 
 import { lazyFile } from "../document-import/lazy-file";
 import { lazyFileReader } from "../document-import/lazy-file";
-import { desktopExistingPage, markDesktopExistingPage, markDesktopLocalFile, markedDesktopLocalFileToken } from "../desktop-local-files";
+import {
+  desktopExistingPage,
+  markDesktopExistingPage,
+  markDesktopLocalFile,
+  markDesktopOriginalToken,
+  markedDesktopLocalFileToken,
+} from "../desktop-local-files";
 
 export interface DesktopDefaultAppState {
   /** "direct": the app sets itself, macOS confirming each type; "settings": the system's page opens (Windows). */
@@ -42,8 +48,12 @@ interface DesktopOpenedFile {
   readonly token?: string;
   /** MRNote Classic: the token its API reads the file by, where it is. */
   readonly localToken?: string;
-  /** MRNote Classic: the page this file already became, unchanged since. */
+  /** MRNote Classic, and a document opened from the desktop shell's
+   * Locations: the page this file already became, unchanged since. */
   readonly existingPage?: { readonly pageId: string; readonly notebookId: string };
+  /** The desktop shell: a document opened from Locations, the token its page
+   * is linked to it by (lib/desktop-local-files markDesktopOriginalToken). */
+  readonly originalToken?: string;
 }
 
 /** A page a document opened from the system already became (unchanged since). */
@@ -140,15 +150,18 @@ export async function takeDesktopOpenFiles(options: { keep?: boolean } = {}): Pr
     return opened.flatMap((file): File[] => {
       if (file.data) {
         return [
-          markDesktopExistingPage(
-            markDesktopLocalFile(
-              new File([new Uint8Array(file.data)], file.name, {
-                type: file.type,
-                lastModified: file.lastModified,
-              }),
-              file.localToken,
+          markDesktopOriginalToken(
+            markDesktopExistingPage(
+              markDesktopLocalFile(
+                new File([new Uint8Array(file.data)], file.name, {
+                  type: file.type,
+                  lastModified: file.lastModified,
+                }),
+                file.localToken,
+              ),
+              file.existingPage,
             ),
-            file.existingPage,
+            file.originalToken,
           ),
         ];
       }
@@ -167,7 +180,7 @@ export async function takeDesktopOpenFiles(options: { keep?: boolean } = {}): Pr
           ),
           file.localToken,
         ),
-      ].map((opened) => markDesktopExistingPage(opened, file.existingPage));
+      ].map((opened) => markDesktopOriginalToken(markDesktopExistingPage(opened, file.existingPage), file.originalToken));
     });
   } catch {
     return [];

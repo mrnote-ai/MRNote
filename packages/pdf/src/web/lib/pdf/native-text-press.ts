@@ -55,6 +55,19 @@ export function readPdfNativeTextDoublePress(target: Element | null | undefined)
     performance.now() - last.time <= PDF_NATIVE_TEXT_DOUBLE_PRESS_MS ? last : null;
 }
 
+/** How long after a press on a box a press on what it brought up under the
+ * pointer is still the second of the same double click. */
+export const PDF_NATIVE_TEXT_SECOND_PRESS_MS = 500;
+
+/** The press just made on `target`, whatever its count: the first of a
+ * double click whose second lands on something the first brought up under
+ * the pointer -- the open editor's own frame handle at the line's end --
+ * which the reader never sees. */
+export function readPdfNativeTextPressJustMade(target: Element | null | undefined): PdfNativeTextPress | null {
+  return target && last && last.target === target &&
+    performance.now() - last.time <= PDF_NATIVE_TEXT_SECOND_PRESS_MS ? last : null;
+}
+
 /** The editor took the double click: it does not speak again. */
 export function takePdfNativeTextDoublePress(press: PdfNativeTextPress): void {
   if (last === press) last = null;

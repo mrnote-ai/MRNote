@@ -717,6 +717,7 @@ export function SpreadsheetRibbon({
             to or from Home unmounted the whole ribbon strip. */}
         <OfficeRibbonSurfaceStrip
           surface={activeTab === "home" ? "home" : "insert"}
+          foldGroups
           density="office"
           // Current Excel-Web object carriers use the shared canonical 100px
           // deck. Persistent secondary pages retain Spreadsheet's existing

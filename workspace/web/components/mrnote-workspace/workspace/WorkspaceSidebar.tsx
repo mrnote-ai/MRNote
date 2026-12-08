@@ -23,7 +23,7 @@ import { useMenuPresence } from "@/lib/use-menu-presence";
 import { useTranslations } from "next-intl";
 
 import { Star } from "@/components/office-ribbon/icons/houseIcons";
-import { apiGet } from "@/lib/api";
+import { AUTH_SESSION_RESTORED_EVENT, apiGet, isApiRequestError } from "@/lib/api";
 import { afterFirstScreen, firstScreenIsIn } from "@/lib/mrnote-workspace/after-first-screen";
 import { SIDEBAR_SNAPSHOT_VERSION, keepSidebarSnapshot, type SidebarSnapshot, type SidebarSnapshotRow } from "@/lib/mrnote-workspace/workspace/sidebar-snapshot";
 import { desktopBridge } from "@/lib/open-files/desktop";
@@ -60,6 +60,8 @@ import { WorkspaceSections } from "./WorkspaceSections";
 import { isSidebarGround } from "./WorkspaceTree";
 import { INBOX_EXIT_MS, isInboxShortcut, readInboxPinned } from "@/lib/mrnote-workspace/workspace/inbox-panel-prefs";
 import { announceVibeEntrance, cardRect } from "@/lib/mrnote-workspace/vibe/window-entrance";
+import type { GuestGateReason } from "@/components/console/GuestRegisterGate";
+import type { SidebarFootVisitor } from "./WorkspaceSidebarLate";
 
 // The parts drawn late, as modules held once fetched: a part whose module is here draws on its very
 // first render (next/dynamic draws nothing for a frame even when its chunk is in -- at the entry's
@@ -157,12 +159,24 @@ export type RenderCreateMenu = (look: {
   readonly testId: string;
   /** the button's icon (an MR icon) in place of the create menu's plus */
   readonly icon?: ReactNode;
+  /** the button shows its label beside the icon (a row); else the icon alone, the label its name and tip */
+  readonly labelled?: boolean;
   /** opened by the sidebar at a point, with no button (its + buttons: one menu for all of them) */
   readonly controlled?: { readonly open: boolean; readonly onOpenChange: (open: boolean) => void; readonly anchor: DOMRect | null };
   /** where the new page goes: inside a page (its access), or the section it is made from (§13) */
   readonly parentPageId?: string | null;
   readonly sidebarSection?: "shared" | "private";
 }) => ReactNode;
+
+
+
+
+
+
+
+export interface WorkspaceSidebarGuest {
+  readonly askAccount: (reason: GuestGateReason) => void;
+}
 
 /** The host's ways to the notebook's own surfaces (NotebookSidebar's handleTabClick). */
 export type WorkspaceSidebarTool = "ai_panel" | "memory_graph" | "calendar" | "messages" | "search" | "vibe_library";
@@ -179,6 +193,8 @@ export interface WorkspaceSidebarProps<P extends WorkspaceSidebarPage> {
   readonly folders: ReactNode;
   /** The list's loading / empty notes, drawn in "Private". */
   readonly notes: ReactNode;
+   
+  readonly extraSections?: readonly { readonly id: string; readonly label: string; readonly content: ReactNode }[];
   readonly renderCreateMenu: RenderCreateMenu;
   readonly onOpenTool: (tool: WorkspaceSidebarTool) => void;
   readonly onOpenPage: (page: P) => void;
@@ -193,6 +209,8 @@ export interface WorkspaceSidebarProps<P extends WorkspaceSidebarPage> {
   /** Kept mounted (and warm) while the sidebar is narrowed to its rail: the host's files list then
    * holds the list's id. */
   readonly concealed?: boolean;
+  /** A visitor's sidebar (WorkspaceSidebarGuest): unset for an account's. */
+  readonly guest?: WorkspaceSidebarGuest;
 }
 
 function useLateReady(): boolean {
@@ -310,8 +328,20 @@ function useKeepSnapshot(rootRef: { readonly current: HTMLElement | null }, note
 
 
 
-function SearchRow({ renderCreateMenu }: { readonly renderCreateMenu: RenderCreateMenu }) {
+function SearchRow({ renderCreateMenu, guest }: { readonly renderCreateMenu: RenderCreateMenu; readonly guest?: WorkspaceSidebarGuest }) {
   const t = useTranslations("console-notebooks");
+  // a visitor: the field and Cmd/Ctrl+K (CommandPalette's Quick Find) ask for an account, as the inbox and its shortcut do
+  const ask = guest?.askAccount;
+  useEffect(() => {
+    if (!ask) return undefined;
+    const search = () => ask("search");
+    window.addEventListener(QUICK_FIND_OPEN_EVENT, search);
+    attachQuickFindHost();
+    return () => {
+      window.removeEventListener(QUICK_FIND_OPEN_EVENT, search);
+      detachQuickFindHost();
+    };
+  }, [ask]);
   
   const [inboxOpen, setInboxOpen] = useState(false);
   const [inboxPinned, setInboxPinned] = useState(readInboxPinned);
@@ -322,28 +352,41 @@ function SearchRow({ renderCreateMenu }: { readonly renderCreateMenu: RenderCrea
       if (!isInboxShortcut(event)) return;
       event.preventDefault();
       event.stopPropagation();
-      setInboxOpen((open) => !open);
+      if (ask) ask("inbox");
+      else setInboxOpen((open) => !open);
     };
     document.addEventListener("keydown", shortcut, true);
     // a pinned inbox is there again on the next visit
-    const stop = readInboxPinned() ? afterFirstScreen(() => setInboxOpen(true)) : () => undefined;
+    const stop = !ask && readInboxPinned() ? afterFirstScreen(() => setInboxOpen(true)) : () => undefined;
     return () => {
       document.removeEventListener("keydown", shortcut, true);
       stop();
     };
-  }, []);
+  }, [ask]);
   // the inbox's unread count, read after the first screen and on the inbox's own refresh nudges: one badge for
   
   // unread @mentions in groups (ordinary group traffic is not counted); the conversations' lists load with it,
   // not in the first screen's chunk
   const [unread, setUnread] = useState(0);
   useEffect(() => {
+    // a visitor has no inbox to count
+    if (ask) return undefined;
     let live = true;
     let timer: number | null = null;
+    // a tab whose session has ended (signed out elsewhere, expired) stops asking every minute -- each ask was one
+    
+    // session is back
+    const pause = () => {
+      if (timer) window.clearInterval(timer);
+      timer = null;
+    };
     const notices = () =>
       apiGet<{ count?: number }>("/api/v1/mrnote-workspace/inbox/unread-count")
         .then((answer) => (typeof answer?.count === "number" ? answer.count : 0))
-        .catch(() => 0);
+        .catch((error: unknown) => {
+          if (isApiRequestError(error) && error.status === 401) pause();
+          return 0;
+        });
     const conversations = () =>
       Promise.all([import("@/lib/messaging-sdk"), import("@/lib/mrnote-workspace/workspace/inbox-messages")])
         .then(([sdk, inbox]) =>
@@ -356,21 +399,24 @@ function SearchRow({ renderCreateMenu }: { readonly renderCreateMenu: RenderCrea
       void Promise.all([notices(), conversations()]).then(([own, talk]) => {
         if (live) setUnread(own + talk);
       });
-    const stop = afterFirstScreen(() => {
+    const start = () => {
       read();
-      timer = window.setInterval(read, 60_000);
-    });
+      if (!timer) timer = window.setInterval(read, 60_000);
+    };
+    const stop = afterFirstScreen(start);
     window.addEventListener(COLLAB_INBOX_REFRESH_EVENT, read);
+    window.addEventListener(AUTH_SESSION_RESTORED_EVENT, start);
     return () => {
       live = false;
       stop();
-      if (timer) window.clearInterval(timer);
+      pause();
       window.removeEventListener(COLLAB_INBOX_REFRESH_EVENT, read);
+      window.removeEventListener(AUTH_SESSION_RESTORED_EVENT, start);
     };
-  }, [inboxOpen]);
+  }, [inboxOpen, ask]);
   return (
     <div className={styles.searchRow} data-testid="workspace-sidebar-search-row">
-      <button type="button" className={styles.search} onClick={() => openQuickFind()} data-testid="workspace-sidebar-search">
+      <button type="button" className={styles.search} onClick={() => (ask ? ask("search") : openQuickFind())} data-testid="workspace-sidebar-search">
         <ButtonGlyph kind="search" size={16} />
         <span className={styles.searchLabel} data-snap-text="">
           {t("mrnoteWorkspace.workspace.searchOrAsk")}
@@ -386,7 +432,7 @@ function SearchRow({ renderCreateMenu }: { readonly renderCreateMenu: RenderCrea
           aria-expanded={inboxOpen}
           aria-keyshortcuts="Meta+Alt+U Control+Alt+U"
           ref={inboxButtonRef}
-          onClick={() => setInboxOpen((open) => !open)}
+          onClick={() => (ask ? ask("inbox") : setInboxOpen((open) => !open))}
           data-testid="workspace-sidebar-inbox"
         >
           <ButtonGlyph kind="inbox" />
@@ -404,7 +450,7 @@ function SearchRow({ renderCreateMenu }: { readonly renderCreateMenu: RenderCrea
             testId: "workspace-sidebar-new",
           })}
         </span>
-        {inboxPresence.mounted ? (
+        {inboxPresence.mounted && !ask ? (
           <InboxPanel
             open={inboxOpen}
             motion={inboxPresence.state}
@@ -429,6 +475,7 @@ export function WorkspaceSidebar<P extends WorkspaceSidebarPage>({
   setTreeClosed,
   folders,
   notes,
+  extraSections,
   renderCreateMenu,
   onOpenTool,
   onOpenPage,
@@ -438,22 +485,35 @@ export function WorkspaceSidebar<P extends WorkspaceSidebarPage>({
   sectionsRef,
   onSectionsMouseDown,
   concealed = false,
+  guest,
 }: WorkspaceSidebarProps<P>) {
   const t = useTranslations("console-notebooks");
   const tc = useTranslations("console");
   const homeShown = useSyncExternalStore(subscribeOfficeHomeShown, officeHomeShown, () => false);
-  const mode = useSidebarMode();
-  const prefs = useSidebarPrefs();
+  // a visitor: Home, the default sections, nothing read or kept in an account (the invite card's dismissal: this tab)
+  const mode = useSidebarMode(!guest);
+  const storedPrefs = useSidebarPrefs(!guest);
+  const [guestInviteDismissed, setGuestInviteDismissed] = useState(false);
+  const prefs = guest ? { ...storedPrefs, invite_dismissed: guestInviteDismissed } : storedPrefs;
   const late = useLateReady();
   const pagesVersion = useMemo(
     () => `${allPages.length}:${allPages.reduce((sum, page) => sum + (page.sort_order ?? 0), 0)}:${allPages.map((page) => page.id.slice(0, 4)).join("")}`,
     [allPages],
   );
-  const sharing = useSidebarSharing(notebookId, pagesVersion, true);
+  const sharing = useSidebarSharing(notebookId, pagesVersion, !guest);
   const rootRef = useRef<HTMLDivElement | null>(null);
-  useKeepSnapshot(rootRef, notebookId, mode === "home" && !concealed);
+  useKeepSnapshot(rootRef, notebookId, mode === "home" && !concealed && !guest);
   const { openWindow } = useWindowManagerActions();
-  const openLibrary = (tab?: "recents") => openLibraryWindow(openWindow, notebookId, t("mrnoteWorkspace.library.title"), tab);
+  const openLibrary = (tab?: "recents") =>
+    guest ? guest.askAccount("library") : openLibraryWindow(openWindow, notebookId, t("mrnoteWorkspace.library.title"), tab);
+  const newChat = () => {
+    if (guest) {
+      guest.askAccount("chat");
+      return;
+    }
+    onOpenTool("ai_panel");
+    startNewAiChat(notebookId);
+  };
 
   // the utilities under the sections: import and Trash (no Templates or Customize sidebar, owner
   
@@ -465,10 +525,15 @@ export function WorkspaceSidebar<P extends WorkspaceSidebarPage>({
 
   return (
     <div ref={rootRef} className={styles.root} data-testid="workspace-sidebar" data-workspace-sidebar="" data-mode={mode}>
-      <SearchRow renderCreateMenu={renderCreateMenu} />
+      <SearchRow renderCreateMenu={renderCreateMenu} guest={guest} />
       <SidebarModeStrip
         value={mode}
         onChange={(next) => {
+          // a visitor stays on Home: the other views ask for an account
+          if (guest) {
+            if (next !== "home") guest.askAccount(next === "chat" ? "chat" : next === "calendar" ? "calendar" : "messages");
+            return;
+          }
           writeSidebarMode(next);
           
           
@@ -512,10 +577,7 @@ export function WorkspaceSidebar<P extends WorkspaceSidebarPage>({
                 data-testid="workspace-sidebar-new-chat"
                 icon={<SidebarGlyph kind="newChat" />}
                 label={t("mrnoteWorkspace.workspace.newChat")}
-                onClick={() => {
-                  onOpenTool("ai_panel");
-                  startNewAiChat(notebookId);
-                }}
+                onClick={newChat}
               />
               {
 }
@@ -549,9 +611,21 @@ export function WorkspaceSidebar<P extends WorkspaceSidebarPage>({
               folders={folders}
               notes={notes}
               upcoming={(limit) =>
-                late ? <Late.Upcoming limit={limit} days={7} notebookId={notebookId} onOpenCalendar={() => onOpenTool("calendar")} /> : <div className={rowStyles.note} />
+                late ? (
+                  <Late.Upcoming
+                    limit={limit}
+                    days={7}
+                    notebookId={notebookId}
+                    onOpenCalendar={() => (guest ? guest.askAccount("calendar") : onOpenTool("calendar"))}
+                    visitor={guest ? { onNewMeetingNotes: () => guest.askAccount("ai") } : undefined}
+                  />
+                ) : (
+                  <div className={rowStyles.note} />
+                )
               }
-              startCollaborating={late ? <Late.Invite notebookId={notebookId} variant="row" /> : null}
+              startCollaborating={
+                late ? <Late.Invite notebookId={notebookId} variant="row" onInvite={guest ? () => guest.askAccount("shared") : undefined} /> : null
+              }
               late={late}
               onViewAllRecents={() => openLibrary("recents")}
               onOpenPage={onOpenPage}
@@ -562,7 +636,9 @@ export function WorkspaceSidebar<P extends WorkspaceSidebarPage>({
               sharedWith={sharing.sharedWith}
               people={sharing.people}
               beforeTrash={beforeTrash}
+              extraSections={extraSections}
               renderCreateMenu={renderCreateMenu}
+              guest={guest}
             />
           </>
         ) : mode === "chat" ? (
@@ -616,7 +692,8 @@ export function WorkspaceSidebar<P extends WorkspaceSidebarPage>({
         <Late.Invite
           notebookId={notebookId}
           variant="card"
-          onDismiss={() => writeSidebarPrefs((current) => ({ ...current, invite_dismissed: true }))}
+          onDismiss={() => (guest ? setGuestInviteDismissed(true) : writeSidebarPrefs((current) => ({ ...current, invite_dismissed: true })))}
+          onInvite={guest ? () => guest.askAccount("shared") : undefined}
         />
       ) : null}
     </div>
@@ -685,9 +762,18 @@ export function WorkspaceQuickFindHost<P extends WorkspaceSidebarPage>({
 
 /** The foot: the workspace (switch, account), help, the apps. Drawn after the first screen; until
  * then the host's own foot stands (`fallback`). */
-export function WorkspaceSidebarFoot({ notebookId, fallback }: { readonly notebookId: string; readonly fallback: ReactNode }) {
+export function WorkspaceSidebarFoot({
+  notebookId,
+  fallback,
+  visitor,
+}: {
+  readonly notebookId: string;
+  readonly fallback: ReactNode;
+  /** A visitor's foot (WorkspaceSidebarLate's SidebarFootVisitor). */
+  readonly visitor?: SidebarFootVisitor;
+}) {
   const late = useLateReady();
-  return late ? <Late.Foot notebookId={notebookId} /> : <>{fallback}</>;
+  return late ? <Late.Foot notebookId={notebookId} visitor={visitor} /> : <>{fallback}</>;
 }
 
 /** Favourite toggle for a page row's trailing actions. */

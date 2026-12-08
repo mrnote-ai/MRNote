@@ -63,7 +63,7 @@ import type { PresentationPictureCropFeatureId } from "@mrnote/core/web/componen
 import type { PresentationTaskPaneDock } from "../../../../lib/presentation/presentationTaskPaneDock";
 import type { OfficePictureEffectKind, OfficePictureEffectValues } from "@mrnote/core/web/lib/office-picture-effects.ts";
 import { presentationPictureStyleBorder } from "@mrnote/core/web/lib/presentation-picture-style-native.ts";
-import { presentationPictureEffectsBlocker } from "../../../../lib/presentation-picture-effects";
+import { presentationPictureEffectsBlocker } from "@mrnote/core/web/lib/presentation-picture-effects.ts";
 import { officeEffectsPaneSections } from "@mrnote/core/web/components/office-ribbon/officeEffectsPaneSections.tsx";
 import type { OFFICE_GLOW_ACCENTS } from "@mrnote/core/web/lib/office-picture-effects.ts";
 import { presentationEffectsPaneLabels } from "@mrnote/core/web/components/notebook/contents/presentation/presentationEffectsLabels.ts";

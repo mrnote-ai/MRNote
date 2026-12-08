@@ -112,7 +112,7 @@ import { shortestTurn, type LiveTransformFrame } from "@mrnote/core/web/lib/coll
 import { normalizeLinkTitle } from "@mrnote/core/web/components/console/editor/native-document/linkPlaces.ts";
 import { pictureFloatDataAttributes } from "@mrnote/core/web/components/console/editor/native-document/pictureFloat.ts";
 import { normalizePictureLinkHref } from "@mrnote/core/web/components/console/editor/native-document/pictureLink.ts";
-import { resolveInternalLinkTarget, scrollTocHeadingIntoView } from "./tocNavigationExtension";
+import { clickFollowsLink, followDocumentLink } from "./documentLinkFollow";
 import {
   imageFilterCss,
   isNativeImageRecolorMode,
@@ -120,6 +120,7 @@ import {
   resolveImageEffects,
 } from "@mrnote/core/web/lib/presentation-image-effects.ts";
 import { inlinePictureLayoutRoom, pictureShadowFilter } from "./pictureLayoutEffects";
+import { TEXT_POSITION_MARK_NAME, normalizeTextPositionHalfPoints } from "./textPositionExtension";
 import { pictureLegacyLookStyle } from "./pictureLegacyLook";
 import { normalizePicture3d, pictureEffectsCss } from "./pictureEffects";
 import {
@@ -150,11 +151,51 @@ const PICTURE_FIXED_SIZE_ATTR = "data-picture-fixed-size";
 /** An in-line picture its Exactly line clips (note-editor.css). */
 const EXACT_LINE_PICTURE_ATTR = "data-exact-line-picture";
 
+
+
+
+
+
+
+const EXACT_LINE_UNCLIPPED_ATTR = "data-exact-line-unclipped";
+
 /** `window.__docsExactLinePictureOff = true`: an in-line picture on an
  * Exactly line raises the line to its own height, as before (A/B). */
 function exactLinePictureOff(): boolean {
   return typeof window !== "undefined" &&
     (window as Window & { __docsExactLinePictureOff?: boolean }).__docsExactLinePictureOff === true;
+}
+
+
+
+
+
+
+
+
+
+export const PICTURE_TEXT_POSITION_ATTR = "data-picture-text-position";
+
+/** `window.__docsPicturePositionOff = true`: a raised or lowered in-line
+ * picture stands on the baseline, as before (A/B). */
+function picturePositionOff(): boolean {
+  return typeof window !== "undefined" &&
+    (window as Window & { __docsPicturePositionOff?: boolean }).__docsPicturePositionOff === true;
+}
+
+/** The raise of an in-line picture's `textPosition` mark, half-points, or null. */
+export function inlinePicturePositionHalfPoints(node: ProseMirrorNode): number | null {
+  if (!node.isInline) return null;
+  const mark = node.marks.find((candidate) => candidate.type.name === TEXT_POSITION_MARK_NAME);
+  return mark ? normalizeTextPositionHalfPoints(mark.attrs.halfPoints) : null;
+}
+
+/** The element a picture stands in among its line's runs: its wrapper's
+ * parent, through the element of a `textPosition` mark around it. */
+function pictureFlowParent(wrapper: HTMLElement): HTMLElement | null {
+  let parent = wrapper.parentElement;
+  while (parent && parent.matches("span[data-text-position]")) parent = parent.parentElement;
+  return parent;
 }
 
 export interface ImageRuntimeStatusLabels {
@@ -464,7 +505,7 @@ function pageContentBoxForImage(wrapper: HTMLElement): DrawingSize | null {
 /** The paragraph a Word "In Line with Text" picture stands in, when that
  * paragraph is a sheet's own block. */
 function inlinePictureHost(node: ProseMirrorNode, wrapper: HTMLElement): HTMLElement | null {
-  const parent = wrapper.parentElement;
+  const parent = pictureFlowParent(wrapper);
   return node.isInline &&
     parent instanceof HTMLElement &&
     parent.parentElement?.matches("article[data-page-sheet]") === true
@@ -537,7 +578,7 @@ function inlineImagePageFrame(
   wrapper: HTMLElement,
   img: HTMLImageElement,
 ): DrawingSize | null {
-  const parent = wrapper.parentElement;
+  const parent = pictureFlowParent(wrapper);
   const attrs = node.attrs as Record<string, unknown>;
   // A Word "In Line with Text" picture among a paragraph's runs fits the same
   // physical page box, narrowed to its (possibly indented) paragraph.
@@ -1280,28 +1321,13 @@ export function createImageResizeNodeView(
   img.addEventListener("mousedown", selectSelf);
   img.addEventListener("click", selectSelf);
   // A linked picture follows its link as Word does: Ctrl/Cmd+Click while
-  // editing, a plain click when the document is read-only. An address opens
-  // in a new tab; a place in this document scrolls to it.
+  // editing, a plain click when the document is read-only (documentLinkFollow).
   img.addEventListener("click", (event) => {
     const href = normalizePictureLinkHref(currentNode.attrs.linkHref);
-    if (!href) return;
-    const follow = event.metaKey || event.ctrlKey || !editor.isEditable;
-    if (!follow) return;
+    if (!href || !clickFollowsLink(event, editor.isEditable)) return;
     event.preventDefault();
     event.stopPropagation();
-    if (href.startsWith("#")) {
-      const anchor = document.createElement("a");
-      anchor.setAttribute("href", href);
-      const target = resolveInternalLinkTarget(editor.view.dom as HTMLElement, anchor);
-      if (target) {
-        scrollTocHeadingIntoView(target);
-        const flash = target.closest<HTMLElement>("p,h1,h2,h3,h4,h5,h6,li,td,th") ?? target;
-        flash.classList.add("toc-jump-flash");
-        window.setTimeout(() => flash.classList.remove("toc-jump-flash"), 1200);
-      }
-      return;
-    }
-    window.open(href, "_blank", "noopener,noreferrer");
+    followDocumentLink(editor.view, href);
   });
 
   const px = (value: unknown): string | null => {
@@ -1596,9 +1622,32 @@ export function createImageResizeNodeView(
       if (wrapper.style.getPropertyValue("--picture-box-height") !== `${heightPx}px`) {
         wrapper.style.setProperty("--picture-box-height", `${heightPx}px`);
       }
+      // An object's preview, or a legacy VML picture (`w:pict`, a preview
+      // with no object: the import's source receipt `vmlPicture`, reading
+      
+      const source = current.attrs.source as { vmlPicture?: unknown } | null | undefined;
+      const unclipped = current.attrs.oleObject != null || source?.vmlPicture === 1;
+      if (unclipped !== wrapper.hasAttribute(EXACT_LINE_UNCLIPPED_ATTR)) {
+        wrapper.toggleAttribute(EXACT_LINE_UNCLIPPED_ATTR, unclipped);
+      }
     } else if (wrapper.hasAttribute(EXACT_LINE_PICTURE_ATTR)) {
       wrapper.removeAttribute(EXACT_LINE_PICTURE_ATTR);
+      wrapper.removeAttribute(EXACT_LINE_UNCLIPPED_ATTR);
       wrapper.style.removeProperty("--picture-box-height");
+    }
+    // Raised or lowered by its run (note-editor.css): "on" moves the drawn
+    // picture on an Exactly line, "off" (A/B) stands it on the baseline.
+    const positionHalfPoints = inlinePicturePositionHalfPoints(current);
+    const positionMode = positionHalfPoints === null ? null : picturePositionOff() ? "off" : "on";
+    if (positionMode === null) {
+      if (wrapper.hasAttribute(PICTURE_TEXT_POSITION_ATTR)) {
+        wrapper.removeAttribute(PICTURE_TEXT_POSITION_ATTR);
+        wrapper.style.removeProperty("--picture-text-position");
+      }
+    } else {
+      if (wrapper.getAttribute(PICTURE_TEXT_POSITION_ATTR) !== positionMode) wrapper.setAttribute(PICTURE_TEXT_POSITION_ATTR, positionMode);
+      const raise = `${positionHalfPoints! / 2}pt`;
+      if (wrapper.style.getPropertyValue("--picture-text-position") !== raise) wrapper.style.setProperty("--picture-text-position", raise);
     }
 
     const crop = documentImageCropInsets(attrs);

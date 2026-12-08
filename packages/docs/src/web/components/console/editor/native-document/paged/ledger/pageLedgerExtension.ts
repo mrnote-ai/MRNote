@@ -79,7 +79,7 @@ import {
   invalidateWordAutofitMeasurements,
   projectWordAutofitTables,
 } from "@mrnote/core/web/components/console/editor/native-document/wordTableAutofitDisplay.ts";
-import { disposeWordRowspanHeights, projectWordRowspanHeights } from "../../wordRowspanHeights";
+import { disposeWordRowspanHeights, projectWordRowspanHeights } from "@mrnote/core/web/components/console/editor/native-document/wordRowspanHeights.ts";
 import { invalidateRenderedTextHeads, joinedTextBreaksAtSeam } from "@mrnote/core/web/components/console/editor/native-document/paged/renderedTextHead.ts";
 import { engineJoinedRows } from "@mrnote/core/web/components/console/editor/native-document/paged/ledger/ledgerEngineLines.ts";
 import { createTwitchWatch, noteLayoutTwitch, pageOnScreen, reportLayoutTwitch, type TwitchWatch } from "./ledgerTwitch";

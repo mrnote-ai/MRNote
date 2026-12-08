@@ -56,6 +56,25 @@ export function objectsAfterRowSort<O extends DrawingObjectLike>(
     const top = bounds.top - DEFAULT_SPREADSHEET_HEADER_HEIGHT_PX;
     const x = bounds.left - DEFAULT_SPREADSHEET_HEADER_WIDTH_PX;
     if (x < left - epsilon || x + bounds.width > right + epsilon) return object;
+    // One the file places by two markers reaching into the column after the
+    // range stays, even ending right on its left edge, as one reaching into
+    // the next row does (Windows Excel 16.0, xlsx-rounds night/n194/x33
+    // probe p1-p4, CRITERIA XC-319: lines from C to AG at offset 0 over the
+    // sort C5:AF25 stayed, zero height or not; ending 1 px inside AF they went
+    // with their row). window.__xlsxSortColumnMarkerOff = true: by the drawn
+    // box only, as before.
+    if ((globalThis as { __xlsxSortColumnMarkerOff?: unknown }).__xlsxSortColumnMarkerOff !== true) {
+      const toColumn = object.anchor.kind === "twoCell" ? object.anchor.to?.column : undefined;
+      if (typeof toColumn === "number" && Number.isFinite(toColumn)) {
+        if (toColumn > span.c2) return object;
+      } else if (
+        (object.anchor.kind === "oneCell" || object.anchor.kind === "absolute") &&
+        (object.anchor.fileMarkers === true || object.anchor.editAs === object.anchor.kind) &&
+        x + bounds.width > right - epsilon
+      ) {
+        return object;
+      }
+    }
     // A Move and size object goes by its anchor's cells, not its drawn box
     
     // sorted): one anchored from row r into a later row stays, even one

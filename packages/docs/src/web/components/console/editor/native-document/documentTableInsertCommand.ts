@@ -3,10 +3,16 @@
  * Copyright (C) 2026 MRNote. SPDX-License-Identifier: AGPL-3.0-only
  * Licensed under the GNU AGPL v3 with the additional terms in NOTICE.md.
  */
-import type { Editor } from "@tiptap/core";
+import {
+  defaultBlockAt,
+  getSplittedAttributes,
+  type Editor,
+  type ExtensionAttribute,
+} from "@tiptap/core";
 import { createTable } from "@tiptap/extension-table";
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
-import { NodeSelection, TextSelection } from "@tiptap/pm/state";
+import { NodeSelection, TextSelection, type Transaction } from "@tiptap/pm/state";
+import { canSplit } from "@tiptap/pm/transform";
 
 import {
   DOCUMENT_VIRTUAL_TABLE_FORBIDDEN_ANCESTORS,
@@ -17,6 +23,7 @@ import {
   estimateDocumentWithVirtualTablesNativeXmlBytes,
   estimateDocumentVirtualTableNativeTableXmlBytes,
 } from "@mrnote/core/web/components/console/editor/native-document/documentVirtualTableModel.ts";
+import { tablePosBeforeKeptEmptyLine } from "./floatAnchorsFollowParagraphs";
 import { applyDocumentTableLayoutPolicy } from "@mrnote/core/web/components/console/editor/native-document/tableStructure.ts";
 import {
   DOCUMENT_TABLE_DENSE_REPRESENTATION,
@@ -60,6 +67,109 @@ export type DocumentTableInsertResult =
       readonly ok: false;
       readonly reason: DocumentTableInsertFailureReason;
     };
+
+type TableInsertTailSwitch = { __docsTableInsertTailParagraphOff?: unknown };
+
+/** `window.__docsTableInsertTailParagraphOff = true` restores the old insert:
+ * the table goes after the paragraph with no paragraph of its own after it. */
+export function tableInsertTailParagraphEnabled(): boolean {
+  if (typeof window === "undefined") return true;
+  return !(window as unknown as TableInsertTailSwitch).__docsTableInsertTailParagraphOff;
+}
+
+/**
+ * Insert Table with the caret at the END of a paragraph's text, as Word does
+ * it: the paragraph is split at the caret, the table goes between its two
+ * halves, so the table is followed by the paragraph's empty tail (Word 16
+ * Tables.Add on the selection's range, probe rr46-cellendtable: a cell's last
+ * paragraph -> [text, table, empty paragraph]; a cell's first paragraph, a
+ * body paragraph in the middle and the body's last paragraph the same). Before
+ * this the table went straight after the paragraph: a cell or the body could
+ * end with the table, and the saved file (a cell must end with a paragraph)
+ * reopened with an empty paragraph the page had not shown.
+ *
+ * The split is the editor's own Enter split (TipTap splitBlock's type and
+ * attributes: the following block's default type, attributes that do not
+ * survive a split -- block ids, revision marks -- dropped). Runs on `tr` before
+ * the table is put in; afterwards the caret is back at the end of the
+ * paragraph's text, where replaceSelectionWith puts a block after the
+ * paragraph, i.e. before the tail. Anything else (a selection, an empty
+ * paragraph, a caret before the end of the text) is left as it was. Returns
+ * whether it split.
+ */
+export function splitParagraphTailForTableInsert(
+  tr: Transaction,
+  extensionAttributes: readonly ExtensionAttribute[],
+): boolean {
+  if (!tableInsertTailParagraphEnabled()) return false;
+  const selection = tr.selection;
+  if (!(selection instanceof TextSelection) || !selection.empty) return false;
+  const $from = selection.$from;
+  const paragraph = $from.parent;
+  if (!paragraph.isTextblock || paragraph.type.spec.code) return false;
+  if (paragraph.content.size === 0) return false;
+  if ($from.parentOffset !== paragraph.content.size) return false;
+  if ($from.depth === 0) return false;
+  const tailType = defaultBlockAt(
+    $from.node(-1).contentMatchAt($from.indexAfter(-1)),
+  );
+  if (!tailType) return false;
+  const types = [
+    {
+      type: tailType,
+      attrs: getSplittedAttributes(
+        extensionAttributes as ExtensionAttribute[],
+        paragraph.type.name,
+        paragraph.attrs,
+      ),
+    },
+  ];
+  const at = $from.pos;
+  if (!canSplit(tr.doc, at, 1, types)) return false;
+  tr.split(at, 1, types);
+  tr.setSelection(TextSelection.create(tr.doc, at));
+  return true;
+}
+
+type TableInsertKeptLineSwitch = { __docsTableInsertKeptLineOff?: unknown };
+
+/** `window.__docsTableInsertKeptLineOff = true` restores the old insert: the
+ * table takes the place of the empty paragraph the caret stands in. */
+export function tableInsertKeptLineEnabled(): boolean {
+  if (typeof window === "undefined") return true;
+  return !(window as unknown as TableInsertKeptLineSwitch).__docsTableInsertKeptLineOff;
+}
+
+/**
+ * Insert Table with the caret in an empty body paragraph that anchors
+ * floating objects or carries a section mark: Word puts the table before the
+ * paragraph and the paragraph stays, its objects and its mark with it
+ * (`tablePosBeforeKeptEmptyLine`). The editor's insert replaces the empty
+ * paragraph the caret is in, so a fresh empty paragraph (the attributes a
+ * split keeps) is put where the table goes and the caret into it; the insert
+ * that follows replaces that one. Anything else is left as it was. Returns
+ * whether it moved the caret.
+ */
+export function keepEmptyLineForTableInsert(
+  tr: Transaction,
+  extensionAttributes: readonly ExtensionAttribute[],
+): boolean {
+  if (!tableInsertKeptLineEnabled()) return false;
+  const selection = tr.selection;
+  if (!(selection instanceof TextSelection) || !selection.empty) return false;
+  const $from = selection.$from;
+  const paragraph = $from.parent;
+  if (!paragraph.isTextblock || paragraph.content.size !== 0 || $from.depth === 0) return false;
+  const at = tablePosBeforeKeptEmptyLine(tr.doc, $from.before());
+  if (at === null) return false;
+  const fresh = paragraph.type.createAndFill(
+    getSplittedAttributes(extensionAttributes as ExtensionAttribute[], paragraph.type.name, paragraph.attrs),
+  );
+  if (!fresh) return false;
+  tr.insert(at, fresh);
+  tr.setSelection(TextSelection.create(tr.doc, at + 1));
+  return true;
+}
 
 /**
  * The caret position in the first cell of the table node that was just
@@ -166,6 +276,14 @@ export function insertDocumentTable(
     // for CommandManager.run() to dispatch.
     transaction = transaction.setSelection(
       TextSelection.create(transaction.doc, from, to),
+    );
+    splitParagraphTailForTableInsert(
+      transaction,
+      request.editor.extensionManager?.attributes ?? [],
+    );
+    keepEmptyLineForTableInsert(
+      transaction,
+      request.editor.extensionManager?.attributes ?? [],
     );
     if (useSparseRepresentation) {
       const policy = normalizeDocumentTableLayoutPolicy(request.policy);

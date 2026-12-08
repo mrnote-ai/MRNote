@@ -71,7 +71,7 @@ import { blockGeometry } from "@mrnote/core/web/lib/presentation-conveniences.ts
 import { legacyLineSlopeFlipsHorizontally } from "@mrnote/core/web/lib/presentation-connectors.ts";
 import { exactNativeGroupMembers, geometryNumber, hasLayoutGeometry, isImportedPptxBlock } from "@mrnote/core/web/lib/presentation-object-buttons.ts";
 import { presentationTextUsesPoints } from "@mrnote/core/web/lib/presentation-text-buttons.ts";
-import { resolvePresentationTextStyle } from "../../../../lib/presentation-text-style-resolve";
+import { resolvePresentationTextStyle } from "@mrnote/core/web/lib/presentation-text-style-resolve.ts";
 import { normalizeRotationDegrees, type BlockGeometry } from "@mrnote/core/web/lib/presentation-drag.ts";
 import { isTextEditTarget } from "../../../../lib/presentation-a11y";
 import { withPresentationBlackWhiteStyle } from "@mrnote/core/web/lib/presentation/presentation-black-white-mode.ts";

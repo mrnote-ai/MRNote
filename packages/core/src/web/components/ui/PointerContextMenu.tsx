@@ -57,6 +57,9 @@ export interface PointerContextMenuAction {
   readonly checked?: boolean;
   /** Secondary text at the right edge, such as a toggle's current value. */
   readonly detail?: string;
+  /** One line under the label saying what the command does (a window's "More" menu, where the command has no
+   * other place to explain itself). */
+  readonly description?: string;
   /** Leave the menu open after the item runs, so several toggles can be
    * flipped in one visit. */
   readonly keepOpen?: boolean;
@@ -720,7 +723,14 @@ export function PointerContextMenu({
               {entry.icon ?? null}
             </span>
           ) : null}
-          <span className={`${styles.label} ${PART.label}`}>{entry.label}</span>
+          {entry.description ? (
+            <span className={styles.text}>
+              <span className={`${styles.label} ${PART.label}`}>{entry.label}</span>
+              <span className={styles.description}>{entry.description}</span>
+            </span>
+          ) : (
+            <span className={`${styles.label} ${PART.label}`}>{entry.label}</span>
+          )}
           {entry.detail ? (
             <span className={`${styles.detail} ${PART.detail}`}>
               {entry.detail}

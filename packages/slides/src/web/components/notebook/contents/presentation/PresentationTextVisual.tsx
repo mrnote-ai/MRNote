@@ -67,11 +67,11 @@ import {
   withFlatRunsSplitAcrossParagraphs,
   presentationTextUsesPoints,
 } from "@mrnote/core/web/lib/presentation-text-buttons.ts";
-import { resolvePresentationTextStyle } from "../../../../lib/presentation-text-style-resolve";
+import { resolvePresentationTextStyle } from "@mrnote/core/web/lib/presentation-text-style-resolve.ts";
 import { blockIsTitle, type DeckTheme } from "@mrnote/core/web/lib/presentation-theme.ts";
 import { smartArtLabelSizeIsPx, type OfficeSmartArtTextStyle } from "@mrnote/core/web/lib/office-smartart/model.ts";
 import { EAST_ASIAN, smartArtEastAsianLinePitch } from "@mrnote/core/web/lib/office-smartart/ms-engine/text.ts";
-import { UNSIZED_BODY_TEXT_PX, UNSIZED_TITLE_TEXT_PX } from "../../../../lib/presentation-unsized-text";
+import { UNSIZED_BODY_TEXT_PX, UNSIZED_TITLE_TEXT_PX } from "@mrnote/core/web/lib/presentation-unsized-text.ts";
 import { placeholderInheritedKerningPt, placeholderInheritedParagraphs, withPlaceholderInheritedTextShadow, withPlaceholderInheritedTitleSpacing } from "../../../../lib/presentation-office-body-ladder";
 import type { SlideMaster } from "@mrnote/core/web/lib/presentation-master.ts";
 import type {

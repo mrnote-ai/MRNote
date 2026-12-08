@@ -118,6 +118,13 @@ type SettledListener = () => void;
 
 interface CompositionRuntime {
   active: boolean;
+  /** When the composition last said anything (start, update, input, end). */
+  lastEventAt: number;
+  /** Watches a composition that never ends (IME_COMPOSITION_STALE_MS). */
+  staleTimer: number | null;
+  /** This view changed while another editor's composition held derivation
+   * back: it is woken when that composition settles (wakeForeignDeferred). */
+  foreignDeferred: boolean;
   generation: number;
   releaseTimer: number | null;
   finalInputGeneration: number | null;
@@ -148,6 +155,32 @@ const runtimes = new WeakMap<EditorView, CompositionRuntime>();
  */
 const composingViews = new Set<EditorView>();
 
+/** Every view the guard is mounted in (for the settle wake-up of the others). */
+const guardedViews = new Set<EditorView>();
+
+/**
+ * A composition that has said nothing for this long while its editor no
+ * longer has the focus is over, whatever its flags say: no input method
+ * composes into an editor without the keyboard. Without a bound, one
+ * compositionend the browser never sent (the editor taken out of the page
+ * mid-phrase, a window switched away) held every editor's transactions back
+ * for good.
+ */
+export const IME_COMPOSITION_STALE_MS = 10_000;
+
+function compositionStale(view: EditorView, runtime: CompositionRuntime | undefined): boolean {
+  if (!runtime) return false;
+  if (Date.now() - runtime.lastEventAt < IME_COMPOSITION_STALE_MS) return false;
+  const active = view.dom.ownerDocument?.activeElement ?? null;
+  return !(active && view.dom.contains(active));
+}
+
+function liveComposition(view: EditorView): boolean {
+  const runtime = runtimes.get(view);
+  if (!(view.composing || runtime?.active === true)) return false;
+  return !compositionStale(view, runtime);
+}
+
 /** True while any editor on the page owns a live IME composition. */
 export function isAnyImeCompositionActive(): boolean {
   for (const view of composingViews) {
@@ -155,10 +188,131 @@ export function isAnyImeCompositionActive(): boolean {
       composingViews.delete(view);
       continue;
     }
-    if (view.composing || runtimes.get(view)?.active === true) return true;
-    composingViews.delete(view);
+    if (liveComposition(view)) return true;
+    if (!view.composing && runtimes.get(view)?.active !== true) composingViews.delete(view);
   }
   return false;
+}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+export function isImeCompositionActiveAround(view: EditorView | null): boolean {
+  if (view === null || view.isDestroyed) return isAnyImeCompositionActive();
+  for (const composing of composingViews) {
+    if (composing.isDestroyed) {
+      composingViews.delete(composing);
+      continue;
+    }
+    if (!liveComposition(composing)) continue;
+    if (
+      composing === view ||
+      view.dom.contains(composing.dom) ||
+      composing.dom.contains(view.dom)
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Resolves once no live composition owns DOM `view` can redraw
+ * (isImeCompositionActiveAround): at once when none does, else in the settled
+ * wake-up of the one that ends it, so that work dispatched right after lands
+ * in the gap between two phrases. A document mutation that is not typing (a
+ * long document's next part coming in, a hand-over) waits here: dispatched
+ * mid-composition, the transaction guard drops it and the editor still
+ * reports it done (R404 sp20 a12i4: a part's 117 blocks dropped while the
+ * author typed Chinese, the part counted 1 block, saving stopped).
+ */
+export function afterImeCompositionAround(view: EditorView): Promise<void> {
+  if (view.isDestroyed || !isImeCompositionActiveAround(view)) return Promise.resolve();
+  return new Promise<void>((resolve) => {
+    const stops: Array<() => void> = [];
+    let timer: number | null = null;
+    const done = () => {
+      for (const stop of stops.splice(0)) stop();
+      if (timer !== null) window.clearTimeout(timer);
+      resolve();
+    };
+    const look = () => {
+      if (view.isDestroyed || !isImeCompositionActiveAround(view)) {
+        done();
+        return;
+      }
+      for (const stop of stops.splice(0)) stop();
+      for (const composing of composingViews) {
+        if (!composing.isDestroyed) stops.push(onImeCompositionSettled(composing, look));
+      }
+      // A composing editor taken away settles nothing: looked at again.
+      if (timer !== null) window.clearTimeout(timer);
+      timer = window.setTimeout(look, 500);
+    };
+    look();
+  });
+}
+
+/** Resolves once no editor on the page composes (isAnyImeCompositionActive),
+ * in the settled wake-up of the composition that ends last; at once when none
+ * does. Looked at again every 500 ms as well (a composing editor taken away). */
+export function afterAnyImeComposition(): Promise<void> {
+  if (!isAnyImeCompositionActive()) return Promise.resolve();
+  return new Promise<void>((resolve) => {
+    const stops: Array<() => void> = [];
+    let timer: number | null = null;
+    const look = () => {
+      for (const stop of stops.splice(0)) stop();
+      if (timer !== null) window.clearTimeout(timer);
+      if (!isAnyImeCompositionActive()) {
+        resolve();
+        return;
+      }
+      for (const composing of composingViews) {
+        if (!composing.isDestroyed) stops.push(onImeCompositionSettled(composing, look));
+      }
+      timer = window.setTimeout(look, 500);
+    };
+    look();
+  });
+}
+
+/**
+ * The derivations of other editors (imeSafeAppendTransaction /
+ * imeReplayingAppendTransaction ask about any composition: they have no view)
+ * skipped while a composition ran are re-run once it is over: each view that
+ * changed meanwhile gets the same meta-only wake-up the composing view gets.
+ * Without it they waited for that editor's next transaction of its own (a
+ * page opened during the composition kept its blocks without ids).
+ */
+function wakeForeignDeferred(except: EditorView | null): void {
+  if (isAnyImeCompositionActive()) return;
+  for (const view of [...guardedViews]) {
+    if (view === except) continue;
+    if (view.isDestroyed) {
+      guardedViews.delete(view);
+      continue;
+    }
+    const runtime = runtimes.get(view);
+    if (!runtime?.foreignDeferred) continue;
+    runtime.foreignDeferred = false;
+    view.dispatch(
+      view.state.tr
+        .setMeta(IME_COMPOSITION_SETTLED_META, true)
+        .setMeta("addToHistory", false),
+    );
+  }
 }
 
 export interface ImeDeferredCommitQueue {
@@ -203,6 +357,9 @@ function runtimeFor(view: EditorView): CompositionRuntime {
   if (!runtime) {
     runtime = {
       active: false,
+      lastEventAt: 0,
+      staleTimer: null,
+      foreignDeferred: false,
       generation: 0,
       releaseTimer: null,
       finalInputGeneration: null,
@@ -235,11 +392,9 @@ export function isImeCompositionActive(
   view: EditorView,
   event?: Event | null,
 ): boolean {
-  return (
-    view.composing === true ||
-    runtimes.get(view)?.active === true ||
-    nativeEventIsComposing(event)
-  );
+  // (A composition silent without the focus for IME_COMPOSITION_STALE_MS
+  // is over, ProseMirror's flag or not: liveComposition.)
+  return liveComposition(view) || nativeEventIsComposing(event);
 }
 
 /**
@@ -280,11 +435,28 @@ function beginComposition(view: EditorView): void {
   clearFinalCompositionInput(runtime);
   runtime.generation += 1;
   runtime.active = true;
+  runtime.lastEventAt = Date.now();
   composingViews.add(view);
   if (runtime.releaseTimer !== null) {
     window.clearTimeout(runtime.releaseTimer);
     runtime.releaseTimer = null;
   }
+  watchStaleComposition(view, runtime);
+}
+
+/** Ends a composition that went silent without the focus (IME_COMPOSITION_STALE_MS). */
+function watchStaleComposition(view: EditorView, runtime: CompositionRuntime): void {
+  if (runtime.staleTimer !== null) return;
+  const check = () => {
+    runtime.staleTimer = null;
+    if (view.isDestroyed || !runtime.active) return;
+    if (compositionStale(view, runtime)) {
+      releaseComposition(view, runtime);
+      return;
+    }
+    runtime.staleTimer = window.setTimeout(check, IME_COMPOSITION_STALE_MS / 2);
+  };
+  runtime.staleTimer = window.setTimeout(check, IME_COMPOSITION_STALE_MS / 2);
 }
 
 /**
@@ -344,8 +516,9 @@ function scheduleCompositionRelease(
     // settled wake-up while ProseMirror still owns a composition descriptor:
     // that transaction can redraw the pageBlock ancestor and preserve the
     // visible pinyin before the Hanzi commit. Keep the same generation latched
-    // and retry; the real compositionend flips view.composing to false.
-    if (view.composing) {
+    // and retry; the real compositionend flips view.composing to false
+    // (bounded: a composition silent without the focus is over).
+    if (view.composing && !compositionStale(view, runtime)) {
       scheduleCompositionRelease(view, runtime, generation);
       return;
     }
@@ -360,6 +533,10 @@ function releaseComposition(view: EditorView, runtime: CompositionRuntime): void
     runtime.releaseTimer = null;
   }
   runtime.active = false;
+  if (runtime.staleTimer !== null) {
+    window.clearTimeout(runtime.staleTimer);
+    runtime.staleTimer = null;
+  }
   composingViews.delete(view);
 
   // A meta-only transaction wakes append-transaction/transaction listeners
@@ -372,10 +549,12 @@ function releaseComposition(view: EditorView, runtime: CompositionRuntime): void
   }
   view.dispatch(tr);
   for (const listener of [...runtime.listeners]) listener();
+  wakeForeignDeferred(view);
 }
 
 function settleComposition(view: EditorView): void {
   const runtime = runtimeFor(view);
+  runtime.lastEventAt = Date.now();
   const generation = runtime.generation;
   if (runtime.releaseTimer !== null) {
     window.clearTimeout(runtime.releaseTimer);
@@ -499,7 +678,7 @@ export const ImeCompositionGuard = Extension.create({
                   (transaction.docChanged &&
                     transaction.getMeta("addToHistory") !== false &&
                     (Boolean(transaction.getMeta("composition")) ||
-                      isAnyImeCompositionActive()));
+                      isImeCompositionActiveAround(mountedView)));
             if (!isSafariBrowser()) return { safariSentinelPos: null, userEditDeferred };
 
             // Once composition starts, retain the widget at the mapped block
@@ -510,7 +689,7 @@ export const ImeCompositionGuard = Extension.create({
             // recomputes/removes it without creating an Undo step.
             if (
               previous.safariSentinelPos !== null &&
-              isAnyImeCompositionActive() &&
+              isImeCompositionActiveAround(mountedView) &&
               transaction.getMeta(IME_COMPOSITION_SETTLED_META) !== true
             ) {
               const mapped = transaction.mapping.mapResult(
@@ -554,7 +733,10 @@ export const ImeCompositionGuard = Extension.create({
 
 
         filterTransaction(tr) {
-          if (!isAnyImeCompositionActive()) return true;
+          // Only a composition in DOM this editor can redraw holds it back
+          // (isImeCompositionActiveAround): another editor's opening, its
+          // hand-over of what was typed, its saves go on.
+          if (!isImeCompositionActiveAround(mountedView)) return true;
           if (tr.getMeta("composition") !== undefined) return true;
           if (tr.getMeta("y-sync$") !== undefined) return true;
           if (tr.docChanged && consumeFinalCompositionInput(mountedView)) {
@@ -603,6 +785,7 @@ export const ImeCompositionGuard = Extension.create({
         view(view) {
           mountedView = view;
           const runtime = runtimeFor(view);
+          guardedViews.add(view);
 
           const onStart = () => beginComposition(view);
           const onUpdate = () => beginComposition(view);
@@ -674,8 +857,22 @@ export const ImeCompositionGuard = Extension.create({
           view.dom.addEventListener("keydown", onKeyDown, true);
 
           return {
+            update(updated, previous) {
+              // Changed while another editor composes: its derivations were
+              // held back (imeSafeAppendTransaction asks about any
+              // composition); woken when that one settles.
+              if (
+                updated.state !== previous &&
+                !isImeCompositionActiveAround(updated) &&
+                isAnyImeCompositionActive()
+              ) {
+                runtime.foreignDeferred = true;
+              }
+            },
             destroy() {
               mountedView = null;
+              guardedViews.delete(view);
+              const wasComposing = runtime.active;
               view.dom.removeEventListener("compositionstart", onStart);
               view.dom.removeEventListener("compositionupdate", onUpdate);
               view.dom.removeEventListener(
@@ -689,10 +886,19 @@ export const ImeCompositionGuard = Extension.create({
               if (runtime.releaseTimer !== null) {
                 window.clearTimeout(runtime.releaseTimer);
               }
+              if (runtime.staleTimer !== null) {
+                window.clearTimeout(runtime.staleTimer);
+                runtime.staleTimer = null;
+              }
+              runtime.active = false;
               clearFinalCompositionInput(runtime);
               runtime.listeners.clear();
               composingViews.delete(view);
               runtimes.delete(view);
+              // An editor taken away mid-composition (an import's first
+              // pages handed over) settles nothing itself: the others it held
+              // back are woken here, after this teardown.
+              if (wasComposing) window.setTimeout(() => wakeForeignDeferred(null), 0);
             },
           };
         },

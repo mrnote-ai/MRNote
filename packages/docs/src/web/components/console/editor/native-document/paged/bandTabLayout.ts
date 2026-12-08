@@ -1392,3 +1392,11 @@ export const BandTabLayout = Extension.create({
     ];
   },
 });
+
+// The names newer editors read from this module, which the frozen engine
+// predates: inert, as the frozen engine behaves.
+
+/** Whether a tab after the text engine's line break is laid out from the next line's start (the frozen engine: always). */
+export function tabBreakRecheckOff(): boolean {
+  return true;
+}

@@ -6,6 +6,7 @@
 import { normalizeWordFontHint, normalizeWordFontHintLanguage, normalizeWordFontHintCharset } from "../../../office-ribbon/officeFontScriptSlots";
 import { normalizeCellBackgroundColor, normalizeCellMargins, type CellMargins } from "./tableCellStyle";
 import { WORD_LINE_MULTIPLE_MAX, WORD_LINE_MULTIPLE_MIN } from "../../../../lib/office-units";
+import { OFFICE_FONT_SIZE_LIMITS } from "../../../office-ribbon/officeFontSizeCatalog";
 /**
  * Pure helpers for the document-level header & footer text (Word/WPS parity).
  *
@@ -51,6 +52,13 @@ import { OFFICE_BULLET_STYLE_TYPES } from "../../../../lib/office-list-catalog";
 import { LIST_STYLE_TYPES } from "./listNumbering";
 import { LIST_LEVEL_FORMATS } from "./listLevelDefinition";
 import { DOCUMENT_DATE_TIME_FORMATS, documentDateTimeFormat, formatDocumentDateTime } from "./documentDateTime";
+
+/** A band run's size in points as Word takes it, 1 to 1638 pt (the API's
+ * rich-band check reads the same range, app/core/word_font_size.py): a
+ * header line set above 72 pt lost its size here and drew at the default. */
+function isWordBandFontSize(size: number): boolean {
+  return Number.isFinite(size) && size >= OFFICE_FONT_SIZE_LIMITS.word.min && size <= OFFICE_FONT_SIZE_LIMITS.word.max;
+}
 
 /** Hard upper bound for the header/footer text (a generous few lines). */
 export const MAX_HEADER_FOOTER_LENGTH = 500;
@@ -500,7 +508,7 @@ export function normalizeBandRichMarkRun(value: unknown): BandRichMarkRun | unde
   const out: BandRichMarkRun = { charStyleId: record.charStyleId };
   if (record.sizePt !== undefined) {
     const size = record.sizePt;
-    if (typeof size !== "number" || size < 4 || size > 96 || !Number.isInteger(size * 2)) return undefined;
+    if (typeof size !== "number" || !isWordBandFontSize(size) || !Number.isInteger(size * 2)) return undefined;
     out.sizePt = size;
   }
   return out;
@@ -2414,7 +2422,7 @@ export function normalizeBandRichBlocks(
           out.ptab = ptab;
         }
         const size = run.sizePt ?? run.size_pt;
-        if (typeof size === "number" && size >= 4 && size <= 96) {
+        if (typeof size === "number" && isWordBandFontSize(size)) {
           out.sizePt = size;
         }
         if (
@@ -2656,7 +2664,7 @@ export function normalizeBandRichBlocks(
           if (run.underline === true) normalizedRun.underline = true;
           if ("font" in run) { const font = readableBandRunFont(run.font); if (font) normalizedRun.font = font; }
           const size = run.sizePt ?? run.size_pt;
-          if (typeof size === "number" && size >= 4 && size <= 96) {
+          if (typeof size === "number" && isWordBandFontSize(size)) {
             normalizedRun.sizePt = size;
           }
           if (

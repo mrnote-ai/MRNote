@@ -1097,6 +1097,20 @@
   min-width: 394px;
 }
 
+/* Compact (officeRibbonFit, the first step the band takes when Home does
+   not fit): the gallery shows two styles, as Word's Styles gallery goes
+   down to fewer before it becomes its Styles button; the rest stay one
+   scroll or the gallery's More away. */
+.docsRibbon.docsRibbon
+  :global(.note-editor-ribbon-body[data-ribbon-active="home"])
+  .stylesGroup.stylesGroup[data-office-ribbon-compact] {
+  min-width: 0;
+}
+
+.stylesGroup.stylesGroup[data-office-ribbon-compact] .stylesGallery.stylesGallery {
+  --office-gallery-visible-items: 2;
+}
+
 .docsRibbon.docsRibbon
   :global(.note-editor-ribbon-body[data-ribbon-active="home"])
   .editingGroup.editingGroup {

@@ -12,9 +12,27 @@ import { RemoveMarkStep, ReplaceStep, canJoin, type Step } from "@tiptap/pm/tran
 import { wordStyleHeadingLevels } from "../../../../lib/document-style-identity";
 import { inheritedBoldValue } from "./boldExtension";
 import { inheritedItalicValue } from "./italicExtension";
-import { FOOTNOTE_MARK_NAME, normalizeFootnotes, removeFootnoteEntry, sanitizeFootnoteId } from "./footnotes";
+import {
+  FOOTNOTE_MARK_NAME,
+  listFootnoteTrackedChanges,
+  normalizeFootnotes,
+  removeFootnoteEntry,
+  resolveFootnoteMode,
+  sanitizeFootnoteId,
+  settleFootnoteRevisions,
+  settleFootnoteRevisionsWhere,
+  type FootnoteRevisionPick,
+  type FootnoteTrackedChange,
+} from "./footnotes";
 import { BOOKMARK_POINT_NODE_NAME } from "./bookmarks";
-import { COMMENT_MARK_NAME, normalizeCommentThreads, removeReplyAt, removeThread, sanitizeThreadId } from "./comments";
+import {
+  COMMENT_MARK_NAME,
+  type CommentRecord,
+  normalizeCommentThreads,
+  removeReplyAt,
+  removeThread,
+  sanitizeThreadId,
+} from "./comments";
 
 /**
  * Track Changes (Word/WPS "suggesting mode") — STAGE 1 pure logic.
@@ -2197,6 +2215,15 @@ export function resolveParagraphMarkRevisions(
   tr: Transaction,
   mode: "accept" | "reject",
   within?: { from: number; to: number },
+  /**
+   * Where a selection the person reviewed ends: a deleted paragraph mark is
+   * settled with its words only when the selection reaches past it, into the
+   * next block (Word 16.0.20527, probe rr42-reject: Reject on a wholly deleted
+   * paragraph's words selected without their mark puts the words back and
+   * leaves the mark's deletion pending; the caret in the words, or a
+   * selection over the mark, puts back both -- corpus R554-D13 p[4]).
+   */
+  deletedMarkReach?: number,
 ): boolean {
   const found: Array<{ pos: number; revision: ParagraphMarkRevision }> = [];
   tr.doc.descendants((node, pos) => {
@@ -2204,6 +2231,7 @@ export function resolveParagraphMarkRevisions(
     const revision = normalizeParagraphMarkRevision(node.attrs[PARAGRAPH_MARK_REVISION_ATTR]);
     if (!revision) return false;
     if (within && (pos + node.nodeSize < within.from || pos > within.to)) return false;
+    if (revision.kind === "del" && deletedMarkReach !== undefined && deletedMarkReach < pos + node.nodeSize) return false;
     found.push({ pos, revision });
     return false;
   });
@@ -2467,11 +2495,30 @@ function settleCommentsOfReview(tr: Transaction, firstStep: number, review: Revi
     }
     const dropped: number[] = [];
     const cleared: number[] = [];
+    // A reference in a deletion an insertion holds, of which the review
+    // settled one: what is left of it (the other revision) replaces the record.
+    const narrowed = new Map<number, Pick<CommentRecord, "nativeReference" | "nativeReferenceRevision">>();
     thread.comments.forEach((comment, index) => {
       const kind = comment.nativeReference;
       if (!kind) return;
       const revision = comment.nativeReferenceRevision;
-      if (!review.all && !(revision && settledRevisions.has(revision))) return;
+      const insertion = kind === "deletion" ? comment.nativeReferenceInsertion : undefined;
+      const settled = (id: string | undefined) => review.all || Boolean(id && settledRevisions.has(id));
+      if (insertion) {
+        // Reject of the insertion takes the deleted words, the reference
+        // among them; Accept of the deletion deletes the reference.
+        const insertionSettled = settled(insertion);
+        const deletionSettled = settled(revision);
+        if (review.decision === "reject" ? insertionSettled : deletionSettled) {
+          dropped.push(index);
+        } else if (review.decision === "reject" && deletionSettled) {
+          narrowed.set(index, { nativeReference: "insertion", nativeReferenceRevision: insertion });
+        } else if (review.decision === "accept" && insertionSettled) {
+          narrowed.set(index, revision ? { nativeReference: "deletion", nativeReferenceRevision: revision } : { nativeReference: "deletion" });
+        }
+        return;
+      }
+      if (!settled(revision)) return;
       (kind === goes ? dropped : cleared).push(index);
     });
     if (dropped[0] === 0) {
@@ -2479,6 +2526,25 @@ function settleCommentsOfReview(tr: Transaction, firstStep: number, review: Revi
       continue;
     }
     for (const index of [...dropped].reverse()) next = removeReplyAt(next, thread.id, index);
+    if (narrowed.size > 0) {
+      const records = new Map([...narrowed].map(([index, record]) => [thread.comments[index], record]));
+      next = next.map((candidate) =>
+        candidate.id !== thread.id
+          ? candidate
+          : {
+              ...candidate,
+              comments: candidate.comments.map((comment) => {
+                const record = records.get(comment);
+                if (!record) return comment;
+                const rest = { ...comment };
+                delete rest.nativeReference;
+                delete rest.nativeReferenceRevision;
+                delete rest.nativeReferenceInsertion;
+                return { ...rest, ...record };
+              }),
+            },
+      );
+    }
     if (cleared.length > 0) {
       // removeReplyAt keeps the other records as they are: found by identity.
       const settled = new Set(cleared.map((index) => thread.comments[index]));
@@ -2492,6 +2558,7 @@ function settleCommentsOfReview(tr: Transaction, firstStep: number, review: Revi
                 const rest = { ...comment };
                 delete rest.nativeReference;
                 delete rest.nativeReferenceRevision;
+                delete rest.nativeReferenceInsertion;
                 return rest;
               }),
             },
@@ -2634,6 +2701,135 @@ function acceptAllRevisions(tr: Transaction): boolean {
 }
 
 /**
+ * Words inserted inside a move's source (Word's `w:moveFrom > w:ins`, DOCX
+ * reading 544): the insertion mark names the source (moveRole "from") beside
+ * the source's deletion. Word's Reject All keeps them where they are, with
+ * the source (office-truth bl38-txbxmove M1/M2), where it takes other inserted
+ * words away; Accept All takes them away with the source.
+ */
+export function moveSourceInsertionRanges(doc: ProseMirrorNode): MarkRange[] {
+  const ranges: MarkRange[] = [];
+  doc.descendants((node, pos) => {
+    if (!node.isText) return true;
+    const inserted = node.marks.find((mark) => mark.type.name === INSERTION_MARK_NAME);
+    const deleted = node.marks.some((mark) => mark.type.name === DELETION_MARK_NAME);
+    if (!inserted || !deleted || normalizeChangeAttrs(inserted.attrs).moveRole !== "from") return true;
+    const last = ranges[ranges.length - 1];
+    if (last && last.to === pos) last.to = pos + node.nodeSize;
+    else ranges.push({ from: pos, to: pos + node.nodeSize });
+    return true;
+  });
+  return ranges;
+}
+
+function rangesWithout(ranges: readonly MarkRange[], cut: readonly MarkRange[]): MarkRange[] {
+  if (!cut.length) return [...ranges];
+  const out: MarkRange[] = [];
+  for (const range of ranges) {
+    let pieces: MarkRange[] = [{ ...range }];
+    for (const hole of cut) {
+      pieces = pieces.flatMap((piece) => {
+        if (hole.to <= piece.from || hole.from >= piece.to) return [piece];
+        return [
+          ...(hole.from > piece.from ? [{ from: piece.from, to: hole.from }] : []),
+          ...(hole.to < piece.to ? [{ from: hole.to, to: piece.to }] : []),
+        ];
+      });
+    }
+    out.push(...pieces);
+  }
+  return out;
+}
+
+/**
+ * Settle the note store's tracked changes `pick` names, each its own way
+ * (`settleFootnoteRevisionsWhere`), in `tr`: Accept / Reject on one listed
+ * note change, Accept / Reject All Shown. Whether anything changed.
+ */
+export function settleNoteStoreRevisionsWhere(tr: Transaction, pick: FootnoteRevisionPick): boolean {
+  const raw = tr.doc.attrs[NOTE_STORE_ATTR];
+  if (!Array.isArray(raw) || raw.length === 0 || typeof settleFootnoteRevisionsWhere !== "function") return false;
+  const notes = normalizeFootnotes(raw);
+  const next = settleFootnoteRevisionsWhere(notes, pick);
+  if (next === notes) return false;
+  tr.setDocAttribute(NOTE_STORE_ATTR, next);
+  return true;
+}
+
+const noteStoreChangeLists = new WeakMap<object, FootnoteTrackedChange[]>();
+
+/**
+ * Every tracked change of the note store, note by note in the store's order
+ * (no walk of the body: what Accept All / Reject All and Accept / Reject All
+ * Shown settle, and whether they have anything to do). Kept per store, which
+ * an edit of the body leaves as it is.
+ */
+export function noteStoreTrackedChanges(doc: ProseMirrorNode): FootnoteTrackedChange[] {
+  const raw = doc.attrs[NOTE_STORE_ATTR];
+  if (!Array.isArray(raw) || raw.length === 0 || typeof listFootnoteTrackedChanges !== "function") return [];
+  const kept = noteStoreChangeLists.get(raw);
+  if (kept) return kept;
+  const notes = normalizeFootnotes(raw);
+  const found = listFootnoteTrackedChanges(
+    notes,
+    notes.map((note) => note.id),
+    resolveFootnoteMode(doc.attrs.footnoteMode),
+  );
+  noteStoreChangeLists.set(raw, found);
+  return found;
+}
+
+const noteChangeLists = new WeakMap<ProseMirrorNode, FootnoteTrackedChange[]>();
+
+/**
+ * Every tracked change of the document's footnotes and endnotes (the note
+ * store, reading 551), in the order their references stand in the body,
+ * footnotes before endnotes: what the Reviewing pane lists after the main
+ * text's changes, as Word's does. Empty, and no walk of the body, when no
+ * note holds one.
+ */
+export function listNoteTrackedChanges(doc: ProseMirrorNode): FootnoteTrackedChange[] {
+  const kept = noteChangeLists.get(doc);
+  if (kept) return kept;
+  const raw = doc.attrs[NOTE_STORE_ATTR];
+  let found: FootnoteTrackedChange[] = [];
+  if (
+    Array.isArray(raw) &&
+    typeof listFootnoteTrackedChanges === "function" &&
+    raw.some((note) => {
+      const rich = (note as { rich?: unknown } | null)?.rich;
+      const marks = (note as { markRevisions?: unknown } | null)?.markRevisions;
+      return (
+        (Array.isArray(marks) && marks.length > 0) ||
+        (Array.isArray(rich) &&
+          rich.some(
+            (runs) =>
+              Array.isArray(runs) &&
+              runs.some((run) => run && (run.trackInsertion || run.trackDeletion || run.trackFormatting)),
+          ))
+      );
+    })
+  ) {
+    const ordered: string[] = [];
+    const seen = new Set<string>();
+    doc.descendants((node) => {
+      if (node.type.name === FOOTNOTE_MARK_NAME) {
+        const id = sanitizeFootnoteId(node.attrs?.noteId);
+        if (id && !seen.has(id)) {
+          seen.add(id);
+          ordered.push(id);
+        }
+        return false;
+      }
+      return !node.isTextblock || node.childCount > 0;
+    });
+    found = listFootnoteTrackedChanges(normalizeFootnotes(raw), ordered, resolveFootnoteMode(doc.attrs.footnoteMode));
+  }
+  noteChangeLists.set(doc, found);
+  return found;
+}
+
+/**
  * Reject every tracked change in the doc, mutating the given Transaction in
  * place. Returns true if anything changed.
  *
@@ -2664,8 +2860,11 @@ function rejectAllRevisions(tr: Transaction): boolean {
     rowsChanged = restoreTrackedDeletedObject(tr, object.pos) || rowsChanged;
   }
   const { insertion, deletion } = trackMarkTypes(tr.doc);
+  // Words inserted inside a move's source stay, both their marks taken off
+  // (moveSourceInsertionRanges): only the rest of the insertions go.
+  const keptInsertions = insertion && deletion ? moveSourceInsertionRanges(tr.doc) : [];
   const insertionRanges = insertion
-    ? collectMarkRanges(tr.doc, INSERTION_MARK_NAME)
+    ? rangesWithout(collectMarkRanges(tr.doc, INSERTION_MARK_NAME), keptInsertions)
     : [];
   const deletionRanges = deletion
     ? collectMarkRanges(tr.doc, DELETION_MARK_NAME)
@@ -2674,7 +2873,7 @@ function rejectAllRevisions(tr: Transaction): boolean {
   const paragraphRanges = collectParagraphFormatRevisionRanges(tr.doc);
 
   type Op =
-    | { from: number; to: number; kind: "stripDeletion" | "delete" }
+    | { from: number; to: number; kind: "stripDeletion" | "delete" | "stripInsertion" }
     | {
         from: number;
         to: number;
@@ -2701,6 +2900,13 @@ function rejectAllRevisions(tr: Transaction): boolean {
         from: r.from,
         to: r.to,
         kind: "stripDeletion",
+      }),
+    ),
+    ...keptInsertions.map(
+      (r): Op => ({
+        from: r.from,
+        to: r.to,
+        kind: "stripInsertion",
       }),
     ),
     ...formattingRanges.map(
@@ -2743,6 +2949,9 @@ function rejectAllRevisions(tr: Transaction): boolean {
       changed = true;
     } else if (op.kind === "stripDeletion" && deletion) {
       tr.removeMark(op.from, op.to, deletion);
+      changed = true;
+    } else if (op.kind === "stripInsertion" && insertion) {
+      tr.removeMark(op.from, op.to, insertion);
       changed = true;
     } else if (
       op.kind === "restoreFormatting" &&
@@ -2923,7 +3132,8 @@ export function trackedChangeAt(
  * Accept the single tracked change covering `pos`, mutating `tr`. No-op (returns
  * false) when `pos` is not inside a tracked change.
  */
-function acceptOneChangeAt(tr: Transaction, pos: number): boolean {
+function acceptOneChangeAt(tr: Transaction, pos: number, selection?: ReviewedSelection): boolean {
+  if (selection && resolveSelectedPartAt(tr, pos, selection, "accept")) return true;
   const done = acceptChangeAtPosition(tr, pos);
   // No word revision here: a paragraph's own mark may be the change.
   if (!done) return resolveStandaloneParagraphMarkAt(tr, pos, "accept");
@@ -2982,6 +3192,118 @@ function acceptChangeAtPosition(tr: Transaction, pos: number): boolean {
   return true;
 }
 
+/** A non-empty selection Accept / Reject was given (positions in the live doc). */
+export interface ReviewedSelection {
+  from: number;
+  to: number;
+}
+
+/**
+ * Which revisions Review > Accept / Reject on a selection settle only in part
+ * -- the part the selection covers -- when the selection does not cover the
+ * whole of them -- the caret settles the whole revision. Word 16.0.20527, the
+ * Review tab's buttons: Accept takes the selected part of an insertion, a
+ * deletion and a run's formatting change (probe rr42-partialaccept A3;
+ * rr46-partialreview A1, A2, A5 and A7 across a paragraph mark, the button and
+ * Range.Revisions.AcceptAll alike) and so does Reject (rr46-rejectpart, the
+ * Reject button CommandBars ReviewRejectChange on "middle": the insertion's
+ * "middle" goes, the deletion's comes back, the run's comes back unbolded,
+ * the rest of each pending; the caret rejects the whole revision. The
+ * whole-insertion reject rr46-partialreview R3 recorded came after a refused
+ * WordBasic call, which left the caret).
+ */
+const SELECTED_PART_KINDS: Record<"accept" | "reject", ReadonlySet<string>> = {
+  accept: new Set(["insertion", "deletion", "formatting"]),
+  reject: new Set(["insertion", "deletion", "formatting"]),
+};
+
+/** Fields the page reads as atoms (a revision holding one settles whole). */
+const SELECTED_PART_FIELD_ATOMS: ReadonlySet<string> = new Set([
+  "documentField", "crossRef", "citation", "mergeField", "mrLiveField",
+]);
+
+/**
+ * Settle only the part of the text revision at `pos` that `selection` covers
+ * (SELECTED_PART_KINDS). False -- nothing done, the caller settles the whole
+ * revision -- when the selection covers all of it, when it is an object, a
+ * move, a row (inserted or deleted) or a paragraph's / table's formatting, when
+ * it holds a hyperlink's words or a field read as an atom (a field is one
+ * revision to Word), or when a comment's reference is recorded in that revision (the record names
+ * the revision as a whole). `window.__docsReviewSelectionWholeRevisions =
+ * true`: the whole revision, as before.
+ */
+function resolveSelectedPartAt(
+  tr: Transaction,
+  pos: number,
+  selection: ReviewedSelection,
+  decision: "accept" | "reject",
+): boolean {
+  if (typeof window !== "undefined" &&
+    (window as Window & { __docsReviewSelectionWholeRevisions?: boolean }).__docsReviewSelectionWholeRevisions === true) {
+    return false;
+  }
+  if (selection.to <= selection.from) return false;
+  const target = trackedChangeAt(tr.doc, pos);
+  if (!target || !SELECTED_PART_KINDS[decision].has(target.kind)) return false;
+  if (target.object || target.move || target.nodePos !== undefined) return false;
+  if (target.kind === "formatting" ? target.formatScope !== "run" : target.formatScope !== undefined) return false;
+  const from = Math.max(target.from, selection.from);
+  const to = Math.min(target.to, selection.to);
+  if (to <= from || (from === target.from && to === target.to)) return false;
+  const { insertion, deletion, formatting } = trackMarkTypes(tr.doc);
+  const markType = target.kind === "insertion" ? insertion : target.kind === "deletion" ? deletion : formatting;
+  if (!markType) return false;
+  if (insertedRowTarget(tr.doc, target) !== null) return false;
+  if (target.kind === "deletion" && trackedDeletedRowAround(tr.doc, target.from)) return false;
+  // A field is one revision to Word: part of a hyperlink's words rejected
+  
+  // A revision holding a link's words or a field read as an atom settles
+  // whole, as before.
+  let field = false;
+  tr.doc.nodesBetween(target.from, target.to, (node) => {
+    if (field) return false;
+    if (SELECTED_PART_FIELD_ATOMS.has(node.type.name) || node.marks.some((mark) => mark.type.name === "link")) field = true;
+    return !field;
+  });
+  if (field) return false;
+  // The revision's id: a comment whose reference is recorded in it keeps the
+  // whole revision (its record could not say which part it is in).
+  const ids = new Set<string>();
+  tr.doc.nodesBetween(target.from, target.to, (node) => {
+    for (const mark of node.marks) {
+      if (mark.type !== markType) continue;
+      const id = normalizeChangeAttrs(mark.attrs).revisionId;
+      if (id) ids.add(id);
+    }
+    return true;
+  });
+  const threads = normalizeCommentThreads(tr.doc.attrs[COMMENT_STORE_ATTR]);
+  if (ids.size > 0 && threads.some((thread) => thread.comments.some((comment) =>
+    (comment.nativeReferenceRevision && ids.has(comment.nativeReferenceRevision)) ||
+    (comment.nativeReferenceInsertion && ids.has(comment.nativeReferenceInsertion))))) {
+    return false;
+  }
+  if (decision === "accept") {
+    // An insertion's and a formatting change's words stay as they are now, a
+    // deletion's go.
+    if (target.kind === "deletion") tr.delete(from, to);
+    else tr.removeMark(from, to, markType);
+    return true;
+  }
+  // Reject: an insertion's words go, a deletion's come back, a formatting
+  // change's take their formatting before it.
+  if (target.kind === "insertion") tr.delete(from, to);
+  else if (target.kind === "deletion") tr.removeMark(from, to, markType);
+  else {
+    const range = collectFormatRevisionRanges(tr.doc).find(
+      (candidate) => candidate.from <= from && candidate.to >= to,
+    );
+    if (!range) return false;
+    return restoreRunFormatRevision(tr, { ...range, from, to });
+  }
+  return true;
+}
+
 /** The inserted row a review target is (its position), or null. */
 function insertedRowTarget(doc: ProseMirrorNode, target: { kind: string; nodePos?: number }): number | null {
   if (target.kind !== "insertion" || target.nodePos === undefined) return null;
@@ -2995,12 +3317,15 @@ function insertedRowTarget(doc: ProseMirrorNode, target: { kind: string; nodePos
  * Reject the single tracked change covering `pos`, mutating `tr`. No-op (returns
  * false) when `pos` is not inside a tracked change.
  */
-function rejectOneChangeAt(tr: Transaction, pos: number): boolean {
+function rejectOneChangeAt(tr: Transaction, pos: number, selectionTo?: number, selection?: ReviewedSelection): boolean {
+  if (selection && resolveSelectedPartAt(tr, pos, selection, "reject")) return true;
+  const firstStep = tr.mapping.maps.length;
   const done = rejectChangeAtPosition(tr, pos);
   if (!done) return resolveStandaloneParagraphMarkAt(tr, pos, "reject");
   if (done) {
     const at = tr.mapping.map(pos, -1);
-    resolveParagraphMarkRevisions(tr, "reject", { from: at, to: at });
+    const reach = selectionTo === undefined ? undefined : tr.mapping.slice(firstStep).map(selectionTo, 1);
+    resolveParagraphMarkRevisions(tr, "reject", { from: at, to: at }, reach);
   }
   return done;
 }
@@ -3021,6 +3346,14 @@ function rejectChangeAtPosition(tr: Transaction, pos: number): boolean {
     const row = insertedRowTarget(tr.doc, target);
     // Rejecting an inserted row removes it (its table with its last row).
     if (row !== null) return removeTrackedDeletedRow(tr, row);
+    // A link whose inserted words stand in more than one revision is one
+    // revision to Word (a HYPERLINK field, office-truth bl42-splitlinkedit):
+    // Reject on any of its words takes the whole link.
+    const link = insertedLinkFieldRange(tr.doc, target.from, target.to);
+    if (link) {
+      tr.delete(link.from, link.to);
+      return true;
+    }
     tr.delete(target.from, target.to);
     return true;
   }
@@ -3070,7 +3403,27 @@ function rejectChangeAtPosition(tr: Transaction, pos: number): boolean {
  * deletions took goes with them (droppingCommentsOfReview).
  */
 export function acceptAll(tr: Transaction): boolean {
-  return droppingCommentsOfReview(tr, { decision: "accept", all: true }, () => acceptAllRevisions(tr));
+  return droppingCommentsOfReview(tr, { decision: "accept", all: true }, () => {
+    const did = acceptAllRevisions(tr);
+    return settleNoteStoreRevisions(tr, true) || did;
+  });
+}
+
+/**
+ * Word's Accept All / Reject All settles the footnotes' and endnotes'
+ * tracked changes with the body's (reading 551: the note store carries them,
+ * `settleFootnoteRevisions`), in the same transaction, so one Undo takes both
+ * back. Whether anything changed.
+ */
+function settleNoteStoreRevisions(tr: Transaction, accept: boolean): boolean {
+  const raw = tr.doc.attrs[NOTE_STORE_ATTR];
+  // A module double without the settler (a test's vi.mock) settles nothing.
+  if (!Array.isArray(raw) || raw.length === 0 || typeof settleFootnoteRevisions !== "function") return false;
+  const notes = normalizeFootnotes(raw);
+  const next = settleFootnoteRevisions(notes, accept);
+  if (next === notes) return false;
+  tr.setDocAttribute(NOTE_STORE_ATTR, next);
+  return true;
 }
 
 /**
@@ -3079,25 +3432,36 @@ export function acceptAll(tr: Transaction): boolean {
  * insertions took goes with them (droppingCommentsOfReview).
  */
 export function rejectAll(tr: Transaction): boolean {
-  return droppingCommentsOfReview(tr, { decision: "reject", all: true }, () => rejectAllRevisions(tr));
+  return droppingCommentsOfReview(tr, { decision: "reject", all: true }, () => {
+    const did = rejectAllRevisions(tr);
+    return settleNoteStoreRevisions(tr, false) || did;
+  });
 }
 
 /**
  * Accept the single tracked change covering `pos`, mutating `tr`. No-op
  * (returns false) when `pos` is not inside a tracked change. A comment whose
- * words an accepted deletion took goes with it.
+ * words an accepted deletion took goes with it. `selection`, the non-empty
+ * selection Accept was given: an insertion, a deletion or a run's formatting
+ * change it covers only in part is accepted in that part
+ * (resolveSelectedPartAt).
  */
-export function acceptChangeAt(tr: Transaction, pos: number): boolean {
-  return droppingCommentsOfReview(tr, { decision: "accept", all: false }, () => acceptOneChangeAt(tr, pos));
+export function acceptChangeAt(tr: Transaction, pos: number, _selectionTo?: number, selection?: ReviewedSelection): boolean {
+  return droppingCommentsOfReview(tr, { decision: "accept", all: false }, () => acceptOneChangeAt(tr, pos, selection));
 }
 
 /**
  * Reject the single tracked change covering `pos`, mutating `tr`. No-op
  * (returns false) when `pos` is not inside a tracked change. A comment whose
- * words a rejected insertion took goes with it.
+ * words a rejected insertion took goes with it. `selectionTo`, the end of a
+ * (non-empty) selection the Reject was given: a deleted paragraph mark it does
+ * not reach stays deleted while its words come back, as in Word. `selection`,
+ * the non-empty selection itself: an insertion, a deletion or a run's
+ * formatting change it covers only in part is rejected in that part
+ * (resolveSelectedPartAt).
  */
-export function rejectChangeAt(tr: Transaction, pos: number): boolean {
-  return droppingCommentsOfReview(tr, { decision: "reject", all: false }, () => rejectOneChangeAt(tr, pos));
+export function rejectChangeAt(tr: Transaction, pos: number, selectionTo?: number, selection?: ReviewedSelection): boolean {
+  return droppingCommentsOfReview(tr, { decision: "reject", all: false }, () => rejectOneChangeAt(tr, pos, selectionTo, selection));
 }
 
 /** Longest snippet of affected text the review panel shows per change. */
@@ -3175,11 +3539,15 @@ export function trackedChangeEntryAtCaret(
 }
 
 /**
- * The revisions Accept/Reject act on for a selection, as Word's
- * `Selection.Range.Revisions`: every revision the selected range touches (a
- * moved block when either of its halves is touched), in document order. Select
- * All covers them all. A collapsed caret has the one revision it is in or
- * right after.
+ * The revisions Accept/Reject act on for a selection, as Word's Review >
+ * Accept / Reject do: every revision the selected range touches (a moved block
+ * when either of its halves is touched), in document order -- but a
+ * paragraph's formatting change only when the selection reaches past that
+ * paragraph's own words (Word 16.0.20527, probe rr42-partialaccept: Accept on
+ * an insertion selected inside one paragraph keeps the paragraph's
+ * w:pPrChange; a selection from one paragraph into the next accepts both
+ * paragraphs' -- corpus R554-D13 E56). Select All covers them all. A collapsed
+ * caret has the one revision it is in or right after.
  */
 export function trackedChangeEntriesInSelection(
   changes: readonly TrackedChangeEntry[],
@@ -3193,8 +3561,15 @@ export function trackedChangeEntriesInSelection(
     range.from === range.to
       ? range.from >= selection.from && range.from <= selection.to
       : range.from < selection.to && range.to > selection.from;
+  const insideOwnWords = (change: TrackedChangeEntry) =>
+    change.kind === "formatting" &&
+    change.formatScope === "paragraph" &&
+    selection.from >= change.from &&
+    selection.to <= change.to;
   return changes.filter((change) =>
-    change.moveSegments ? change.moveSegments.some(touches) : touches(change),
+    change.moveSegments
+      ? change.moveSegments.some(touches)
+      : touches(change) && !insideOwnWords(change),
   );
 }
 
@@ -3657,4 +4032,59 @@ function readTrackedChanges(doc: ProseMirrorNode): TrackedChangeEntry[] {
   // is a total order here; `to` is a stable tiebreak for the degenerate case.
   entries.sort((a, b) => a.from - b.from || a.to - b.to);
   return entries;
+}
+
+/**
+ * The whole link around an inserted range, when Reject must take it whole:
+ * the words beside [from, to) in its paragraph that carry the same link mark
+ * (the same address) are every one of them inserted, and they stand in more
+ * than one revision (corpus R481-D02: a HYPERLINK field each of whose parts
+ * a reviewer inserted in an insertion of its own; office-truth
+ * bl41-splitlink H4, the result inserted by a second author). Word lists such
+ * a field as one revision and its Reject -- of the link's words selected, or
+ * of any part of them -- takes the whole field (bl42-splitlinkedit). Before,
+ * Reject took that revision's words alone and the save wrote a shorter link.
+ * Null for any other range (a link with one revision, or with words not
+ * inserted, is rejected as before). `window.__docsRejectLinkPartOnly` keeps
+ * the old reading.
+ */
+function insertedLinkFieldRange(
+  doc: ProseMirrorNode,
+  from: number,
+  to: number,
+): { from: number; to: number } | null {
+  if (typeof window !== "undefined" && Reflect.get(window, "__docsRejectLinkPartOnly") === true) return null;
+  const { insertion } = trackMarkTypes(doc);
+  const linkType = doc.type.schema.marks.link;
+  if (!insertion || !linkType || to <= from) return null;
+  const $from = doc.resolve(from);
+  const block = $from.parent;
+  if (!block.isTextblock || $from.end() < to) return null;
+  const start = $from.start();
+  const linkOf = (node: ProseMirrorNode): Mark | null =>
+    node.isText ? node.marks.find((mark) => mark.type === linkType) ?? null : null;
+  const children: { node: ProseMirrorNode; pos: number }[] = [];
+  block.forEach((node, offset) => children.push({ node, pos: start + offset }));
+  const first = children.findIndex(({ node, pos }) => pos + node.nodeSize > from);
+  if (first < 0) return null;
+  const link = linkOf(children[first].node);
+  if (!link) return null;
+  const same = (index: number): boolean => {
+    const other = index >= 0 && index < children.length ? linkOf(children[index].node) : null;
+    return other !== null && other.eq(link);
+  };
+  let left = first;
+  while (same(left - 1)) left -= 1;
+  let right = first;
+  while (same(right + 1)) right += 1;
+  const range = { from: children[left].pos, to: children[right].pos + children[right].node.nodeSize };
+  if (range.to < to) return null;
+  const revisions = new Set<string>();
+  for (let index = left; index <= right; index += 1) {
+    const mark = children[index].node.marks.find((candidate) => candidate.type === insertion);
+    if (!mark) return null;
+    revisions.add(String(mark.attrs.revisionId ?? ""));
+  }
+  if (revisions.size < 2 || (range.from === from && range.to === to)) return null;
+  return range;
 }

@@ -3,6 +3,7 @@
  * Copyright (C) 2026 MRNote. SPDX-License-Identifier: AGPL-3.0-only
  * Licensed under the GNU AGPL v3 with the additional terms in NOTICE.md.
  */
+import { PRESENTATION_TEXT_BODY_EFFECTS } from "@mrnote/core/web/lib/presentation-run-text-paint.ts";
 import { CSS_PX_PER_POINT } from "@mrnote/core/web/lib/presentation/text-units.ts";
 import { officeTextEffectsPaneSections } from "@mrnote/core/web/components/office-ribbon/officeEffectsPaneSections.tsx";
 import { officeTextPaintOfficeEffects, withOfficeTextEffect } from "@mrnote/core/web/lib/office-text-effects.ts";
@@ -83,7 +84,11 @@ export interface PresentationTextOptionsInput {
   readonly paint?: OfficeTextPaint | null;
   /** Edit the paint of each run the pane acts on: a run wearing none comes
    * as one in its own colour. */
-  readonly editPaint: (edit: (paint: OfficeTextPaint) => OfficeTextPaint | null) => void;
+  readonly editPaint: (
+    edit: (paint: OfficeTextPaint) => OfficeTextPaint | null,
+    /** `setsFill`: Text Fill states the colour; `body`: a 3-D pick, the text body's (every character). */
+    options?: { readonly setsFill?: boolean; readonly body?: boolean },
+  ) => void;
   /** Commit the block a frame writer returns (null: nothing to commit). */
   readonly commitFrame: (
     transform: (block: PresentationTextFrameBlock) => PresentationTextFrameBlock | null,
@@ -191,6 +196,7 @@ export function presentationTextOptionsTab(input: PresentationTextOptionsInput):
           patchOfficeTextPaint(own, {
             fill: value === "none" ? "none" : own.fill === "none" ? input.textColor : own.fill,
           }),
+          { setsFill: true },
         );
       },
     },
@@ -203,7 +209,7 @@ export function presentationTextOptionsTab(input: PresentationTextOptionsInput):
       disabled: disabledPaint || fillType === "gradient",
       disabledReason: paintReason ?? t("presentation.textOptions.gradientFromWordArt"),
       onChange: (color) => {
-        if (color !== "none") input.editPaint((own) => patchOfficeTextPaint(own, { fill: color }));
+        if (color !== "none") input.editPaint((own) => patchOfficeTextPaint(own, { fill: color }), { setsFill: true });
       },
     },
     // Text Fill > Transparency (PowerPoint's Format Shape pane, Text Options
@@ -295,7 +301,8 @@ export function presentationTextOptionsTab(input: PresentationTextOptionsInput):
     disabled: disabledPaint,
     disabledReason: paintReason,
     testIdPrefix: "text-effects",
-    onChange: (kind, value) => input.editPaint((own) => withOfficeTextEffect(own, kind, value)),
+    onChange: (kind, value) =>
+      input.editPaint((own) => withOfficeTextEffect(own, kind, value), { body: PRESENTATION_TEXT_BODY_EFFECTS.has(kind) }),
     // 3-D Rotation > Keep text flat: the shape's own field (`keepTextFlat`,
     // the body's `a:flatTx`), which Shape Options' Effects sets too.
     keepTextFlat: {

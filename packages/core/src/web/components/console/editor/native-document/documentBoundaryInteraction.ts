@@ -14,6 +14,7 @@ import {
   PluginKey,
   Selection,
   TextSelection, type EditorState } from "@tiptap/pm/state";
+import type { ResolvedPos } from "@tiptap/pm/model";
 import { Decoration, DecorationSet, type EditorView } from "@tiptap/pm/view";
 import { yUndoPluginKey } from "@tiptap/y-tiptap";
 import { generateNativeBlockId, MRNOTE_BLOCK_ID_ATTR } from "./blockIds";
@@ -77,7 +78,13 @@ function beginBoundaryText(view: EditorView, text = "", preparingIme = false): b
   if (!view.editable || isImeCompositionActive(view)) return false;
   const { state } = view;
   if (!(state.selection instanceof GapCursor)) return false;
-  const { $from } = state.selection;
+  return openTextAt(view, state.selection.$from, text, preparingIme);
+}
+
+/** A new text block holding `text` at `$from` (a place where only blocks
+ * stand), the caret after the text, in a user transaction of its own. */
+function openTextAt(view: EditorView, $from: ResolvedPos, text = "", preparingIme = false): boolean {
+  const { state } = view;
   const type = $from.parent.contentMatchAt($from.index()).defaultType;
   if (
     !type?.isTextblock ||
@@ -117,7 +124,7 @@ function beginBoundaryText(view: EditorView, text = "", preparingIme = false): b
  * let the browser paint it.
  */
 function insertTextAtGap(view: EditorView, event: InputEvent): boolean {
-  if (!(view.state.selection instanceof GapCursor)) return false;
+  if (!(view.state.selection instanceof GapCursor)) return insertTextAtDomGap(view, event);
   // Clipboard and drop are whole ProseMirror pipelines that already cancel the
   // native edit; a composition is prepared on compositionstart.
   if (!/^insert(Text|ReplacementText|Paragraph|LineBreak)$/.test(event.inputType)) return false;
@@ -132,6 +139,77 @@ function insertTextAtGap(view: EditorView, event: InputEvent): boolean {
   const { from, to } = view.state.selection;
   const insert = () => view.state.tr.insertText(text, from, to);
   if (!view.someProp("handleTextInput", handle => handle(view, from, to, text, insert))) {
+    view.dispatch(insert().scrollIntoView());
+  }
+  return true;
+}
+
+/**
+ * The browser's own caret, collapsed where only blocks stand (after a table at
+ * a page's end, between two tables), while the editor's selection is not a
+ * gap cursor there: a key pressed before the editor read the caret back
+ * (End, a click's caret moved natively). Chrome writes the key there -- inside
+ * the table's wrapper, which no document position maps to -- so the read-back
+ * parses to nothing: the character is lost to the document and stays painted
+ * in the page, a character the page never saves (sp43 GAP4, R507-D23: the
+ * first of three keys after a page-end table). Its document place, or null.
+ */
+function domCaretAtGap(view: EditorView): number | null {
+  const doc = view.dom.ownerDocument;
+  const root = view.root as Document | ShadowRoot;
+  const selection = ("getSelection" in root && typeof root.getSelection === "function" ? root.getSelection() : null) ?? doc.getSelection();
+  if (!selection || selection.rangeCount === 0 || !selection.isCollapsed || !selection.anchorNode) return null;
+  if (!view.dom.contains(selection.anchorNode)) return null;
+  let pos: number;
+  try {
+    pos = view.posAtDOM(selection.anchorNode, selection.anchorOffset);
+  } catch {
+    return null;
+  }
+  if (pos < 0 || pos > view.state.doc.content.size) return null;
+  return view.state.doc.resolve(pos).parent.inlineContent ? null : pos;
+}
+
+/** The start of the text block that follows `gap` in reading order (across a
+ * page's end to the next page's start, as the page split it), or null when a
+ * block that takes no text comes first. */
+function textStartAfterGap(view: EditorView, gap: number): number | null {
+  const { doc } = view.state;
+  let $at = doc.resolve(gap);
+  for (let pages = 0; pages < 2; pages += 1) {
+    const after = $at.nodeAfter;
+    if (after) return after.isTextblock ? $at.pos + 1 : null;
+    if ($at.depth === 0 || $at.parent.type.name !== PAGE_BLOCK_NODE) return null;
+    const $next = doc.resolve($at.after());
+    if ($next.nodeAfter?.type.name !== PAGE_BLOCK_NODE) return null;
+    $at = doc.resolve($next.pos + 1);
+  }
+  return null;
+}
+
+/**
+ * Text typed with the browser's caret where only blocks stand goes into the
+ * document, never painted by the browser alone: into the text block that
+ * follows (after a page-end table, the next page's first paragraph), or a new
+ * paragraph there when none does, the caret after it -- as Word, whose
+ * insertion point after a table is the paragraph that follows it.
+ */
+function insertTextAtDomGap(view: EditorView, event: InputEvent): boolean {
+  if (!/^insert(Text|ReplacementText)$/.test(event.inputType)) return false;
+  const gap = domCaretAtGap(view);
+  if (gap === null) return false;
+  event.preventDefault();
+  if (!view.editable) return true;
+  const text = event.data ?? event.dataTransfer?.getData("text/plain") ?? "";
+  if (!text) return true;
+  const start = textStartAfterGap(view, gap);
+  if (start === null) {
+    openTextAt(view, view.state.doc.resolve(gap), text);
+    return true;
+  }
+  view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, start)).setMeta(documentBoundaryInteractionKey, "input"));
+  const insert = () => view.state.tr.insertText(text, start, start);
+  if (!view.someProp("handleTextInput", handle => handle(view, start, start, text, insert))) {
     view.dispatch(insert().scrollIntoView());
   }
   return true;

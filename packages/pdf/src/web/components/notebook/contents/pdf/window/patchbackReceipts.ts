@@ -25,6 +25,12 @@ import type {
 import type {
   PdfNativeReceiptIdentity,
 } from "../../../../../lib/pdf/native-receipt-journal";
+import { isMraiNativeBytesPublishRecord } from "../../../../../lib/pdf/engine/native/bytes-publish-record";
+import { mraiNativeRestoreOriginIsUsable } from "../../../../../lib/pdf/engine/native/byte-restore-model";
+import {
+  readPdfNativeRestoreEvidence,
+  readPdfNativeRevisionRestoreEvidence,
+} from "../../../../../lib/pdf/engine/native/source-consolidation";
 
 export interface PdfPatchbackReceiptSnapshot {
   readonly status: unknown;
@@ -110,6 +116,67 @@ export function readPdfNativeListTextPatchbackAuthority(
     return null;
   }
   return Object.freeze({ resourceId, resourceVersionId, outputSha256 });
+}
+
+/**
+ * The receipt that stands for a page whose own receipt is a save that wrote
+ * nothing into the PDF. Such a save is answered "skipped" with the digest of
+ * the file as it is and no version: the file is still the one `standing`
+ * (the last succeeded receipt the window read on that page) wrote, when it
+ * names the same resource and the same digest. Null for every other pair --
+ * a failed save, another resource, a digest that is not the standing one's
+ * (another file was written meanwhile): the page's own receipt is read then.
+ */
+export function readPdfReceiptLeftStanding(
+  own: PdfPatchbackReceiptSnapshot | null,
+  standing: PdfPatchbackReceiptSnapshot | null,
+): PdfPatchbackReceiptSnapshot | null {
+  if (!own || !standing || own.status !== "skipped" || own.adapter !== "pdf" ||
+    standing.status !== "succeeded" || standing.adapter !== "pdf" ||
+    typeof own.resourceId !== "string" || own.resourceId.length === 0 ||
+    own.resourceId !== standing.resourceId ||
+    typeof own.outputSha256 !== "string" || typeof standing.outputSha256 !== "string" ||
+    !PDF_PATCHBACK_SHA256_PATTERN.test(own.outputSha256.toLowerCase()) ||
+    own.outputSha256.toLowerCase() !== standing.outputSha256.toLowerCase()) return null;
+  return standing;
+}
+
+/**
+ * Whether a history step can be planned again on a page read in as another
+ * window saved it (PdfNativeReceiptJournal.carryOverReload): every record
+ * its Undo and Redo restore is still to be read there. A step of rows
+ * ("rows:<id>") is planned from the rows the window keeps for it
+ * (`rowsHeld`); any other record must be in the page's native journal
+ * `records` exactly once and be one a restore reads (a byte-restorable
+ * record, a byte-published revision), or have left its restore evidence in
+ * the consolidation record that starts the journal. A step that names no
+ * record is replayed by its own writer alone -- some put a whole earlier
+ * collection or version back -- and never goes on. The plan itself is made
+ * on the page's bytes and rows when Undo is pressed, and refuses there what
+ * the other window's save changed under the step.
+ */
+export function pdfHistoryStepReplaysOnLoadedPage(
+  step: Readonly<{ restoreOrigin: string | null; restoreOrigins?: readonly string[] }>,
+  records: unknown,
+  rowsHeld: (rowsId: string) => boolean,
+): boolean {
+  const origins = step.restoreOrigins && step.restoreOrigins.length > 0
+    ? step.restoreOrigins
+    : step.restoreOrigin ? [step.restoreOrigin] : [];
+  if (origins.length === 0) return false;
+  const journal: readonly unknown[] = Array.isArray(records) ? records : [];
+  return origins.every((origin) => {
+    if (typeof origin !== "string" || origin.length === 0) return false;
+    if (origin.startsWith("rows:")) return origin.length > 5 && rowsHeld(origin.slice(5));
+    const matches = journal.filter((item) => item !== null && typeof item === "object" &&
+      (item as { id?: unknown }).id === origin);
+    if (matches.length === 1) {
+      return mraiNativeRestoreOriginIsUsable(matches[0]) || isMraiNativeBytesPublishRecord(matches[0]);
+    }
+    if (matches.length > 1) return false;
+    return readPdfNativeRestoreEvidence(journal, origin) !== null ||
+      readPdfNativeRevisionRestoreEvidence(journal, origin) !== null;
+  });
 }
 
 export function samePdfNativeReceipt(

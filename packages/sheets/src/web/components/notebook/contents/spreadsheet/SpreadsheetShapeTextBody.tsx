@@ -7,6 +7,7 @@
  */
 import { stackPrimaryFamily } from "@mrnote/core/web/lib/office-fonts/hangul-em.ts";
 import { ptToPx } from "@mrnote/core/web/lib/office-units.ts";
+import { presentationBodyUnkerned } from "@mrnote/slides/web/lib/presentation/presentation-text-shaping.ts";
 import { OFFICE_SCENE_LABEL_LINE_SPACING } from "@mrnote/core/web/lib/office-smartart/model.ts";
 import { OfficeTextWarpMarker } from "@mrnote/core/web/components/office-text-warp/OfficeTextWarpMarker.tsx";
 import { OfficeTextShadowCopyMarker } from "@mrnote/core/web/components/office-text-warp/OfficeTextShadowCopyMarker.tsx";
@@ -301,6 +302,9 @@ export function spreadsheetShapeTextPaintCss(
       framed || shape.smartArtStyle !== undefined
         ? SPREADSHEET_SHAPE_TEXT_LINE_HEIGHT * OFFICE_SCENE_LABEL_LINE_SPACING
         : spreadsheetShapeSingleLine(shape),
+    // Windows Excel kerns a shape's words only from the `kern` size they
+    // state (`textKerning`, reading row 1402); the browser kerns by default.
+    ...(spreadsheetShapeTextUnkerned(shape) ? { fontKerning: "none" as const } : {}),
     // Font > Character Spacing (`a:rPr@spc`, points): the space Office adds
     // after each character (X-162).
     ...(shape.textCharacterSpacing ? { letterSpacing: `${ptToPx(shape.textCharacterSpacing)}px` } : {}),
@@ -328,6 +332,27 @@ export function spreadsheetShapeTextPaintCss(
     // draws over the older preset paint above.
     ...(shape.textPaint ? officeTextPaintCss(shape.textPaint) : {}),
   };
+}
+
+/**
+ * Whether Windows Excel draws none of a shape's character pairs kerned: it
+ * kerns them only from the `a:rPr@kern` size the text states
+ * (`textKerning`, points; reading row 1402), none at all where the text
+ * states no `kern` (receipt 0) -- R547-X80's Arial 12 legend box, kerned by
+ * the browser, put "from" and "in" on lines Excel ends before them. A shape
+ * read before the receipt (undefined) keeps the browser's kerning; a receipt
+ * of one threshold per row kerns from its smallest, as the server's writer.
+ */
+export function spreadsheetShapeTextUnkerned(shape: SpreadsheetShapeStyle): boolean {
+  const kerning: unknown = shape.textKerning;
+  if (kerning === undefined) return false;
+  const rows = Array.isArray(kerning) ? kerning.filter((value): value is number => typeof value === "number" && value > 0) : null;
+  const threshold = rows ? (rows.length ? Math.min(...rows) : 0) : kerning;
+  const sizesPx = [shape.textSize ?? 12, ...(shape.textRuns ?? []).map((run) => run.style?.fontSize)];
+  return presentationBodyUnkerned(
+    threshold,
+    sizesPx.map((size) => (typeof size === "number" && Number.isFinite(size) ? (size * 72) / 96 : undefined)),
+  );
 }
 
 /**

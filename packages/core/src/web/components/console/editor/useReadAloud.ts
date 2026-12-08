@@ -39,11 +39,20 @@ function speechSynth(): SpeechSynthesis | null {
   return "speechSynthesis" in window ? window.speechSynthesis : null;
 }
 
-/** Whether the Web Speech API is usable in the current (client) environment. */
+
+
+
+
+
+
+
+
+
+
 function detectSupported(): boolean {
   return (
-    speechSynth() !== null &&
     typeof window !== "undefined" &&
+    "speechSynthesis" in window &&
     typeof window.SpeechSynthesisUtterance === "function"
   );
 }
@@ -67,11 +76,17 @@ export function useReadAloud(): ReadAloudController {
   // the old session and must not mark the new one idle while the engine is
   
   const sessionRef = useRef(0);
+  // Whether this reader ever reached the speech engine. One that never read
+  // aloud has nothing to cancel, and reaching the engine only to cancel
+  // nothing (an editor unmounting) would make the browser list its voices
+  // (`detectSupported`).
+  const reachedRef = useRef(false);
 
   const stop = useCallback(() => {
     sessionRef.current += 1;
     playingRef.current = false;
     setPlaying(false);
+    if (!reachedRef.current) return;
     const synth = speechSynth();
     if (!synth) return;
     try {
@@ -82,10 +97,12 @@ export function useReadAloud(): ReadAloudController {
   }, []);
 
   const start = useCallback((text: string) => {
-    const synth = speechSynth();
-    if (!synth || typeof window.SpeechSynthesisUtterance !== "function") return;
+    if (!detectSupported()) return;
     const chunks = splitIntoSpeechChunks(text);
     if (chunks.length === 0) return;
+    reachedRef.current = true;
+    const synth = speechSynth();
+    if (!synth) return;
     try {
       synth.cancel(); // clear any prior queue before starting fresh
     } catch {

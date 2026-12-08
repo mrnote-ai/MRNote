@@ -192,21 +192,43 @@ function resizeTableFrameAxis<T extends ResizableTableFrame>(
     currentEmu === null
       ? targetTotalPx
       : currentEmu / TABLE_FRAME_EMU_PER_CSS_PX;
-  const base = materializedAxisSizes(table[axisKey], count, currentTotalPx);
+  // The sizes the page holds (a stated size below the 16 px floor at its own
+  // size), so the slots are scaled from what they draw.
+  const base = storedMaterializedAxisSizes(table[axisKey], count, currentTotalPx);
   const baseTotal = base.reduce((sum, size) => sum + size, 0);
   const scale = baseTotal > 0 ? targetTotalPx / baseTotal : 1;
+  let floored = false;
   const scaled = base.map((size) => {
-    const next = clampAxisSize(roundToTenths(size * scale));
-    return next ?? MIN_TABLE_AXIS_PX;
+    const wanted = roundToTenths(size * scale);
+    // A slot is never shorter than the minimum, or than its own size where
+    // the file states it below that (a 13.8 px row): resizing never makes a
+    // slot larger than it asks.
+    const floor = Math.min(MIN_TABLE_AXIS_PX, size);
+    if (wanted < floor) {
+      floored = true;
+      return floor;
+    }
+    return clampAxisSize(wanted) ?? MIN_TABLE_AXIS_PX;
   });
   // Keep equal Office columns/rows equal in the web model.  The small aggregate
   // difference introduced by 0.1px display precision is closed by integer-EMU
   // apportionment during PPTX patchback, where the slots sum exactly to the
   // native shape extent.
+  // A slot held at its minimum leaves the frame the sum of its slots, as
+  // PowerPoint's Table Size does (a:tr@h are minimums, the frame their sum):
+  
+  
+  // said 6 cm, the file and its reopening the rows' sum).
+  const extent = floored
+    ? Math.min(
+        MAX_TABLE_FRAME_EMU,
+        Math.round(scaled.reduce((sum, size) => sum + size, 0) * TABLE_FRAME_EMU_PER_CSS_PX),
+      )
+    : targetEmu;
 
   return {
     ...table,
-    [axis]: targetEmu,
+    [axis]: extent,
     [axisKey]: scaled,
   };
 }

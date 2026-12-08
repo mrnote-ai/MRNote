@@ -12,6 +12,12 @@ import { renderPdfHeldPagePreview, type PdfHeldImportedPagePreview } from "../..
 
 import { PdfHeldPageTextLayer } from "./PdfHeldPageTextLayer";
 
+type PageReader = (document: PDFDocumentProxy) => Promise<unknown> | null;
+
+/** One reader per page, so a page drawn again is asked only when its
+ * document (or size) changes. */
+const duplicatePageReaders = new Map<number, PageReader>();
+
 /**
  * A copy of a page (Duplicate), before the file has it: the page it copies,
  * drawn again with its words.
@@ -34,42 +40,75 @@ export const PdfDuplicatePagePreview = memo(function PdfDuplicatePagePreview({
   pageNumber: number;
   sizeKey: number | string;
 }) {
-  const [preview, setPreview] = useState<Readonly<{ of: string; page: PdfHeldImportedPagePreview }> | null>(null);
+  let readPage = duplicatePageReaders.get(pageNumber);
+  if (!readPage) duplicatePageReaders.set(pageNumber, (readPage = (document) => document.getPage(pageNumber)));
+  return (
+    <PdfFilePagePicture
+      pdfDoc={pdfDoc}
+      pageKey={`page:${pageNumber}`}
+      readPage={readPage}
+      sizeKey={sizeKey}
+      testId="pdf-duplicate-page-preview"
+    />
+  );
+});
+
+/** A page of the open file drawn as a picture with its words (a held page's
+ * way). While another document's drawing of the same page is made, the one
+ * before stays up: the page does not go blank between two revisions. */
+function PdfFilePagePicture({
+  pdfDoc,
+  pageKey,
+  readPage,
+  sizeKey,
+  testId,
+}: {
+  pdfDoc: PDFDocumentProxy | null;
+  pageKey: string;
+  readPage: PageReader;
+  sizeKey: number | string;
+  testId: string;
+}) {
+  const [preview, setPreview] = useState<Readonly<{
+    of: string; document: PDFDocumentProxy; page: PdfHeldImportedPagePreview }> | null>(null);
   useEffect(() => {
     if (!pdfDoc) return;
     let cancelled = false;
     void (async () => {
       try {
-        const page = await renderPdfHeldPagePreview(await pdfDoc.getPage(pageNumber));
-        if (!cancelled) setPreview({ of: `${pdfDoc.fingerprints?.[0] ?? ""}:${pageNumber}`, page });
+        const source = readPage(pdfDoc);
+        if (!source) throw new Error("The open file does not hold the page.");
+        const page = await renderPdfHeldPagePreview(await source);
+        if (!cancelled) setPreview({ of: `${pdfDoc.fingerprints?.[0] ?? ""}:${pageKey}`, document: pdfDoc, page });
       } catch {
-        // The sheet and its "Copy of page N" line stand, as before.
+        // The sheet (a copy's "Copy of page N" line with it) stands, as before.
         if (!cancelled) setPreview(null);
       }
     })();
     return () => {
       cancelled = true;
     };
-  }, [pageNumber, pdfDoc]);
-  if (!preview || !pdfDoc || preview.of !== `${pdfDoc.fingerprints?.[0] ?? ""}:${pageNumber}`) return null;
+  }, [pageKey, pdfDoc, readPage]);
+  const shown = preview && pdfDoc && preview.of === `${pdfDoc.fingerprints?.[0] ?? ""}:${pageKey}` ? preview : null;
+  if (!shown) return null;
   return (
     <>
       {/* eslint-disable-next-line @next/next/no-img-element -- a page drawn in this tab */}
       <img
-        src={preview.page.image}
+        src={shown.page.image}
         alt=""
         draggable={false}
-        data-testid="pdf-duplicate-page-preview"
+        data-testid={testId}
         style={{ position: "absolute", inset: 0, width: "100%", height: "100%", objectFit: "contain", pointerEvents: "none" }}
       />
-      {preview.page.text?.length ? (
+      {shown.page.text?.length ? (
         <PdfHeldPageTextLayer
-          runs={preview.page.text}
-          pageWidth={preview.page.width}
-          pageHeight={preview.page.height}
+          runs={shown.page.text}
+          pageWidth={shown.page.width}
+          pageHeight={shown.page.height}
           sizeKey={sizeKey}
         />
       ) : null}
     </>
   );
-});
+}

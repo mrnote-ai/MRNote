@@ -7,6 +7,11 @@ import { AUTOMATIC_BORDER_COLOR, normalizeBorderEdges, type BorderLineStyle } fr
 
 export const PRINT_DOT_PT = 72 / 600;
 
+/** The hairline Windows Excel's Save as PDF strokes along a one-dot line
+ * (the API's EXPORTED_BORDER_HAIRLINE_PT): a viewer draws it a whole device
+ * pixel, so the line reads black where the dot alone reads grey. */
+export const EXPORTED_HAIRLINE_PT = 0.14;
+
 /** The frame printed gridlines close a page's block in: eight printer dots
  * at any scale, centred on the block's edges and over the borders and fills
  * there (Windows Excel, lookwin p91-lw: a red box on the print area's edge
@@ -264,4 +269,43 @@ export function printedEdgeStrokes(edge: PrintedEdge, scale: number, pxPerPt: nu
     offset += width + gap;
   }
   return out;
+}
+
+/**
+ * The 0.14 pt hairline Windows Excel's Save as PDF strokes along a printed
+ * edge (the API's draw_border_line on its export route): half a printer dot
+ * inside the line's top (a vertical line's left) side, half a dot in from each
+ * end of each solid run or dash, on a one-dot line and on a thin one printed
+ * at its own eight dots -- not on a double, a dotted, a heavier or a scaled
+ * line, nor on a run no longer than a dot. Its print strokes none. Lines in
+ * page CSS px, from printedEdgeStrokes' rectangles; `dash` is the hairline's
+ * own dash pattern (each dash a dot shorter, each gap a dot longer).
+ */
+export function printedEdgeHairlines(edge: PrintedEdge, scale: number, pxPerPt: number, rightToLeft = false): {
+  readonly x1: number; readonly y1: number; readonly x2: number; readonly y2: number;
+  readonly dash: string | null; readonly color: string;
+}[] {
+  const dots = printedLineDots(edge.line, scale);
+  const pattern = edge.line.dash;
+  const first = dots.strokes[0];
+  if (first === undefined || dots.strokes.length !== 1) return [];
+  if (pattern && pattern.length >= 2 && pattern[0] === pattern[1]) return [];
+  if (!(first === 1 || (first === 8 && edge.line.strokes[0] === 8))) return [];
+  const dot = PRINT_DOT_PT * pxPerPt;
+  const inset = dot / 2;
+  let dash: string | null = null;
+  if (pattern) {
+    const lengths = pattern.map((value, index) => printedDotsPt(value, scale) * pxPerPt + (index % 2 === 0 ? -dot : dot));
+    // A dash no longer than a dot carries none (the API skips such a run).
+    if (lengths.some((value, index) => index % 2 === 0 && !(value > 1e-9))) return [];
+    dash = lengths.join(" ");
+  }
+  const horizontal = edge.y1 === edge.y2;
+  return printedEdgeStrokes(edge, scale, pxPerPt, rightToLeft).flatMap((stroke) => {
+    const length = horizontal ? stroke.width : stroke.height;
+    if (!(length > dot + 1e-9)) return [];
+    return [horizontal
+      ? { x1: stroke.x + inset, y1: stroke.y + inset, x2: stroke.x + stroke.width - inset, y2: stroke.y + inset, dash, color: stroke.color }
+      : { x1: stroke.x + inset, y1: stroke.y + inset, x2: stroke.x + inset, y2: stroke.y + stroke.height - inset, dash, color: stroke.color }];
+  });
 }

@@ -21,11 +21,18 @@
  *     innerHTML, so the island cannot smuggle live HTML into the page.
  */
 
-import { isNoteMathRun, sanitizeNoteHighlight, sanitizeNoteHref, sanitizeNoteMathRun } from "./footnotes";
-import type { FootnoteParagraphLine, FootnoteRichBody, FootnoteRun } from "./footnotes";
+import {
+  isNoteMathRun,
+  sanitizeFootnoteFormatRevision,
+  sanitizeFootnoteRevision,
+  sanitizeNoteHighlight,
+  sanitizeNoteHref,
+  sanitizeNoteMathRun,
+} from "./footnotes";
+import type { FootnoteParagraphLine, FootnoteRevision, FootnoteRichBody, FootnoteRun } from "./footnotes";
 import { renderKatexCached } from "../extensions/lazyKatex";
 
-const FLAG_TAGS: Record<string, keyof Omit<FootnoteRun, "text" | "math" | "mathDisplay">> = {
+const FLAG_TAGS: Record<string, keyof Omit<FootnoteRun, "text" | "math" | "mathDisplay" | NoteRevisionField>> = {
   B: "bold",
   STRONG: "bold",
   I: "italic",
@@ -40,7 +47,45 @@ const FLAG_TAGS: Record<string, keyof Omit<FootnoteRun, "text" | "math" | "mathD
 
 const BLOCK_TAGS = new Set(["DIV", "P", "LI", "UL", "OL", "BLOCKQUOTE"]);
 
+type NoteRevisionField = "trackInsertion" | "trackDeletion" | "trackFormatting";
 type Flags = Partial<Omit<FootnoteRun, "text" | "math" | "mathDisplay">>;
+
+/**
+ * A note's tracked change in the island (reading 551): the run's words in a
+ * span saying which change (`ins` / `del`) with its id, author and time; a
+ * formatting change carries the formatting it records as before. Struck
+ * words are drawn struck and cannot be typed into (CSS user-modify, not
+ * contenteditable=false, which the page's line measuring reads as an atom).
+ */
+export const NOTE_REVISION_ATTR = "data-note-revision";
+const NOTE_REVISION_ID_ATTR = "data-note-revision-id";
+const NOTE_REVISION_AUTHOR_ATTR = "data-note-revision-author";
+const NOTE_REVISION_TIME_ATTR = "data-note-revision-time";
+const NOTE_FORMAT_REVISION_ATTR = "data-note-format-revision";
+
+/** Whether a DOM node is inside a note's struck words (the island root excluded). */
+export function noteDeletionOf(node: Node | null | undefined, root?: Node): HTMLElement | null {
+  let current: Node | null | undefined = node;
+  while (current && current !== root) {
+    if (current instanceof HTMLElement && current.getAttribute(NOTE_REVISION_ATTR) === "del") return current;
+    current = current.parentNode;
+  }
+  return null;
+}
+
+function revisionFromElement(el: HTMLElement): FootnoteRevision | undefined {
+  if (typeof sanitizeFootnoteRevision !== "function") return undefined;
+  const time = el.getAttribute(NOTE_REVISION_TIME_ATTR);
+  return sanitizeFootnoteRevision({
+    revisionId: el.getAttribute(NOTE_REVISION_ID_ATTR),
+    author: el.getAttribute(NOTE_REVISION_AUTHOR_ATTR),
+    timestamp: time === null || time === "" ? null : Number(time),
+  });
+}
+
+function sameRevision(a: FootnoteRevision | undefined, b: FootnoteRevision | undefined): boolean {
+  return a?.revisionId === b?.revisionId && a?.author === b?.author && a?.timestamp === b?.timestamp;
+}
 
 /**
  * A note formula in the island: an uneditable atom (`contenteditable=false`)
@@ -84,7 +129,10 @@ function pushRun(paragraph: FootnoteRun[], text: string, flags: Flags): void {
     !!last.subscript === !!flags.subscript &&
     !!last.hidden === !!flags.hidden &&
     last.href === flags.href &&
-    last.highlight === flags.highlight;
+    last.highlight === flags.highlight &&
+    sameRevision(last.trackInsertion, flags.trackInsertion) &&
+    sameRevision(last.trackDeletion, flags.trackDeletion) &&
+    JSON.stringify(last.trackFormatting ?? null) === JSON.stringify(flags.trackFormatting ?? null);
   if (sameFlags && last) {
     last.text += text;
     return;
@@ -152,6 +200,25 @@ export function serializeNoteBodyDom(root: HTMLElement): FootnoteRichBody {
         delete rest.highlight;
         nextFlags = highlight ? { ...rest, highlight } : rest;
       }
+    }
+    const revisionKind = el.getAttribute(NOTE_REVISION_ATTR);
+    if (revisionKind === "ins" || revisionKind === "del") {
+      // The note's tracked change the words stand in (reading 551): typing
+      // inside an insertion types into it, as the server writes it.
+      const revision = revisionFromElement(el);
+      if (revision) nextFlags = { ...nextFlags, [revisionKind === "ins" ? "trackInsertion" : "trackDeletion"]: revision };
+    }
+    const formatRevision = el.getAttribute(NOTE_FORMAT_REVISION_ATTR);
+    if (formatRevision) {
+      let parsed: unknown = null;
+      try {
+        parsed = JSON.parse(formatRevision);
+      } catch {
+        parsed = null;
+      }
+      const revision =
+        typeof sanitizeFootnoteFormatRevision === "function" ? sanitizeFootnoteFormatRevision(parsed) : undefined;
+      if (revision) nextFlags = { ...nextFlags, trackFormatting: revision };
     }
     if (el.tagName === "A") {
       // The link a run sits in survives the island (OFL-058); an address the
@@ -281,6 +348,30 @@ function runToDom(doc: Document, run: FootnoteRun): Node {
     hidden.appendChild(node);
     node = hidden;
   }
+  if (run.trackFormatting) {
+    const changed = doc.createElement("span");
+    changed.setAttribute(NOTE_FORMAT_REVISION_ATTR, JSON.stringify(run.trackFormatting));
+    changed.className = "note-revision-format";
+    changed.appendChild(node);
+    node = changed;
+  }
+  for (const [kind, revision] of [
+    ["del", run.trackDeletion],
+    ["ins", run.trackInsertion],
+  ] as const) {
+    if (!revision) continue;
+    const span = doc.createElement("span");
+    span.setAttribute(NOTE_REVISION_ATTR, kind);
+    span.setAttribute(NOTE_REVISION_ID_ATTR, revision.revisionId);
+    if (revision.author) span.setAttribute(NOTE_REVISION_AUTHOR_ATTR, revision.author);
+    if (revision.timestamp !== null) span.setAttribute(NOTE_REVISION_TIME_ATTR, String(revision.timestamp));
+    // The body's revision classes: the markup views, the reviewer filter and
+    
+    span.className = kind === "del" ? "mrnote-tc-deletion note-revision-del" : "mrnote-tc-insertion note-revision-ins";
+    if (revision.author) span.setAttribute("data-tc-author", revision.author);
+    span.appendChild(node);
+    node = span;
+  }
   return node;
 }
 
@@ -396,4 +487,36 @@ export function noteParagraphIndexAt(body: string, offset: number): number {
 /** Stable content key for change detection (render/sync + measure keys). */
 export function noteBodyRenderKey(body: string, rich?: FootnoteRichBody): string {
   return rich ? `r:${JSON.stringify(rich)}` : `p:${body}`;
+}
+
+/**
+ * Whether an input in a note's island would type into, or take out, words a
+ * reviewer struck (reading 551): its target ranges, or else the selection,
+ * touching a struck span.
+ */
+export function noteInputTouchesDeletion(event: InputEvent, host: HTMLElement): boolean {
+  const struck = Array.from(host.querySelectorAll('[data-note-revision="del"]'));
+  if (!struck.length) return false;
+  let ranges: AbstractRange[] = [];
+  try {
+    ranges = typeof event.getTargetRanges === "function" ? event.getTargetRanges() : [];
+  } catch {
+    ranges = [];
+  }
+  if (!ranges.length) {
+    const selection = host.ownerDocument.getSelection();
+    if (selection && selection.rangeCount > 0) ranges = [selection.getRangeAt(0)];
+  }
+  return ranges.some((range) => {
+    if (noteDeletionOf(range.startContainer, host) || noteDeletionOf(range.endContainer, host)) return true;
+    if (range.collapsed) return false;
+    const live = host.ownerDocument.createRange();
+    try {
+      live.setStart(range.startContainer, range.startOffset);
+      live.setEnd(range.endContainer, range.endOffset);
+    } catch {
+      return false;
+    }
+    return struck.some((node) => live.intersectsNode(node));
+  });
 }

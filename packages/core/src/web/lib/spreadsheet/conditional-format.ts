@@ -4070,6 +4070,122 @@ function movedShareFollowed(
   return out;
 }
 
+const MAX_LINE_EDIT_RULE_PIECES = 4_096;
+
+/** A rule's record as text for "the same rule": its keys sorted, without its id and native identity. */
+function ruleBodyText(rule: ConditionalFormatRule): string {
+  const record: Record<string, unknown> = { ...rule };
+  delete record.id;
+  for (const key of NATIVE_RULE_IDENTITY) delete record[key];
+  return JSON.stringify(Object.fromEntries(Object.entries(record).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))));
+}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+export function ruleSplitByLineEdit(
+  rule: ConditionalFormatRule,
+  axis: "row" | "col",
+  at: number,
+  delta: number,
+  edit: (rule: ConditionalFormatRule) => ConditionalFormatRule | null,
+): ConditionalFormatRule[] | null {
+  if ((globalThis as { __xlsxCfLineEditSplitOff?: unknown }).__xlsxCfLineEditSplitOff === true) return null;
+  if (rule.nativeBlocker || delta === 0) return null;
+  const row = axis === "row";
+  const anchor = row ? rule.range.r1 : rule.range.c1;
+  // How far along the edit's axis each relative reference reads from its cell.
+  const offsets = new Set<number>();
+  for (const text of ruleFormulaTexts(rule)) {
+    for (const match of text.matchAll(RELATIVE_REF_RE)) {
+      if (row ? match[3] : match[1]) continue;
+      const line = row ? Number(match[4]) - 1 : lettersToColumn(match[2].toUpperCase());
+      if (Number.isFinite(line) && line !== anchor) offsets.add(line - anchor);
+    }
+  }
+  if (offsets.size === 0) return null;
+  const areas = ruleAreas(rule);
+  const start = (area: ConditionalRange) => (row ? area.r1 : area.c1);
+  const end = (area: ConditionalRange) => (row ? area.r2 : area.c2);
+  // A cell between at - offset and at lies on the other side of the edit from a cell it reads.
+  const crossed = [...offsets].some((offset) => {
+    const lo = Math.min(at - offset, at) - 1;
+    const hi = Math.max(at - offset, at) + 1;
+    return areas.some((area) => start(area) <= hi && end(area) >= lo);
+  });
+  if (!crossed) return null;
+  const cuts = new Set<number>([at, at + 1]);
+  for (const offset of offsets) {
+    cuts.add(at - offset);
+    cuts.add(at - offset + 1);
+  }
+  const points = [...cuts].sort((a, b) => a - b);
+  const groups: Array<{ read: ConditionalFormatRule; spelled: string; areas: ConditionalRange[]; from: number[] }> = [];
+  let pieces = 0;
+  for (const [index, area] of areas.entries()) {
+    let from = start(area);
+    const bounds = [...points.filter((point) => point > from && point <= end(area)), end(area) + 1];
+    for (const next of bounds) {
+      const piece = row ? { ...area, r1: from, r2: next - 1 } : { ...area, c1: from, c2: next - 1 };
+      from = next;
+      if (++pieces > MAX_LINE_EDIT_RULE_PIECES) return null;
+      const own = ruleOnAreas(rule, [piece], true);
+      if (!own) return null;
+      const moved = edit(own);
+      if (!moved) continue;
+      const read = ruleOnAreas(moved, [moved.range], true);
+      if (!read) return null;
+      const spelled = ruleBodyText(read);
+      const group = groups.find((candidate) => {
+        const there = ruleOnAreas(candidate.read, [read.range], true);
+        return there !== null && ruleBodyText(there) === spelled;
+      });
+      if (!group) {
+        groups.push({ read, spelled, areas: [read.range], from: [index] });
+        continue;
+      }
+      // Pieces of one area that still lie side by side stay one area.
+      const last = group.areas[group.areas.length - 1];
+      const box = read.range;
+      if (
+        last &&
+        group.from[group.from.length - 1] === index &&
+        (row
+          ? last.c1 === box.c1 && last.c2 === box.c2 && last.r2 + 1 === box.r1
+          : last.r1 === box.r1 && last.r2 === box.r2 && last.c2 + 1 === box.c1)
+      ) {
+        group.areas[group.areas.length - 1] = row ? { ...last, r2: box.r2 } : { ...last, c2: box.c2 };
+      } else {
+        group.areas.push(box);
+        group.from.push(index);
+      }
+    }
+  }
+  if (groups.length <= 1) return null;
+  const out: ConditionalFormatRule[] = [];
+  for (const [index, group] of groups.entries()) {
+    for (let first = 0; first < group.areas.length; first += MAX_CONDITIONAL_AREAS) {
+      const keep = index === 0 && first === 0;
+      const written = ruleOnAreas(group.read, group.areas.slice(first, first + MAX_CONDITIONAL_AREAS), keep);
+      if (!written) return null;
+      out.push(keep ? written : ({ ...written, id: pastedRuleId() } as ConditionalFormatRule));
+    }
+  }
+  return out;
+}
+
 
 
 

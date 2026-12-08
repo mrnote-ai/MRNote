@@ -10,7 +10,7 @@ import { layoutNativeText, layoutNativeTextBatch, nativeTextLayoutIsKnown, nativ
 import { nativeTextLayoutQuantum, nativeTypographyGeneration, resolveSpreadsheetTextStyle, subscribeNativeTypography } from "@mrnote/core/web/lib/spreadsheet/native-typography.ts";
 import { fontLoadReach } from "@mrnote/core/web/lib/spreadsheet/font-load-reach.ts";
 import { cellWrappedBottomJustifyContent, cellWrappedMiddleJustifyContent, distributedLineUnits } from "@mrnote/core/web/lib/spreadsheet/cell-format.ts";
-import { officeKeptWrappedLines, officePrintedBaselineShiftPx, officePrintedBaselineSnapPx } from "../../../../lib/spreadsheet/office-wrapped-bottom";
+import { officeKeptWrappedLines, officePrintedBaselineShiftPx, officePrintedBaselineSnapPx, officeWrappedMiddleGapPx } from "../../../../lib/spreadsheet/office-wrapped-bottom";
 import { SpreadsheetNativeTextParts, spreadsheetNativeTextPaint } from "./SpreadsheetNativeText";
 
 /** A paragraph whose lines the commit's batch has yet to lay out. */
@@ -354,7 +354,7 @@ export function SpreadsheetNativeParagraph({parts,style,dpi,scale=1,wrap=true,la
   const pitch=lineHeight!==undefined?lineHeight*scale:undefined;
   const firstBaseline=officeBaseline!==undefined?officeBaseline:officeWrap&&keptLines!==undefined&&pitch!==undefined&&!spreading
     ?officeWrap.align==="top"?officeWrap.ascent
-      :officeWrap.align==="middle"?(officeWrap.height-keptLines*pitch)/2+officeWrap.ascent
+      :officeWrap.align==="middle"?(keptLines===1?officeWrappedMiddleGapPx(officeWrap.height,pitch,officePrintedPage?.dotPx):(officeWrap.height-keptLines*pitch)/2)+officeWrap.ascent
       :officeWrap.height-officeWrap.rise-(keptLines-1)*pitch
     :undefined;
   const strut=firstBaseline!==undefined&&lineHeight!==undefined&&(officeBaseline===undefined||lines===undefined||lines.length===1)&&!spreading

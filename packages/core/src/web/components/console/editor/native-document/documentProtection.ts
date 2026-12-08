@@ -183,9 +183,17 @@ export function normalizeDocumentProtection(
       bag.mode === "comments" &&
       credentials.writeProtection === undefined &&
       credentials.documentProtection?.edit === "comments";
+    // "Tracked changes" locked with a password is still Tracked changes:
+    // anyone edits and every edit is recorded; the password guards Stop
+    // Protection only (DQ-1437; the server's credentials_allow_tracked_editing).
+    const tracked =
+      bag.mode === "trackedChanges" &&
+      credentials.writeProtection === undefined &&
+      credentials.documentProtection?.edit === "trackedChanges" &&
+      !["1", "true", "on"].includes(String(credentials.documentProtection?.formatting ?? "").trim().toLowerCase());
     return {
       enabled: true,
-      mode: forms ? "forms" : comments ? "comments" : "readOnly",
+      mode: forms ? "forms" : comments ? "comments" : tracked ? "trackedChanges" : "readOnly",
       credentials,
       ...(forms ? freeSections(bag.unprotectedSections) : {}),
     };
@@ -297,6 +305,8 @@ export function toggleDocumentTrackingLock(
   // A read-only restriction (`readOnly` or an imported `forms`) already forbids
   // the editing that a tracking lock would merely record, so leave it alone.
   if (isDocumentReadOnlyProtected(protection)) return protection;
+  // A password lock is lifted only with its password, which is not checked here.
+  if (protection?.credentials) return protection;
   return protection?.mode === "trackedChanges"
     ? null
     : { enabled: true, mode: "trackedChanges" };
@@ -371,6 +381,19 @@ export function effectiveDocumentProtection(stored: unknown): unknown {
   }
   if (own && imposed.mode === "trackedChanges" && (own.mode === "comments" || own.mode === "forms")) return stored;
   return imposed;
+}
+
+/**
+ * Whether Review > Track Changes is greyed: Restrict Editing "No changes
+ * (Read only)" enforced (Windows Word 16.0.20527, office-truth
+ * rr51-protecttrack: GetEnabledMso("ReviewTrackChanges") false in and out of
+ * the regions anyone may edit; neither on nor off can be pressed, and a
+ * document that already tracks keeps tracking). Other restrictions keep their
+ * own rules. `globalThis.__docsProtectedTrackingLockedOff = true`: never (A/B).
+ */
+export function isTrackChangesSwitchLocked(stored: unknown): boolean {
+  if ((globalThis as { __docsProtectedTrackingLockedOff?: boolean }).__docsProtectedTrackingLockedOff === true) return false;
+  return normalizeDocumentProtection(stored)?.mode === "readOnly";
 }
 
 /**

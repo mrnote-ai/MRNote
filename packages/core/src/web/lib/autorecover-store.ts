@@ -31,12 +31,15 @@ import { rememberPageCost, rememberedPageCost } from "./remembered-page-costs";
 import { readCookie } from "./cookie";
 import { encodeJsonInSlices } from "./json-slices";
 import { inkTraceWork } from "./ink-input-trace";
+import { notePageEdited } from "./unsaved-work-hold";
 
 const PRINCIPAL_COOKIE = "mrnote_page_cache_principal";
 const PRINCIPAL = /^[0-9a-f]{64}$/u;
 const DB_NAME = "mrai-autorecover-v1";
 const DB_VERSION = 1;
 const RECORDS = "records";
+/** Slots of pictures waiting for their upload (`keepAutoRecoverPendingPicture`). */
+const PENDING_PICTURE_SLOT_PREFIX = "picture:";
 const KEYS = "keys";
 const MAX_CURRENT_AGE_MS = 7 * 24 * 60 * 60 * 1_000;
 const MAX_ASIDE_AGE_MS = 30 * 24 * 60 * 60 * 1_000;
@@ -688,6 +691,8 @@ export function noteAutoRecoverChange(
 ): void {
   assertPageKey(pageId, "autorecover-store noteAutoRecoverChange");
   if (typeof window === "undefined" || !pageId) return;
+  // an embedded editor's host hears of it (lib/unsaved-work-hold), copy or no copy
+  notePageEdited(pageId);
   const principal = autoRecoverPrincipal();
   if (!principal) return;
   installLifecycle();
@@ -776,6 +781,8 @@ export async function listAutoRecoverCopies(pageId: string): Promise<AutoRecover
   };
   const copies: AutoRecoverCopy[] = [];
   for (const record of records) {
+    // A picture waiting for its upload is no copy of the page.
+    if (record.slot.startsWith(PENDING_PICTURE_SLOT_PREFIX)) continue;
     if (expired(record, now)) {
       void deleteAutoRecoverCopy(pageId, record.slot, principal);
       continue;
@@ -997,6 +1004,213 @@ export function forgetAutoRecoverHandoverKeys(pageId: string, tab: string = TAB_
   try { window.localStorage.removeItem(handoverKeysKey(principal, pageId, tab)); } catch { /* nothing kept */ }
 }
 
+// ── what was typed in an import's first pages, before its page was open ────
+
+
+
+
+
+
+
+
+
+
+
+
+
+export interface AutoRecoverPreviewEdits {
+  /** The tab that held them (its record's key). */
+  readonly tab: string;
+  /** The preview they were typed in (local-file-preview entry id). */
+  readonly entry: string;
+  readonly savedAt: number;
+  /** The page the import made, once known; null before (kept, never replayed). */
+  readonly pageId: string | null;
+  /** The first pages' body blocks as read (preview-edits `initial`). */
+  readonly initial: readonly unknown[];
+  /** The author's edits (preview-edits PreviewEdit). */
+  readonly edits: readonly unknown[];
+  /** The words of the notice that gives them back, in the window's language. */
+  readonly labels?: { readonly lead: string; readonly copy: string } | null;
+}
+const PREVIEW_EDITS_PREFIX = "mrai-autorecover-preview-edits-v1:";
+/** A record's JSON at most this long (the first pages of one file). */
+export const PREVIEW_EDITS_MAX_CHARS = 2_000_000;
+const previewEditsKey = (principal: string, entry: string, tab: string) => `${PREVIEW_EDITS_PREFIX}${principal}|${entry}|${tab}`;
+/** Previews of this tab whose edits a view (or its hand-over) still holds itself. */
+const previewEditsHeld = new Map<string, number>();
+
+/** Keep (or with no edits, forget) this tab's record of a preview's edits.
+ * False when they could not be kept (no account, no storage, too long). */
+export function noteAutoRecoverPreviewEdits(
+  entry: string,
+  record: { pageId: string | null; initial: readonly unknown[]; edits: readonly unknown[];
+    labels?: { readonly lead: string; readonly copy: string } | null },
+): boolean {
+  if (typeof window === "undefined" || !entry) return false;
+  const principal = autoRecoverPrincipal();
+  if (!principal) return false;
+  if (record.pageId) assertNoStringifiedPageKey(record.pageId, "autorecover-store noteAutoRecoverPreviewEdits");
+  const key = previewEditsKey(principal, entry, TAB_ID);
+  try {
+    if (!record.edits.length) {
+      window.localStorage.removeItem(key);
+      return true;
+    }
+    const kept: AutoRecoverPreviewEdits = { tab: TAB_ID, entry, savedAt: Date.now(), pageId: record.pageId,
+      initial: record.initial, edits: record.edits, labels: record.labels ?? null };
+    const text = JSON.stringify(kept);
+    if (text.length > PREVIEW_EDITS_MAX_CHARS) return false;
+    holdTabLock();
+    installLifecycle();
+    window.localStorage.setItem(key, text);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** The import named the page: this tab's record of the preview's edits is bound to it. */
+export function bindAutoRecoverPreviewEdits(entry: string, pageId: string): void {
+  if (typeof window === "undefined" || !entry || !pageId) return;
+  const principal = autoRecoverPrincipal();
+  if (!principal) return;
+  const key = previewEditsKey(principal, entry, TAB_ID);
+  try {
+    const text = window.localStorage.getItem(key);
+    if (!text) return;
+    const record = JSON.parse(text) as AutoRecoverPreviewEdits;
+    if (record.pageId === pageId) return;
+    window.localStorage.setItem(key, JSON.stringify({ ...record, pageId }));
+  } catch {
+    // no storage: nothing kept
+  }
+}
+
+/** Says a view of this tab (or its hand-over) holds the preview's edits itself:
+ * the page's opening does not make them a second time. The returned function lets go. */
+export function holdAutoRecoverPreviewEdits(entry: string): () => void {
+  previewEditsHeld.set(entry, (previewEditsHeld.get(entry) ?? 0) + 1);
+  let held = true;
+  return () => {
+    if (!held) return;
+    held = false;
+    const left = (previewEditsHeld.get(entry) ?? 1) - 1;
+    if (left > 0) previewEditsHeld.set(entry, left);
+    else previewEditsHeld.delete(entry);
+  };
+}
+
+/** The records of edits typed in a preview of the page that no open view holds:
+ * a closed (or crashed, or reloaded) tab's, or this tab's own whose view went. */
+export async function listAutoRecoverPreviewEdits(pageId: string): Promise<AutoRecoverPreviewEdits[]> {
+  if (typeof window === "undefined" || !pageId) return [];
+  const principal = autoRecoverPrincipal();
+  if (!principal) return [];
+  const prefix = `${PREVIEW_EDITS_PREFIX}${principal}|`;
+  const names: string[] = [];
+  try {
+    const storage = window.localStorage;
+    for (let index = 0; index < storage.length; index += 1) {
+      const name = storage.key(index);
+      if (name?.startsWith(prefix)) names.push(name);
+    }
+  } catch {
+    // no storage: nothing kept
+  }
+  if (!names.length) return [];
+  const live = await liveTabIds();
+  const now = Date.now();
+  const found: AutoRecoverPreviewEdits[] = [];
+  for (const name of names) {
+    let record: AutoRecoverPreviewEdits | null = null;
+    try { record = JSON.parse(window.localStorage.getItem(name) ?? "null") as AutoRecoverPreviewEdits | null; } catch { record = null; }
+    if (!record || typeof record.savedAt !== "number" || !Array.isArray(record.edits) || !record.edits.length ||
+        !Array.isArray(record.initial) || typeof record.entry !== "string" || now - record.savedAt > CLOSING_COPY_MAX_AGE_MS) {
+      try { window.localStorage.removeItem(name); } catch { /* nothing kept */ }
+      continue;
+    }
+    if (record.pageId !== pageId) continue;
+    const tab = name.slice(name.lastIndexOf("|") + 1);
+    if (tab === TAB_ID ? previewEditsHeld.has(record.entry) : live.has(tab)) continue;
+    found.push({ ...record, tab });
+  }
+  return found.sort((left, right) => left.savedAt - right.savedAt);
+}
+
+/** The edits are in the page now (or given back to copy): their record goes. */
+export function forgetAutoRecoverPreviewEdits(entry: string, tab: string = TAB_ID): void {
+  if (typeof window === "undefined" || !entry) return;
+  const principal = autoRecoverPrincipal();
+  if (!principal) return;
+  try { window.localStorage.removeItem(previewEditsKey(principal, entry, tab)); } catch { /* nothing kept */ }
+}
+
+// ── pictures on their way to the page's picture objects ────────────────────
+
+/**
+ * A Docs picture longer than a saved page may hold is named in the page by a
+ * placeholder until it is stored beside the page
+ * (lib/document-picture-objects-upload); until then its bytes are only in
+ * the tab that brought it. They are kept here, sealed like every copy, from
+ * the moment it is placed, so a tab closed or crashed before the upload
+ * finished leaves them for the page's next opening in this browser to store
+ * (`listAutoRecoverPendingPictures`). Slots `picture:<placeholder id>`; never
+ * listed as copies of the page.
+ */
+export interface AutoRecoverPendingPicture {
+  /** The placeholder's `src`, as the page names the picture. */
+  placeholder: string;
+  /** The picture itself, a `data:` URL. */
+  data: string;
+}
+
+/** Keep a pending picture's bytes; false when they could not be kept. */
+export async function keepAutoRecoverPendingPicture(
+  pageId: string,
+  id: string,
+  picture: AutoRecoverPendingPicture,
+): Promise<boolean> {
+  const principal = autoRecoverPrincipal();
+  if (!principal || !pageId || !id) return false;
+  assertPageKey(pageId, "autorecover-store keepAutoRecoverPendingPicture");
+  const slot = `${PENDING_PICTURE_SLOT_PREFIX}${id}`;
+  const record = await seal(principal, pageId, slot, {
+    payload: { content: { pendingPicture: { placeholder: picture.placeholder, data: picture.data } } },
+    baseContentVersion: 0,
+  }, Date.now()).catch(() => null);
+  return record ? put(record) : false;
+}
+
+/** The pending pictures of `pageId` this browser keeps for this account. */
+export async function listAutoRecoverPendingPictures(pageId: string): Promise<AutoRecoverPendingPicture[]> {
+  const principal = autoRecoverPrincipal();
+  if (!principal || !pageId) return [];
+  const records = await transact<StoredRecord[]>([RECORDS], "readonly", (transaction, done) => {
+    const request = transaction.objectStore(RECORDS).index("principal").getAll(principal);
+    request.onsuccess = () => done((request.result as StoredRecord[]).filter((record) =>
+      record.pageId === pageId && record.slot.startsWith(PENDING_PICTURE_SLOT_PREFIX)));
+  }, []);
+  const now = Date.now();
+  const pictures: AutoRecoverPendingPicture[] = [];
+  for (const record of records) {
+    if (expired(record, now)) {
+      void deleteAutoRecoverCopy(pageId, record.slot, principal);
+      continue;
+    }
+    const kept = (await open(record))?.payload.content.pendingPicture as Partial<AutoRecoverPendingPicture> | undefined;
+    if (typeof kept?.placeholder === "string" && typeof kept.data === "string" && kept.data.startsWith("data:image/")) {
+      pictures.push({ placeholder: kept.placeholder, data: kept.data });
+    }
+  }
+  return pictures;
+}
+
+/** The picture is stored beside the page (or gone from it): its bytes go. */
+export function forgetAutoRecoverPendingPicture(pageId: string, id: string): Promise<void> {
+  return deleteAutoRecoverCopy(pageId, `${PENDING_PICTURE_SLOT_PREFIX}${id}`);
+}
+
 /** Keep `entry` as a set-aside copy of the page; resolves to its slot. */
 export async function setAsideAutoRecoverCopy(pageId: string, entry: AutoRecoverEntry): Promise<string | null> {
   assertPageKey(pageId, "autorecover-store setAsideAutoRecoverCopy");
@@ -1030,7 +1244,8 @@ export function clearAutoRecoverStore(): Promise<void> {
     writeHeldMarks({});
     try {
       for (const key of Object.keys(window.localStorage)) {
-        if (key.startsWith(CLOSING_COPY_PREFIX) || key.startsWith(HANDOVER_KEYS_PREFIX)) window.localStorage.removeItem(key);
+        if (key.startsWith(CLOSING_COPY_PREFIX) || key.startsWith(HANDOVER_KEYS_PREFIX) ||
+            key.startsWith(PREVIEW_EDITS_PREFIX)) window.localStorage.removeItem(key);
       }
     } catch {
       // no storage
@@ -1050,5 +1265,6 @@ export function resetAutoRecoverStoreForTests(): void {
   writeGenerations.clear();
   inFlightWrites.clear();
   lastChanges.clear();
+  previewEditsHeld.clear();
   clearGeneration = 0;
 }

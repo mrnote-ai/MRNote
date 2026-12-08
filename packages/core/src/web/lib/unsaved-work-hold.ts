@@ -39,6 +39,44 @@ export function unsavedWorkIsHeld(): boolean {
 /** Whether the editors of one page (each registers as `<kind>:<pageId>`)
  * hold work its server copy does not have yet: a ⌘S that writes the file
  * from the server waits for none. */
+
+
+
+
+
+
+
+
+
+const pageEditListeners = new Map<string, Set<() => void>>();
+
+export function notePageEdited(pageId: string): void {
+  const listeners = pageEditListeners.get(pageId);
+  if (!listeners) return;
+  for (const listener of [...listeners]) {
+    try {
+      listener();
+    } catch {
+      // a listener that fails hears nothing more of this edit
+    }
+  }
+}
+
+export function onPageEdited(pageId: string, listener: () => void): () => void {
+  let set = pageEditListeners.get(pageId);
+  if (!set) {
+    set = new Set();
+    pageEditListeners.set(pageId, set);
+  }
+  set.add(listener);
+  return () => {
+    const current = pageEditListeners.get(pageId);
+    if (!current) return;
+    current.delete(listener);
+    if (current.size === 0) pageEditListeners.delete(pageId);
+  };
+}
+
 export function pageHoldsUnsavedWork(pageId: string): boolean {
   for (const [id, holdsWork] of unsavedWorkHolds) {
     if (!id.endsWith(`:${pageId}`)) continue;

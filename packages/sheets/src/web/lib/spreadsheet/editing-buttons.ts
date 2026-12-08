@@ -99,13 +99,24 @@ const HYPERLINK_STYLE_FONT_KEYS = [
 
 
 
+
+
+
+
+
+
+
+
 export function withHyperlinkCellStyle(
   style: SpreadsheetCell["style"] | undefined,
   hyperlinkColor: string,
+  nativeGrid?: unknown,
 ): NonNullable<SpreadsheetCell["style"]> {
   const next: NonNullable<SpreadsheetCell["style"]> = { ...(style ?? {}) };
   const own = next as Record<string, unknown>;
   for (const key of HYPERLINK_STYLE_FONT_KEYS) delete own[key];
+  const gridFont = (nativeGrid as { font?: { themeRole?: unknown } } | null | undefined)?.font;
+  if (gridFont?.themeRole === "major") next.themeFontRole = "heading";
   next.color = hyperlinkColor;
   next.themeColors = {
     ...(next.themeColors ?? {}),
@@ -183,7 +194,7 @@ export function updateCellHyperlink<S extends CellButtonsSheet>(
   }
   if (href) {
     if (!previous.hyperlink && hyperlinkColor) {
-      nextCell.style = withHyperlinkCellStyle(previous.style, hyperlinkColor);
+      nextCell.style = withHyperlinkCellStyle(previous.style, hyperlinkColor, sheet.nativeGrid);
       // The style's font is the whole text's: a rich text's runs go, its
       // words kept (Excel stores the linked cell's text as a plain string,
       

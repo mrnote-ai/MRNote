@@ -449,3 +449,40 @@ export function faceCovers(face: FaceDeclaration, codePoint: number): boolean {
   for (const [start, end] of face.ranges) if (codePoint >= start && codePoint <= end) return true;
   return false;
 }
+
+// The names newer editors read from this module, which the frozen engine
+// predates: a sheet's top-level @font-face rules read as they stand, each
+// time they are asked for (the frozen engine keeps no such list).
+
+/** `sheet`'s top-level @font-face rules in order; null for a sheet that cannot be read (another origin's). */
+export function stylesheetFontFaceRules(sheet: CSSStyleSheet): readonly Readonly<{
+  family: string; src: string; weight: string; style: string; unicodeRange: string;
+  sizeAdjust: string; ascentOverride: string; descentOverride: string; lineGapOverride: string;
+  variationSettings: string; topLevel: boolean;
+}>[] | null {
+  let rules: CSSRuleList;
+  try {
+    rules = sheet.cssRules;
+  } catch {
+    return null;
+  }
+  const faces = [];
+  for (const rule of Array.from(rules)) {
+    if (!(typeof CSSFontFaceRule !== "undefined" && rule instanceof CSSFontFaceRule)) continue;
+    const declared = rule.style;
+    faces.push({
+      family: declared.getPropertyValue("font-family"),
+      src: declared.getPropertyValue("src"),
+      weight: declared.getPropertyValue("font-weight"),
+      style: declared.getPropertyValue("font-style"),
+      unicodeRange: declared.getPropertyValue("unicode-range"),
+      sizeAdjust: declared.getPropertyValue("size-adjust"),
+      ascentOverride: declared.getPropertyValue("ascent-override"),
+      descentOverride: declared.getPropertyValue("descent-override"),
+      lineGapOverride: declared.getPropertyValue("line-gap-override"),
+      variationSettings: declared.getPropertyValue("font-variation-settings"),
+      topLevel: true,
+    });
+  }
+  return faces;
+}

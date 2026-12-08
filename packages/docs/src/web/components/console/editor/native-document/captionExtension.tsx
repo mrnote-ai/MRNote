@@ -12,6 +12,7 @@ import { refreshWhenEditPauses } from "@mrnote/core/web/components/console/edito
 import { reactNodeViewWithLivePosition } from "@mrnote/core/web/components/console/editor/extensions/reactNodeViewPosition.tsx";
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
 import { NodeSelection, Plugin, type Transaction } from "@tiptap/pm/state";
+import { READ_ONLY_TRUSTED_MUTATION_META } from "@mrnote/core/web/components/console/editor/native-document/readOnlyTransactionAuthority.ts";
 import { useEffect, useState } from "react";
 import {
   CAPTION_ANCHOR_ID_ATTR,
@@ -604,15 +605,25 @@ export function releaseDuplicateCaptionAnchorIds(
 /** pageRebalanceExtension's REBALANCE_META (a module this one does not load). */
 const PAGE_LEDGER_REBALANCE_META = "structuralRebalance";
 
+
+
+
+
+
+function partBringsBlocks(transaction: Transaction): boolean {
+  if (typeof window !== "undefined" && (window as Window & { __docsCaptionPartScopeOff?: boolean }).__docsCaptionPartScopeOff === true) return false;
+  return transaction.getMeta(READ_ONLY_TRUSTED_MUTATION_META) === "document-part-load";
+}
+
 /**
- * A page-ledger transaction that moves no caption: blocks moved between
+ * A page-ledger transaction (or a part coming in) that moves no caption: blocks moved between
  * sheets as the same nodes, or cut into pieces, none of them a caption. The
  * captions are the ones they were, each with its id; collecting them again
  * serialized the whole book on every ledger pass (the 298-page book).
  */
-function movesNoCaption(transaction: Transaction): boolean {
+export function movesNoCaption(transaction: Transaction): boolean {
   if (!transaction.docChanged) return true;
-  if (transaction.getMeta(PAGE_LEDGER_REBALANCE_META) !== true) return false;
+  if (transaction.getMeta(PAGE_LEDGER_REBALANCE_META) !== true && !partBringsBlocks(transaction)) return false;
   return transaction.steps.every((step, index) => {
     const range = step as unknown as { from?: number; to?: number; slice?: { content: ProseMirrorNode["content"] } };
     if (!range.slice || typeof range.from !== "number" || typeof range.to !== "number") return false;

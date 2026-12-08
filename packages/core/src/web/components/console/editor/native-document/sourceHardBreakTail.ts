@@ -9,7 +9,8 @@ import { imeReplayingAppendTransaction } from "./imeCompositionGuard";
 import { Extension } from "@tiptap/core";
 import type { Node as ProseMirrorNode, NodeType } from "@tiptap/pm/model";
 import { AttrStep, Mapping, ReplaceAroundStep } from "@tiptap/pm/transform";
-import { Plugin, PluginKey, type EditorState, type Transaction } from "@tiptap/pm/state";
+import { NodeSelection, Plugin, PluginKey, TextSelection, type EditorState, type Transaction } from "@tiptap/pm/state";
+import type { EditorView } from "@tiptap/pm/view";
 import { Decoration, DecorationSet } from "@tiptap/pm/view";
 import styles from "./sourceHardBreakTail.module.css";
 
@@ -520,6 +521,107 @@ function decorations(doc: ProseMirrorNode, positions: number[], caret: number | 
   ]);
 }
 
+/** Harness switch (`window.__docsBreakPieceKeysOff = true`): the arrow keys,
+ * Backspace and Delete at a paragraph's break pieces are the browser's and
+ * ProseMirror's own, as before (A/B). */
+function breakPieceKeysOff(): boolean {
+  return typeof window !== "undefined" &&
+    (window as Window & { __docsBreakPieceKeysOff?: boolean }).__docsBreakPieceKeysOff === true;
+}
+
+/** An empty piece of a paragraph a page break splits: the lead before the
+ * break or the tail after it, neither a line of its own on the page. */
+function emptyBreakPiece(node: ProseMirrorNode | null | undefined): boolean {
+  return Boolean(node && node.isTextblock && node.content.size === 0 && sourceSegment(node, true) !== null);
+}
+
+/** The block just before (`dir` -1) or after (+1) the block boundary `pos` in
+ * the flow, through the page wrappers (a page break ends its page's wrapper;
+ * the piece after it opens the next one). */
+function flowNeighbour(doc: ProseMirrorNode, pos: number, dir: -1 | 1): { node: ProseMirrorNode; pos: number } | null {
+  let $pos = doc.resolve(pos);
+  for (;;) {
+    const node = dir < 0 ? $pos.nodeBefore : $pos.nodeAfter;
+    if (node) {
+      if (node.type.name !== "pageBlock") return { node, pos: dir < 0 ? $pos.pos - node.nodeSize : $pos.pos };
+      // Into the page wrapper: its last (or first) block.
+      $pos = doc.resolve(dir < 0 ? $pos.pos - 1 : $pos.pos + 1);
+      continue;
+    }
+    if ($pos.depth === 0 || $pos.parent.type.name !== "pageBlock") return null;
+    // Out of the page wrapper, to the page beside it.
+    $pos = doc.resolve(dir < 0 ? $pos.before() : $pos.after());
+  }
+}
+
+
+
+
+
+
+
+
+
+
+
+
+
+export function handleBreakPieceKey(view: EditorView, event: KeyboardEvent): boolean {
+  if (breakPieceKeysOff() || event.shiftKey || event.altKey || event.ctrlKey || event.metaKey || event.isComposing) return false;
+  const { state } = view;
+  const { selection, doc } = state;
+  const key = event.key;
+  if (selection instanceof NodeSelection && selection.node.type.name === "pageBreak" &&
+      (key === "ArrowRight" || key === "ArrowLeft")) {
+    const right = key === "ArrowRight";
+    const beside = flowNeighbour(doc, right ? selection.to : selection.from, right ? 1 : -1);
+    if (!emptyBreakPiece(beside?.node)) return false;
+    const target = TextSelection.findFrom(doc.resolve(right ? selection.to : selection.from), right ? 1 : -1, true);
+    if (!target) return false;
+    view.dispatch(state.tr.setSelection(target).scrollIntoView());
+    return true;
+  }
+  if (!selection.empty || !(selection instanceof TextSelection)) return false;
+  const $from = selection.$from;
+  const block = $from.parent;
+  if (!block.isTextblock || $from.depth === 0) return false;
+  const atEnd = $from.parentOffset === block.content.size;
+  const atStart = $from.parentOffset === 0;
+  if (key === "ArrowRight" && atEnd) {
+    const target = TextSelection.findFrom(doc.resolve($from.after()), 1, true);
+    if (!target || !(emptyBreakPiece(block) || emptyBreakPiece(target.$from.parent))) return false;
+    view.dispatch(state.tr.setSelection(target).scrollIntoView());
+    return true;
+  }
+  if (key === "ArrowLeft" && atStart) {
+    const target = TextSelection.findFrom(doc.resolve($from.before()), -1, true);
+    if (!target || !(emptyBreakPiece(block) || emptyBreakPiece(target.$from.parent))) return false;
+    view.dispatch(state.tr.setSelection(target).scrollIntoView());
+    return true;
+  }
+  if (key === "Backspace" && atStart) {
+    // [lead][break] | here: the break and the empty lead go together.
+    const brk = flowNeighbour(doc, $from.before(), -1);
+    if (brk?.node.type.name !== "pageBreak") return false;
+    const lead = flowNeighbour(doc, brk.pos, -1);
+    if (!lead || !emptyBreakPiece(lead.node) || sourceSegment(lead.node, true)?.index !== 0) return false;
+    const tr = state.tr.delete(brk.pos, brk.pos + brk.node.nodeSize).delete(lead.pos, lead.pos + lead.node.nodeSize);
+    view.dispatch(tr.scrollIntoView());
+    return true;
+  }
+  if (key === "Delete" && atEnd && emptyBreakPiece(block) && sourceSegment(block, true)?.index === 0) {
+    // here | [break][tail]: the break and the empty tail go together.
+    const brk = flowNeighbour(doc, $from.after(), 1);
+    if (brk?.node.type.name !== "pageBreak") return false;
+    const tail = flowNeighbour(doc, brk.pos + brk.node.nodeSize, 1);
+    if (!tail || !emptyBreakPiece(tail.node) || !sourceSegment(tail.node, true)?.index) return false;
+    const tr = state.tr.delete(tail.pos, tail.pos + tail.node.nodeSize).delete(brk.pos, brk.pos + brk.node.nodeSize);
+    view.dispatch(tr.scrollIntoView());
+    return true;
+  }
+  return false;
+}
+
 export const SourceHardBreakTail = Extension.create({
   name: "sourceHardBreakTail",
   addProseMirrorPlugins() {
@@ -549,5 +651,16 @@ export const SourceHardBreakTail = Extension.create({
     }), new Plugin({
       appendTransaction: imeReplayingAppendTransaction(sourceParagraphPieceListSync),
     })];
+  },
+});
+
+
+
+
+export const SourceBreakPieceKeys = Extension.create({
+  name: "sourceBreakPieceKeys",
+  priority: 1000,
+  addProseMirrorPlugins() {
+    return [new Plugin({ props: { handleKeyDown: handleBreakPieceKey } })];
   },
 });

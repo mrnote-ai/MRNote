@@ -7,6 +7,7 @@ import { DEFAULT_NEW_BOX_FONT_SIZE } from "@mrnote/core/web/lib/pdf/text-box-cre
 import { fontClassFromFamily, type TextBoxEditLike } from "./text-box-flatten";
 import { effectiveTextBoxKind } from "@mrnote/core/web/lib/pdf/text-box-kind.ts";
 import { sanitizePdfTextBoxEditGeometry } from "@mrnote/core/web/lib/pdf/text-box-rect.ts";
+import { sanitizeInsertedPageId } from "@mrnote/core/web/lib/pdf/inserted-page-identity.ts";
 import { pdfFreeTextRectangleDifferencesV2Enabled } from "./pdf-flags";
 import { MAX_PDF_SOURCE_TEXT_BOX_TOKEN_CHARS, pdfSourceTextBoxCoversInk, pdfSourceTextBoxInkCoverRect, readPdfSourceTextBoxBinding, type PdfSourceTextBoxBinding } from "./source-text-box";
 import { PDF_PORTABLE_LAYOUT_POINT_TOLERANCE, readUnverifiedPdfPortableTextLayout, type PdfPortableTextLayout } from "./portable-text-layout";
@@ -100,6 +101,10 @@ export interface ManagedNativeTextBoxAnnotation {
   id: string;
   /** One-based source PDF page number. */
   page: number;
+  /** On a page inserted in MR Office: its id, `page` the page before it
+   * (lib/pdf/inserted-page-identity). The row carries it and the writer puts
+   * the box on that page wherever it now is in the file. */
+  insertedPageId?: string;
   /** Page-relative fractions with a top-left origin. */
   x: number;
   y: number;
@@ -169,6 +174,8 @@ export interface ManagedNativeTextBoxAnnotationShadow {
   text: string;
   page: number;
   rect: [number, number, number, number];
+  /** The inserted page the box is on (its record's). */
+  insertedPageId?: string;
 }
 
 export interface ManagedNativeTextBoxPlan {
@@ -698,8 +705,9 @@ export function buildManagedNativeTextBoxRecord(
   const properties = textBoxPropertiesFromEdit(edit);
   const image = sanitizeManagedNativeTextBoxImage(nativeAppearanceImage);
   if (!properties || !image || !encodeOpaqueTextBoxId(id)) return null;
-  return { id, page: page + 1, ...properties, nativeAppearanceImage: image,
-    ...(portableLayout ? {portableLayout} : {}) };
+  const insertedPageId = sanitizeInsertedPageId(edit.insertedPageId);
+  return { id, page: page + 1, ...(insertedPageId ? { insertedPageId } : {}), ...properties,
+    nativeAppearanceImage: image, ...(portableLayout ? {portableLayout} : {}) };
 }
 
 /**
@@ -931,6 +939,7 @@ export function isManagedNativeTextBoxEquivalent(
   return (
     record.id === edit.id &&
     record.page === Number(edit.page) + 1 &&
+    (record.insertedPageId ?? null) === sanitizeInsertedPageId(edit.insertedPageId) &&
     record.text === properties.text &&
     Boolean(record.formula) === Boolean(properties.formula) &&
     record.color === properties.color &&
@@ -1199,9 +1208,11 @@ export function planManagedNativeTextBoxAnnotations(
       return { annotations: [], supported: false, reason: "duplicate_id" };
     }
     ids.add(record.id);
+    // An inserted page is not turned with the page before it.
+    const insertedPageId = record.deleted ? null : sanitizeInsertedPageId(record.insertedPageId);
     const text = nativeTextBoxDirective(
       record,
-      rotations.get(record.page) ?? "auto",
+      insertedPageId ? "auto" : (rotations.get(record.page) ?? "auto"),
     );
     if (!text) {
       return { annotations: [], supported: false, reason: "invalid_text_box" };
@@ -1219,6 +1230,8 @@ export function planManagedNativeTextBoxAnnotations(
       text,
       page: record.page,
       rect: [24, 24, 44, 44],
+      // (A delete finds its object by /NM anywhere in the file.)
+      ...(insertedPageId ? { insertedPageId } : {}),
     });
     if (annotations.length > MAX_MANAGED_NATIVE_TEXT_BOX_PATCHES) {
       return { annotations: [], supported: false, reason: "patch_limit" };
@@ -1487,7 +1500,8 @@ export function parseManagedNativeTextBoxShadow(
       ...(parsed.sourceText ? {sourceText: parsed.sourceText, restoreSource: parsed.restoreSource} : {}),
     };
   }
-  return parsed.textBox ? { id: parsed.id, page, ...parsed.textBox } : null;
+  const insertedPageId = sanitizeInsertedPageId(row.insertedPageId);
+  return parsed.textBox ? { id: parsed.id, page, ...(insertedPageId ? { insertedPageId } : {}), ...parsed.textBox } : null;
 }
 
 export function parseImportedNativeTextBoxDirective(

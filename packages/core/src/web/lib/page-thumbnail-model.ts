@@ -336,6 +336,38 @@ export function documentThumbnailPage(
   return { widthPx: geometry.pageWidthPx, heightPx: geometry.pageHeightPx, blocks, floats };
 }
 
+/**
+ * A document's first picture in reading order, anywhere in it (not only on
+ * its first page): a database gallery's "First image" card cover of a row
+ * whose page is a document (2-sheet.md §2.5). A hidden picture is not it; a
+ * picture whose address cannot be drawn is passed over for the next one.
+ */
+export function firstDocumentImage(
+  content: unknown,
+  options: Pick<DocumentThumbnailOptions, "pictureSrc"> = {},
+): string | null {
+  const root = record(content);
+  if (!root) return null;
+  let visited = 0;
+  const walk = (node: Record<string, unknown>): string | null => {
+    if (++visited > 20000) return null;
+    const type = String(node.type ?? "");
+    const attrs = record(node.attrs) ?? {};
+    if (IMAGE_TYPES.has(type)) {
+      const anchor = normalizeFloatAnchor(attrs.floatAnchor);
+      const hidden = attrs.hidden === true || Boolean(anchor?.hidden);
+      const src = typeof attrs.src === "string" && attrs.src ? options.pictureSrc?.(attrs.src) ?? imageSource(attrs.src) : null;
+      if (src && !hidden) return src;
+    }
+    for (const child of children(node)) {
+      const found = walk(child);
+      if (found) return found;
+    }
+    return null;
+  };
+  return walk(root);
+}
+
 /** The first page's flowing blocks (see {@link documentThumbnailPage}). */
 export function documentThumbnailBlocks(
   content: unknown,

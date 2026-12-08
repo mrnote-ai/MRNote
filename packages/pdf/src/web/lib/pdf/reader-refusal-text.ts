@@ -4,6 +4,7 @@
  * Licensed under the GNU AGPL v3 with the additional terms in NOTICE.md.
  */
 import { isDoNotTrackEnabled, sendErrorBeacon } from "@mrnote/core/web/lib/errors/report-beacon.ts";
+import { isChunkLoadFailure } from "@mrnote/core/web/lib/stale-code-reload.ts";
 
 /** Scripts a window's language is written in that no English sentence is. */
 const NON_LATIN_UI = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\p{Script=Thai}]/u;
@@ -50,6 +51,12 @@ export function pdfReaderRefusalText(
 ): string {
   if (!message) return message;
   if (message === GUEST_PDF_SIGN_UP_SENTENCE) return t("pdf.guestSignUpRequired");
+  // The editor's own code that could not be fetched (offline, or a build
+  // since replaced): said as the connection it needs, not as the loader's
+  // path. An English window read "Failed to load chunk /_next/static/chunks/
+  // node_modules_%40pdf-lib_fontkit..." over a line's kept draft (ribbon
+  
+  if (isChunkLoadFailure({ message })) return t("engineHost.needsConnection");
   const generic = t("pdf.editRefusedGeneric");
   if (!NON_LATIN_UI.test(generic)) return message;
   if (!ASCII_SENTENCE.test(message) || (message.match(/[A-Za-z]{2,}/g)?.length ?? 0) < 3) return message;

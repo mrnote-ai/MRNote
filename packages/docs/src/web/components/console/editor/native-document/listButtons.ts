@@ -12,12 +12,14 @@ import type { DocumentListDialogResult } from "./DocumentListDefinitionDialogs";
 import { headingListAtSelection, selectedHeadings } from "@mrnote/core/web/components/console/editor/native-document/listDefinitionMarkers.ts";
 import {
   normalizeDocumentListStyles,
+  normalizeListDefinition,
   presetListDefinition,
   withNumberFormat,
   type ListDefinition,
   type ListLevelFormat,
 } from "@mrnote/core/web/components/console/editor/native-document/listLevelDefinition.ts";
 import type { ListStyleType } from "@mrnote/core/web/components/console/editor/native-document/listNumbering.ts";
+import { applyListStyleSpan, listStyleSpanAtSelection, listStyleSpanOff } from "./listStyleSpan";
 import {
   stripTypedListMarkers,
   type TypedListMarkerKind,
@@ -73,6 +75,53 @@ function runListChain(chain: ChainedCommands): boolean {
     .run();
 }
 
+/**
+ * The level (`listLevel`, Word's `w:ilvl`) of the list of the other kind the
+ * selection stands in, when that list states one its nesting does not say
+ * (an imported level-3 bullet after a paragraph): Word's Numbering and
+ * Bullets number or bullet a list paragraph at its own level. Null: none.
+ */
+function statedListLevel(tr: Transaction, from: "bulletList" | "orderedList"): number | null {
+  const { $from } = tr.selection;
+  for (let depth = $from.depth; depth > 0; depth -= 1) {
+    const node = $from.node(depth);
+    if (node.type.name !== "bulletList" && node.type.name !== "orderedList") continue;
+    if (node.type.name !== from) return null;
+    const level = node.attrs.listLevel;
+    return typeof level === "number" && Number.isInteger(level) && level >= 0 && level <= 8 ? level : null;
+  }
+  return null;
+}
+
+/**
+ * The selection's new list (`to`) keeps the level its paragraphs had
+ * (statedListLevel): the toggle makes a list of the other kind with no
+ * level, drawn and saved at level 1 -- the full writer wrote it so, and the
+ * level-3 items after it read back nested under it (R553-D63 WALK1).
+ */
+function keepStatedListLevel(chain: ChainedCommands, from: "bulletList" | "orderedList", toggle: () => void): void {
+  let level: number | null = null;
+  chain.command(({ tr }) => {
+    level = statedListLevel(tr, from);
+    return true;
+  });
+  toggle();
+  chain.command(({ tr }) => {
+    if (level === null) return true;
+    const to = from === "bulletList" ? "orderedList" : "bulletList";
+    const { $from } = tr.selection;
+    for (let depth = $from.depth; depth > 0; depth -= 1) {
+      const node = $from.node(depth);
+      if (node.type.name !== "bulletList" && node.type.name !== "orderedList") continue;
+      if (node.type.name === to && node.attrs.listLevel == null) {
+        tr.setNodeMarkup($from.before(depth), undefined, { ...node.attrs, listLevel: level });
+      }
+      break;
+    }
+    return true;
+  });
+}
+
 /** The list-definition number format of each typed marker kind. */
 const TYPED_MARKER_LEVEL_FORMAT = {
   decimal: "decimal",
@@ -96,10 +145,14 @@ export function runBulletsButton(chain: ChainedCommands, inBulletList: boolean):
     beside = adjacentLists(tr, "bulletList");
     return true;
   });
-  chain.toggleBulletList().command(({ tr }) => {
-    if (beside) keepAdjacentListsApart(tr, beside);
-    return true;
-  });
+  // The level after the lists the toggle joined are parted again: a part
+  // takes a new list's attributes.
+  keepStatedListLevel(chain, "orderedList", () =>
+    chain.toggleBulletList().command(({ tr }) => {
+      if (beside) keepAdjacentListsApart(tr, beside);
+      return true;
+    }),
+  );
   return runListChain(chain);
 }
 
@@ -193,8 +246,9 @@ export function runNumberingButton(chain: ChainedCommands, inOrderedList: boolea
     .command(({ tr }) => {
       plan = stripTypedListMarkers(tr);
       return true;
-    })
-    .toggleOrderedList()
+    });
+  keepStatedListLevel(chain, "bulletList", () => chain.toggleOrderedList());
+  chain
     .command(({ commands }) => {
       const typed = plan as TypedListMarkerPlan | null;
       if (!typed || typed.kind === "bullet") return true;
@@ -229,7 +283,7 @@ export function runBulletLibraryButton(
       stripTypedListMarkers(tr);
       return true;
     });
-    chain.toggleBulletList();
+    keepStatedListLevel(chain, "orderedList", () => chain.toggleBulletList());
   }
   return runListChain(chain.setBulletListStyle(style));
 }
@@ -251,7 +305,7 @@ export function runNumberingLibraryButton(
       stripTypedListMarkers(tr);
       return true;
     });
-    chain.toggleOrderedList();
+    keepStatedListLevel(chain, "bulletList", () => chain.toggleOrderedList());
   }
   if ("style" in scheme) return runListChain(chain.setOrderedListStyle(scheme.style));
   return runListChain(
@@ -382,10 +436,22 @@ export function runListDialogResult(
   if (result.kind === "defineListStyle") {
     const existing = normalizeDocumentListStyles(state.doc.attrs.listStyles);
     const id = newListStyleId();
+    // Across lists, paragraphs and headings: every paragraph numbered at the
+    // level it has, none rebuilt (Word; listStyleSpan.ts).
+    const span = headings || listStyleSpanOff() ? null : listStyleSpanAtSelection(state);
+    const definition = span ? normalizeListDefinition(result.definition) : null;
     chain.setDocumentListStyles([
       ...existing.filter((style) => style.name !== result.name),
       { id, name: result.name, definition: result.definition },
     ]);
+    if (span && definition) {
+      return runListChain(
+        chain.command(({ tr }) => {
+          applyListStyleSpan(tr, span, definition, id);
+          return true;
+        }),
+      );
+    }
     if (!inOrdered) toggleNewList();
     return runListChain(chain.setOrderedListDefinition(result.definition, { styleId: id }));
   }

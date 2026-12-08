@@ -671,6 +671,89 @@ export class PdfNativeReceiptJournal {
     return true;
   }
 
+  /**
+   * The page this window shows read in again as it is saved now: a version
+   * this window did not write (another window's save, taken in by a reload
+   * -- an idle window's, or the one its own write makes when it meets that
+   * version). `receipt` names the file of the page read in: the very
+   * revision the history stands on (a save that wrote nothing into the
+   * file) or another revision of the same resource (one written since).
+   *
+   * A step goes on only when `replays` finds what its Undo and Redo are
+   * planned from on the page as read in (its records in that page's
+   * journal, its rows in hand). From then on it is replayed that way alone,
+   * on the bytes and rows of the page as it then is: the writers it entered
+   * with were made for the page before the reload (some put a whole earlier
+   * collection back) and are never run on the other window's save -- they
+   * answer null, the step is refused and nothing is written. A step that
+   * does not go on leaves with every step Undo or Redo could only reach
+   * through it, as across a source consolidation. The history then stands
+   * on `receipt`.
+   *
+   * No lease: a reload is no write of this window's. One that arrives
+   * while a write or a replay holds the history ends it, as any reload did
+   * before; so does a page naming no file, or another resource. Returns
+   * the number of steps that go on.
+   */
+  carryOverReload(input: Readonly<{
+    receipt: PdfNativeReceiptIdentity | null;
+    replays: (step: Readonly<{ id: string; restoreOrigin: string | null;
+      restoreOrigins?: readonly string[] }>) => boolean;
+  }>): number {
+    const next = normalizeReceipt(input.receipt);
+    const current = this.#receipt;
+    const sameFile = sameReceipt(current, next);
+    if (!next || !current || this.#busy || this.#activeMutationLease !== null || this.#activeReplay !== null ||
+        this.#entries.length === 0 || next.resourceId !== current.resourceId ||
+        (!sameFile && !receiptAdvanced(current, next))) {
+      this.clear();
+      return 0;
+    }
+    const goesOn = this.#entries.map((entry, index) => {
+      if (!entry.restoreOrigin && !(entry.restoreOrigins && entry.restoreOrigins.length > 0)) return false;
+      const step = this.stepAt(index);
+      try {
+        return step !== null && input.replays(step) === true;
+      } catch {
+        return false;
+      }
+    });
+    let applied = 0;
+    for (let index = 0; index < this.#cursor; index += 1) {
+      if (!goesOn[index]) applied = index + 1;
+    }
+    let undone = this.#entries.length;
+    for (let index = this.#entries.length - 1; index >= this.#cursor; index -= 1) {
+      if (!goesOn[index]) undone = index;
+    }
+    if (undone - applied <= 0) {
+      this.clear();
+      return 0;
+    }
+    if (process.env.NODE_ENV !== "production") {
+      try {
+        console.debug("[pdf-history] journal carried over a reload " + JSON.stringify({ entries: this.#entries.length,
+          kept: undone - applied, cursor: this.#cursor - applied, sameFile,
+          to: next.outputSha256.slice(0, 8) }));
+      } catch { /* diagnostics only */ }
+    }
+    const refused = async (): Promise<null> => null;
+    this.#entries = this.#entries.slice(applied, undone).map((entry) => ({ ...entry, undo: refused, redo: refused }));
+    this.#cursor -= applied;
+    if (!sameFile) {
+      // The steps that stand on the revision the history left take the
+      // name of the one it stands on now (as bridge).
+      const top = this.#entries[this.#cursor - 1];
+      if (top && sameReceipt(top.appliedReceipt, current)) top.appliedReceipt = next;
+      const redoable = this.#entries[this.#cursor];
+      if (redoable && sameReceipt(redoable.unappliedReceipt, current)) redoable.unappliedReceipt = next;
+      this.#receipt = next;
+    }
+    this.#epoch += 1;
+    this.#publish();
+    return this.#entries.length;
+  }
+
   beginMutation(): PdfNativeReceiptMutationLease | null {
     if (this.#busy) return null;
     const lease = Object.freeze({ id: Symbol("pdf-native-mutation") });

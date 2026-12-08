@@ -116,6 +116,7 @@ function PresentationRibbonStripBody({
   return (
     <OfficeRibbonSurfaceStrip
       surface={insertAnatomy ? "insert" : "home"}
+      foldGroups
       density="office"
       bandHeight={OFFICE_HOME_METRICS.office.bandHeight}
       className={className}

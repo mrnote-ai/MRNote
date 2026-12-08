@@ -110,3 +110,99 @@ export function pdfReaderCatchUpRoute(input: {
   const shown = input.readerRevision;
   return typeof shown === "number" && Number.isSafeInteger(shown) && shown >= input.version ? "url" : "stage";
 }
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+export function pdfOrdinaryPeerReaderRoute(input: {
+  requestedVersion: number;
+  pageVersion: number;
+  /** The page carries a receipt of a saved version (not the upload). */
+  hasAcceptedReceipt: boolean;
+  /** The reader's tuple names the accepted version's bytes. */
+  readerAtAccepted: boolean;
+  /** The reader shows this window's working copy. */
+  copyCoversReader: boolean;
+  /** The copy's saved base is the accepted version's bytes. */
+  copyStandsOnAccepted: boolean;
+  /** This accepted version's catch-up threw. */
+  catchUpFailed: boolean;
+}): { kind: "catch-up" | "settled" | "wait-for-copy" | "refresh"; byReload: boolean } {
+  const ahead = input.requestedVersion > input.pageVersion;
+  const byReload = input.copyCoversReader || (input.catchUpFailed && ahead);
+  const behind = input.hasAcceptedReceipt && !input.readerAtAccepted;
+  if (behind && !byReload) return { kind: "catch-up", byReload };
+  if (!ahead) {
+    return { kind: behind && input.copyCoversReader && !input.copyStandsOnAccepted ? "wait-for-copy" : "settled", byReload };
+  }
+  return { kind: "refresh", byReload };
+}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+export function pdfPeerVersionPassesPendingCopy(input: {
+  requestedVersion: number;
+  /** The queue's failure is the peer's version. */
+  failedOnPeerVersion: boolean;
+  saving: boolean;
+  /** This copy's peer-version rebase is running. */
+  rebasing: boolean;
+  /** The page version that rebase stands the copy on (null: not known yet). */
+  rebaseVersion: number | null;
+}): boolean {
+  if (input.failedOnPeerVersion && !input.saving) return true;
+  if (!input.rebasing) return false;
+  return input.rebaseVersion === null || input.requestedVersion <= input.rebaseVersion;
+}
+
+/** A queue the page left behind: its edits unsaved, failing for a reason
+ * of its own (not the peer's version), on a saved base the page no longer
+ * names -- the page's receipt is another file of the same resource, and not
+ * one the queue wrote. Its copy is not writable there and its retry asked
+ * only that, for good (rw0148: "copy not writable" every 8 s for minutes).
+ * Such a queue is named for the peer's version and stood on the page's. */
+export function pdfNativeQueueLeftBehindByPage(input: {
+  pending: number;
+  saving: boolean;
+  failure: string | null;
+  peerVersionFailure: string;
+  writable: boolean;
+  savedResourceId: string;
+  savedSha256: string;
+  /** What the queue wrote or is writing (its publication, its first edit). */
+  ownOutputSha256: readonly (string | null | undefined)[];
+  receipt: { resourceId?: string | null; outputSha256?: string | null; resourceVersionId?: string | null } | null;
+}): boolean {
+  if (!input.pending || input.saving || !input.failure || input.failure === input.peerVersionFailure ||
+    input.writable) return false;
+  const output = input.receipt?.outputSha256?.toLowerCase();
+  if (!output || !input.receipt?.resourceVersionId || input.receipt.resourceId !== input.savedResourceId) return false;
+  if (output === input.savedSha256.toLowerCase()) return false;
+  return !input.ownOutputSha256.some((sha) => typeof sha === "string" && sha.toLowerCase() === output);
+}

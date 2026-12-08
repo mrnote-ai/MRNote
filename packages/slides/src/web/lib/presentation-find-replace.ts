@@ -968,11 +968,36 @@ export function replaceMatchInDeck<S extends AnyRecord>(
       if (!nextParagraph) return { slides: [...slides], replaced: false };
       const nextParagraphs = [...paragraphs];
       nextParagraphs[match.paragraphIndex] = nextParagraph;
+      const nextText = textFromParagraphRecords(nextParagraphs);
       nextBlock = {
         ...block,
         paragraphs: nextParagraphs,
-        text: textFromParagraphRecords(nextParagraphs),
+        text: nextText,
       };
+      // A body that states its words twice -- as rows and as flat runs (an
+      // indented list whose rows carry no runs of their own, a shape label) --
+      
+      
+      // words, which only the save's repair of the text layers put right.
+      const flat = asArray(block.runs) as RunLike[];
+      if (flat.length > 0) {
+        const offset = paragraphs
+          .slice(0, match.paragraphIndex)
+          .reduce<number>((sum, row) => sum + paragraphText((row ?? {}) as AnyRecord).length + 1, 0);
+        const from = offset + match.start;
+        const to = offset + match.end;
+        const said = paragraphText(paragraph).slice(match.start, match.end);
+        const nextFlat =
+          runsText(flat).slice(from, to) !== said
+            ? null
+            : rangeTouchesAtomicRun(flat, from, to)
+              ? equationRangeReplaced(flat, from, to, replacement)
+              : replaceRangeInRuns(flat, from, to, replacement);
+        nextBlock.runs =
+          nextFlat && runsText(nextFlat) === nextText
+            ? nextFlat
+            : flatRunsFromParagraphs(nextParagraphs as never);
+      }
     } else {
       nextBlock = replaceMatchInRunsRecord(
         block,

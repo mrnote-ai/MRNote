@@ -218,6 +218,13 @@ function observationAfterRowSort(prior: StoredSelectionSummary, span: PermutedSp
   return Object.freeze({ ...prior, bounds: { ...bounds, r1: Math.min(bounds.r1, dataR1), r2: Math.max(bounds.r2, span.r2) } });
 }
 
+function sameSpans(a: readonly IndexedSpan[], b: readonly IndexedSpan[]): boolean {
+  return a.length === b.length && a.every((span, index) => {
+    const other = b[index]!;
+    return span.row === other.row && span.column === other.column && span.rowSpan === other.rowSpan && span.colSpan === other.colSpan;
+  });
+}
+
 export class SpreadsheetCellIndexes {
   #sources = new WeakMap<Cells, SpreadsheetCellIndex>();
   #counts = new WeakMap<Cells, number>();
@@ -291,7 +298,13 @@ export class SpreadsheetCellIndexes {
       if (!Number.isInteger(row) || !Number.isInteger(col)) continue;
       threads.push({ key, row, col, comment });
     }
-    const result: SpreadsheetCellIndex = { notes, threads, autoHeightKeys, formulaKeys, fillKeys, displayCacheKeys, phoneticKeys, heavyEdgeKeys, spans, facets,
+    // An edit that only changed what a cell is a candidate for (made bold: an
+    // automatic-height candidate) keeps the spans it did not touch as the
+    // same array: every drawn row reads the covered cells made from them, and
+    // a new array repainted the whole grid for one bold cell.
+    const priorSpans = found ? this.#sources.get(found.value)?.spans : undefined;
+    const result: SpreadsheetCellIndex = { notes, threads, autoHeightKeys, formulaKeys, fillKeys, displayCacheKeys, phoneticKeys, heavyEdgeKeys,
+      spans: priorSpans && sameSpans(priorSpans, spans) ? priorSpans : spans, facets,
       usedRange, observation: observer.summary(observed, bounds) };
     this.#sources.set(cells, result);
     return result;

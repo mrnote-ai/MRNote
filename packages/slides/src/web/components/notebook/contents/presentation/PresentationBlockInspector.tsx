@@ -81,7 +81,7 @@ import {
 } from "@mrnote/core/web/components/office-ribbon/OfficeShapeFormatPane.tsx";
 import { officeEffectsPaneSections } from "@mrnote/core/web/components/office-ribbon/officeEffectsPaneSections.tsx";
 import type { OFFICE_GLOW_ACCENTS, OfficePictureEffectKind, OfficePictureEffectValues } from "@mrnote/core/web/lib/office-picture-effects.ts";
-import { presentationPictureEffectsBlocker } from "../../../../lib/presentation-picture-effects";
+import { presentationPictureEffectsBlocker } from "@mrnote/core/web/lib/presentation-picture-effects.ts";
 import { presentationEffectsPaneLabels } from "@mrnote/core/web/components/notebook/contents/presentation/presentationEffectsLabels.ts";
 
 /** The window bindings this tab reads, passed through unchanged. */

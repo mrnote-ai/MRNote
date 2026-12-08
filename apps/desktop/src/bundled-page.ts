@@ -13,9 +13,13 @@
  */
 
 import fs from "node:fs";
-import type { BrowserWindow } from "electron";
 
-export function loadBundledPage(window: BrowserWindow, file: string, fragment: string): Promise<void> {
+/** A window, or one page of it (the online app's title bar, a tab's offline page). */
+interface Loads {
+  loadURL(url: string): Promise<void>;
+}
+
+export function loadBundledPage(target: Loads, file: string, fragment: string): Promise<void> {
   const html = fs.readFileSync(file).toString("base64");
-  return window.loadURL(`data:text/html;charset=utf-8;base64,${html}#${fragment}`);
+  return target.loadURL(`data:text/html;charset=utf-8;base64,${html}#${fragment}`);
 }

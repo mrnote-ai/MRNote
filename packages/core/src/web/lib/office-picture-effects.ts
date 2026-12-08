@@ -12,6 +12,7 @@ import { officeTransformedHex } from "./office-color-transform";
 import {
   isOfficePictureEffectPreset,
   officePictureEffectPresetCss,
+  officePictureEffectPresetParts,
   officePictureEffectPresetShadow,
   type OfficePictureEffectPreset,
 } from "./office-picture-effect-presets";
@@ -560,6 +561,12 @@ export function withOfficePictureEffect<K extends OfficePictureEffectKind>(
   kind: K,
   value: OfficePictureEffectValues[K] | null,
   styleHasEffect: boolean,
+  /**
+   * A 3-D pick over a Preset ends it, its remainder kept as separate effects
+   * (below). The host whose writer and reader state those (a presentation's
+   * picture) asks for it; the others keep the preset as before.
+   */
+  { presetEndsOn3d = false }: { readonly presetEndsOn3d?: boolean } = {},
 ): OfficePictureEffects | undefined {
   const base: Partial<Record<OfficePictureEffectKind, unknown>> = {
     ...(normalizeOfficePictureEffects(current) ?? {}),
@@ -582,6 +589,27 @@ export function withOfficePictureEffect<K extends OfficePictureEffectKind>(
     const presetShadow = previous !== undefined ? officePictureEffectPresetShadow(previous) : undefined;
     if (base.shadow === undefined && presetShadow) base.shadow = presetShadow;
     return Object.keys(base).length ? (base as OfficePictureEffects) : undefined;
+  }
+  const preset = isOfficePictureEffectPreset(base.preset) ? base.preset : undefined;
+  if (presetEndsOn3d && preset !== undefined && value !== null && (kind === "bevel" || kind === "rotation3d" || kind === "format3d")) {
+    // A Bevel, 3-D Rotation or 3-D Format picked over a Preset replaces part
+    // of its 3-D: the picture is no longer that preset (the server's
+    // `match_picture_effect_preset`; PowerPoint's gallery checks none). What
+    // is left of it stays as the effects it is -- its scene's light and
+    // material, the bevel or camera not picked, its shadow where none was
+    
+    // shp2049: Preset 5, then Bevel Divot and a perspective rotation, kept
+    // "Preset 5" on the page; the reopened file had metal / contrasting and
+    // no preset).
+    const parts = officePictureEffectPresetParts(preset);
+    delete base.preset;
+    if (base.shadow === undefined) {
+      const presetShadow = officePictureEffectPresetShadow(preset);
+      if (presetShadow) base.shadow = presetShadow;
+    }
+    if (base.bevel === undefined) base.bevel = parts.bevel;
+    if (base.rotation3d === undefined && parts.rotation3d) base.rotation3d = parts.rotation3d;
+    if (base.format3d === undefined) base.format3d = parts.format3d;
   }
   if (value !== null) base[kind] = value;
   // A 3-D format the page does not state is the file's (the server keeps it):

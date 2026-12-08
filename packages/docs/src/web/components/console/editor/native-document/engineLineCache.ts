@@ -132,9 +132,40 @@ function sameFaces(entry: Entry, news: FamilyNews): boolean {
   return entry.faces.every(([family, count]) => news.count(family) === count);
 }
 
+/** Two attribute values the same (plain JSON: what node attrs hold). */
+function sameAttrValue(a: unknown, b: unknown, depth = 0): boolean {
+  if (a === b) return true;
+  if (depth > 8 || typeof a !== "object" || typeof b !== "object" || a === null || b === null) return false;
+  if (Array.isArray(a) !== Array.isArray(b)) return false;
+  const aKeys = Object.keys(a as object), bKeys = Object.keys(b as object);
+  if (aKeys.length !== bKeys.length) return false;
+  for (const key of aKeys) {
+    if (!Object.prototype.hasOwnProperty.call(b, key)) return false;
+    if (!sameAttrValue((a as Record<string, unknown>)[key], (b as Record<string, unknown>)[key], depth + 1)) return false;
+  }
+  return true;
+}
+
+
+
+
+
+
+
+
+
+
+
+function sameParent(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  if (typeof window !== "undefined" &&
+    (window as Window & { __docsEngineParentByIdentity?: boolean }).__docsEngineParentByIdentity === true) return false;
+  return sameAttrValue(a, b);
+}
+
 function sameKey(a: EngineLineKey, b: EngineLineKey): boolean {
   return a.epoch === b.epoch && a.docAttrs === b.docAttrs &&
-    a.parent === b.parent && Math.abs(a.width - b.width) <= WIDTH_EPSILON_PX;
+    sameParent(a.parent, b.parent) && Math.abs(a.width - b.width) <= WIDTH_EPSILON_PX;
 }
 
 export interface EngineLineCache {
@@ -262,7 +293,7 @@ export function createEngineLineCache(): EngineLineCache {
       if (!sameFaces(entry, news)) return "faces";
       if (kept.epoch !== key.epoch) return "epoch";
       if (kept.docAttrs !== key.docAttrs) return "docAttrs";
-      if (kept.parent !== key.parent) return "parent";
+      if (!sameParent(kept.parent, key.parent)) return "parent";
       if (Math.abs(kept.width - key.width) > WIDTH_EPSILON_PX) return "width";
       return "same";
     },

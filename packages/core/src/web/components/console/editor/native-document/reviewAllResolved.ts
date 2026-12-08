@@ -10,6 +10,15 @@ export const REVIEW_ALL_RESOLVED_ATTR = "reviewAllResolved";
 
 export type ReviewAllDecision = "accept" | "reject";
 
+/**
+ * The same decision as a transaction meta, always on: it rides the command's
+ * own transaction to the save, which says it as the request's `review_all`
+ * (lib/document-save-kind), not as anything in the document or its room, so
+ * an older page or server never meets it (an older server ignores the
+ * field). The server follows it where the saved words agree.
+ */
+export const REVIEW_ALL_META = "mrai:reviewAll";
+
 export interface ReviewAllResolved {
   readonly decision: ReviewAllDecision;
   readonly source: string;
@@ -47,11 +56,13 @@ function sourceOf(editor: Editor): string | null {
 }
 
 /**
- * State the whole-document decision on `tr`, the command's own transaction.
- * Nothing is written while the switch is off, or for a page whose Word
- * package is not known (no file to settle anything in).
+ * State the whole-document decision on `tr`, the command's own transaction:
+ * always as its REVIEW_ALL_META; as the document attribute only while the
+ * switch is on and the page's Word package is known (no file to settle
+ * anything in otherwise).
  */
 export function stateReviewAllResolved(editor: Editor, tr: Transaction, decision: ReviewAllDecision): void {
+  tr.setMeta(REVIEW_ALL_META, decision);
   if (!reviewAllResolvedWritesOn()) return;
   const source = sourceOf(editor);
   if (source === null) return;

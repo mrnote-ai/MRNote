@@ -23,7 +23,7 @@ import { Plugin, PluginKey } from "@tiptap/pm/state";
 import { Decoration, DecorationSet } from "@tiptap/pm/view";
 
 import { PAGE_BLOCK_NODE } from "@mrnote/core/web/components/console/editor/native-document/paged/paginationProjectionKeys.ts";
-import { decorationsBySheet } from "./paged/sheetDecorationSet";
+import { decorationsBySheet } from "@mrnote/core/web/components/console/editor/native-document/paged/sheetDecorationSet.ts";
 
 export const TRAILING_BLANK_ATTR = "data-word-trailing-blank";
 

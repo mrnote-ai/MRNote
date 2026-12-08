@@ -121,12 +121,23 @@ const MATH_DELIMITER_SIZE_CSS = `.ML__small-delim { font-size: 100% !important; 
 const MATH_CARET_BLINK_CSS = `@keyframes mrai-math-caret-blink { 0%, 49.9% { visibility: visible; } 50%, 100% { visibility: hidden; } }
 .ML__caret::after, .ML__text-caret::after, .ML__latex-caret::after { animation: none !important; }
 .ML__focused .ML__caret::after, .ML__focused .ML__text-caret::after, .ML__focused .ML__latex-caret::after { animation: mrai-math-caret-blink 1.05s step-end infinite !important; }`;
+
+
+
+
+
+
+
+
+
+
+const MATH_BOX_LINE_CSS = `span:has(> .ML__box) { line-height: 1px !important; }`;
 function keepMathSelectionPainted(field: HTMLElement): void {
   const shadow = field.shadowRoot;
   if (!shadow || shadow.querySelector(`style[${HELD_MATH_SELECTION_STYLE_ATTRIBUTE}]`)) return;
   const style = field.ownerDocument.createElement("style");
   style.setAttribute(HELD_MATH_SELECTION_STYLE_ATTRIBUTE, "");
-  style.textContent = HELD_MATH_SELECTION_CSS + MATH_DELIMITER_SIZE_CSS + MATH_CARET_BLINK_CSS;
+  style.textContent = HELD_MATH_SELECTION_CSS + MATH_DELIMITER_SIZE_CSS + MATH_CARET_BLINK_CSS + MATH_BOX_LINE_CSS;
   shadow.appendChild(style);
 }
 const INSERTED_EDITOR_OPEN_DEADLINE_MS = 1_000;

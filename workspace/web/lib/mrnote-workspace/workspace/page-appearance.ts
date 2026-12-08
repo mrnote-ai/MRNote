@@ -3,7 +3,7 @@
  * Copyright (C) 2026 MRNote. SPDX-License-Identifier: AGPL-3.0-only
  * Licensed under the GNU AGPL v3 with the additional terms in NOTICE.md.
  */
-import { useEffect, useSyncExternalStore } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 
 import { apiGet, apiPut } from "@/lib/api";
 import { afterFirstScreen } from "@/lib/mrnote-workspace/after-first-screen";
@@ -85,8 +85,12 @@ function flush(): void {
   flushing = true;
   afterFirstScreen(() => {
     flushing = false;
-    const ids = [...wanted].filter((id) => !asked.has(id)).slice(0, 100);
+    // at most 100 a request (the route's cap); the rest stay wanted for the next one (a gallery shows 120 cards at once)
+    const pending = [...wanted].filter((id) => !asked.has(id));
+    const ids = pending.slice(0, 100);
     wanted.clear();
+    pending.slice(100).forEach((id) => wanted.add(id));
+    if (wanted.size) flush();
     if (!ids.length) return;
     ids.forEach((id) => asked.add(id));
     const generations = new Map(ids.map((id) => [id, writes.get(id) ?? 0]));
@@ -110,6 +114,21 @@ export function wantPageAppearance(pageId: string | null | undefined): void {
   broadcast();
   wanted.add(pageId);
   flush();
+}
+
+/** The address of a cover picture uploaded to the page (null for MR's gallery, none, or until it is read). */
+export function usePagePictureUrl(cover: PageCover | null): string | null {
+  const [read, setRead] = useState<{ id: string; url: string } | null>(null);
+  const id = cover?.kind === "attachment" ? cover.id : null;
+  useEffect(() => {
+    if (!id) return undefined;
+    let live = true;
+    pagePictureUrl(id).then((url) => live && setRead({ id, url }), () => undefined);
+    return () => {
+      live = false;
+    };
+  }, [id]);
+  return id && read?.id === id ? read.url : null;
 }
 
 /** Read a page's again (a window of it opened: another person may have changed it). */

@@ -14,6 +14,8 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
+import { canvasGestureActive } from "@/lib/canvas-gesture";
+import { canvasPerfLegacy } from "@/components/notebook/canvas-scroll-store";
 import { claimHintSlot, hintSeen, markHintSeen, onHintSeen, releaseHintSlot, seenHints } from "@/lib/mrnote-workspace/hints";
 
 import styles from "./FeatureHint.module.css";
@@ -117,7 +119,22 @@ export function FeatureHint({
     const anchor = anchorRef.current;
     if (!anchor) return undefined;
     let frame = 0;
+    // While the canvas pans or zooms the hint steps aside and is placed again when the desk rests (canvas-zoom-perf
+    
+    // and a render of the hint every frame, while the button moved under the fingers). `hintfollow` in the
+    // per-device legacy list follows it every frame again.
+    const legacyFollow = canvasPerfLegacy("hintfollow");
+    let asideForMotion = false;
     const follow = () => {
+      if (!legacyFollow && canvasGestureActive()) {
+        if (!asideForMotion) {
+          asideForMotion = true;
+          setBox(null);
+        }
+        frame = window.requestAnimationFrame(follow);
+        return;
+      }
+      asideForMotion = false;
       if (!anchor.isConnected || !anchorOnScreen(anchor)) {
         // its window went behind another (or closed): the hint steps away, not seen, and looks again
         setOpen(false);

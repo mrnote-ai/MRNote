@@ -6,8 +6,16 @@
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
 import type { EditorView } from "@tiptap/pm/view";
 
-import { loadedFontsKey } from "@mrnote/core/web/components/console/editor/native-document/loadedFontsKey.ts";
-import { tabMeasureMutation } from "@mrnote/core/web/components/console/editor/native-document/paged/tabMeasureMark.ts";
+import { loadedFontsKey } from "./loadedFontsKey";
+import { tabMeasureMutation } from "./paged/tabMeasureMark";
+
+
+
+
+
+
+
+
 
 
 
@@ -69,9 +77,65 @@ interface Target {
   signature: string;
 }
 
+/** A merge's measured height, by the node of its last row. */
+interface GroupMemory {
+  /** Widths, faces, zoom and table look it was measured under. */
+  readonly key: string;
+  readonly prev: ProseMirrorNode | null;
+  readonly rows: readonly ProseMirrorNode[];
+  readonly next: ProseMirrorNode | null;
+  /** The last row's stated height (rowRule px), or null: nothing restated. */
+  readonly px: number | null;
+}
+
+const groupMemory = new WeakMap<ProseMirrorNode, GroupMemory>();
+
+function rowMemoryOff(win: Window): boolean {
+  return (win as Window & { __docsRowspanRowMemoryOff?: boolean }).__docsRowspanRowMemoryOff === true;
+}
+
+/** The table node's row nodes, one a drawn row, or null. */
+function rowNodesOf(target: Target): ProseMirrorNode[] | null {
+  const node = target.node;
+  if (!node || node.childCount !== target.rows.length) return null;
+  const rows: ProseMirrorNode[] = [];
+  node.forEach((row) => rows.push(row));
+  return rows;
+}
+
+/** Placement attrs (which piece, which rows) leave the look as it is. */
+const PLACE_ATTR = /^(?:pageTableFragmentId|pageTableFragmentStartRow|pageTableFragmentEndRow|block_id|source|mrnote)/;
+
+function memoryKeyOf(target: Target, scale: number): string | null {
+  if (!target.node) return null;
+  const look = Object.entries(target.node.attrs).filter(([name]) => !PLACE_ATTR.test(name));
+  return `${target.signature}\u0002${scale}\u0002${JSON.stringify(look)}`;
+}
+
+function sameGroup(memory: GroupMemory | undefined, key: string, rows: readonly ProseMirrorNode[], group: Group): memory is GroupMemory {
+  if (!memory || memory.key !== key) return false;
+  if (memory.prev !== (rows[group.start - 1] ?? null) || memory.next !== (rows[group.end + 1] ?? null)) return false;
+  if (memory.rows.length !== group.end - group.start + 1) return false;
+  return memory.rows.every((row, index) => row === rows[group.start + index]);
+}
+
+/** The rules of a piece whose every merge is remembered, or null. */
+function recalledRules(target: Target, key: string | null, rows: readonly ProseMirrorNode[] | null): string[] | null {
+  if (key === null || !rows) return null;
+  const rules: string[] = [];
+  for (const group of target.groups) {
+    const memory = groupMemory.get(rows[group.end]!);
+    if (!sameGroup(memory, key, rows, group)) return null;
+    if (memory.px !== null) rules.push(rowRule(target.id, group.end, memory.px));
+  }
+  return rules;
+}
+
 export interface WordRowspanStats {
   passes: number;
   measured: number;
+  /** Pieces whose every merge was taken from the row memory. */
+  recalled?: number;
   kept: number;
   applied: number;
   skipped: Record<string, number>;
@@ -341,8 +405,35 @@ export function projectWordRowspanHeights(
     }
     targets.push({ table, id: idOf(table), rows: shape.rows, groups: shape.groups, node, signature });
   }
+  // Pieces whose every merge is remembered take their rules from memory.
+  const memoryOn = !rowMemoryOff(win);
+  const keys = new Map<Target, { key: string | null; rows: ProseMirrorNode[] | null }>();
+  if (memoryOn) {
+    const remaining: Target[] = [];
+    for (const target of targets) {
+      const memo = { key: memoryKeyOf(target, layoutScale(target.table)), rows: rowNodesOf(target) };
+      keys.set(target, memo);
+      const rules = state.dirty.has(target.table) ? null : recalledRules(target, memo.key, memo.rows);
+      if (!rules) {
+        remaining.push(target);
+        continue;
+      }
+      const before = state.kept.get(target.table)?.rules.join("\n") ?? "";
+      if (before !== rules.join("\n")) {
+        restated.add(target.table);
+        changed = true;
+      }
+      state.kept.set(target.table, { node: target.node, signature: target.signature, rules });
+      state.dirty.delete(target.table);
+      state.observer?.observe(target.table, { subtree: true, childList: true, characterData: true, attributes: true });
+      s.recalled = (s.recalled ?? 0) + 1;
+      if (rules.length) s.applied += rules.length;
+    }
+    targets.splice(0, targets.length, ...remaining);
+  }
   if (!targets.length) {
     if (changed) writeSheet(view, state, keptText(state, new Set()));
+    if (state.observer) state.observer.takeRecords();
     return Array.from(restated);
   }
   const measuring = new Set(targets.map((target) => target.table));
@@ -399,6 +490,22 @@ export function projectWordRowspanHeights(
     if (before !== rules.join("\n")) restated.add(entry.target.table);
     state.kept.set(entry.target.table, { node: entry.target.node, signature: entry.target.signature, rules });
     state.dirty.delete(entry.target.table);
+    // Each merge kept by its last row's node for a later piece holding the same rows.
+    const memo = memoryOn ? keys.get(entry.target) : undefined;
+    const key = memo ? memoryKeyOf(entry.target, entry.scale) : null;
+    if (memo && key !== null && memo.rows) {
+      const nodes = memo.rows;
+      for (const group of entry.target.groups) {
+        const px = entry.rows.get(group.end);
+        groupMemory.set(nodes[group.end]!, {
+          key,
+          prev: nodes[group.start - 1] ?? null,
+          rows: nodes.slice(group.start, group.end + 1),
+          next: nodes[group.end + 1] ?? null,
+          px: px === undefined ? null : (px + (corrections[index]?.get(group.end) ?? 0)) / entry.scale,
+        });
+      }
+    }
     state.observer?.observe(entry.target.table, { subtree: true, childList: true, characterData: true, attributes: true });
     s.measured += 1;
     if (rules.length) s.applied += rules.length;

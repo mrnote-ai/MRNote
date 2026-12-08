@@ -1187,24 +1187,57 @@
   width: auto;
 }
 
+ 
 .pictureAdjustGroup.pictureAdjustGroup
+  .pictureVerticalMenu.pictureVerticalMenu,
+/* (Video Format > Adjust wears the same menus: "Poster Frame" was cut too.) */
+.mediaVideoOrderAdjust.mediaVideoOrderAdjust
   .pictureVerticalMenu.pictureVerticalMenu,
 .pictureAdjustGroup.pictureAdjustGroup
   .pictureVerticalSplit.pictureVerticalSplit {
   box-sizing: border-box;
-  flex-basis: 58px !important;
-  max-width: 58px !important;
+  flex: 0 0 auto !important;
+  max-width: none !important;
   min-width: 58px !important;
-  width: 58px !important;
+  width: min-content !important;
 }
 
 .pictureAdjustGroup.pictureAdjustGroup
   .pictureVerticalMenu.pictureVerticalMenu
+  :global([class*="commandLabel"]),
+.mediaVideoOrderAdjust.mediaVideoOrderAdjust
+  .pictureVerticalMenu.pictureVerticalMenu
+  :global([class*="commandLabel"]),
+.pictureAdjustGroup.pictureAdjustGroup
+  .pictureVerticalSplit.pictureVerticalSplit
+  :global([class*="commandLabel"]) {
+  display: block !important;
+  line-height: 11px !important;
+  margin-inline: auto !important;
+  max-width: none !important;
+  /* (As wide as its longest word: the face takes its width from it.) */
+  min-width: min-content !important;
+  overflow: visible !important;
+  overflow-wrap: normal !important;
+  text-align: center !important;
+  text-overflow: clip !important;
+  white-space: normal !important;
+  width: min-content !important;
+  /* (更正, 艺术效果: a Chinese label is one word, never one character a line.) */
+  word-break: keep-all !important;
+  -webkit-line-clamp: unset !important;
+}
+
+.mediaVideoOrderAdjust.mediaVideoOrderAdjust
+  .pictureVerticalMenu.pictureVerticalMenu
+  > :global(span:first-child),
+.pictureAdjustGroup.pictureAdjustGroup
+  .pictureVerticalMenu.pictureVerticalMenu
   > :global(span:first-child) {
   box-sizing: border-box;
-  max-width: 100% !important;
-  min-width: 0 !important;
-  width: 100% !important;
+  max-width: none !important;
+  min-width: min-content !important;
+  width: auto !important;
 }
 
 .pictureAdjustGroup.pictureAdjustGroup
@@ -1220,9 +1253,9 @@
   .pictureVerticalSplit.pictureVerticalSplit
   > :global(div:first-child) {
   box-sizing: border-box;
-  max-width: 100% !important;
-  min-width: 0 !important;
-  width: 100% !important;
+  max-width: none !important;
+  min-width: min-content !important;
+  width: auto !important;
 }
 
 .pictureAdjustGroup.pictureAdjustGroup
@@ -1238,9 +1271,9 @@
   .pictureVerticalSplit.pictureVerticalSplit
   > :global(div:first-child)
   > :global(button) {
-  max-width: 100% !important;
-  min-width: 0 !important;
-  width: 100% !important;
+  max-width: none !important;
+  min-width: min-content !important;
+  width: auto !important;
 }
 
 .pictureAdjustGroup.pictureAdjustGroup
@@ -1400,12 +1433,13 @@
 
 /* 8 + 388 (gallery) + 2 + 63 (Border split) + 2 + 110 (the Effects /
    Format Picture stack) + 8. */
+ 
 .pictureStylesGroup.pictureStylesGroup {
-  flex-basis: 582px !important;
-  max-width: 582px;
+  flex-basis: auto !important;
+  max-width: none;
   min-width: 582px;
   padding-inline: 8px;
-  width: 582px !important;
+  width: max-content !important;
 }
 
 .pictureStylesGroup.pictureStylesGroup > :first-child {
@@ -1518,23 +1552,24 @@
 }
 
  
+ 
 .pictureArrangeGroup.pictureArrangeGroup {
-  flex-basis: 184px !important;
+  flex-basis: 194px !important;
   gap: 1px;
-  max-width: 184px;
-  min-width: 184px;
+  max-width: 194px;
+  min-width: 194px;
   padding-inline: 6px;
-  width: 184px !important;
+  width: 194px !important;
 }
 
 .pictureArrangeRow.pictureArrangeRow {
   display: grid;
   gap: 2px;
-  grid-template-columns: minmax(0, 120px) 48px;
+  grid-template-columns: minmax(0, 130px) 48px;
   height: 21px !important;
   max-height: 21px !important;
   min-height: 21px !important;
-  width: 170px;
+  width: 180px;
 }
 
 .pictureArrangeRow.pictureArrangeRow > :global([data-testid$="-split"]) {
@@ -1543,7 +1578,7 @@
   height: 21px !important;
   max-height: 21px !important;
   min-height: 21px !important;
-  width: 120px;
+  width: 130px;
 }
 
 .pictureArrangeRow.pictureArrangeRow
@@ -1650,10 +1685,10 @@
   box-sizing: border-box;
   justify-content: flex-start;
   justify-self: stretch;
-  max-width: 120px !important;
-  min-width: 120px !important;
+  max-width: 130px !important;
+  min-width: 130px !important;
   padding-inline: 4px;
-  width: 120px !important;
+  width: 130px !important;
 }
 
 .pictureArrangeRow.pictureArrangeRow
@@ -2685,13 +2720,16 @@
 
  
 .animationGallery :global([data-office-gallery-viewport] > button > span:last-child) {
+  display: block !important;
   flex-shrink: 0;
   font-size: 11px !important;
   line-height: 12px !important;
+  max-width: 100% !important;
   min-height: 0 !important;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow: hidden !important;
+  overflow-wrap: normal !important;
+  text-overflow: ellipsis !important;
+  white-space: nowrap !important;
 }
 
 .secondaryGallery .secondaryGalleryCard.secondaryGalleryCard {
@@ -3420,11 +3458,11 @@
    in the order PowerPoint keeps them -- Bring Forward / Send Backward down the
    first column, Align / Group / Rotate down the second. */
 .tableArrangeGroup {
-  flex-basis: 184px !important;
-  max-width: 184px;
-  min-width: 184px;
+  flex-basis: 194px !important;
+  max-width: 194px;
+  min-width: 194px;
   padding-inline: 6px;
-  width: 184px !important;
+  width: 194px !important;
 }
 
 .tableArrangeGroup .pictureArrangeRow.pictureArrangeRow {

@@ -70,6 +70,15 @@ export const OFFICE_LEGEND_LINE_KEY_PX = 19.2 * PT;
  */
 export const WORKBOOK_LINED_SIDE_LEGEND_PLOT_TO_NAME_PT = 36.5;
 
+/**
+ * Windows Excel stands a worksheet chart's right legend 3.4 pt further in from
+ * the chart's edge than the deck rule's 10.1 pt leaves its names: their right
+ * ends 11.35 pt short of the frame at 10, 14 and 20 pt, Calibri or Palatino,
+ * keys of lines or filled (lookwin lw196/p196, 18 charts: ours 7.9-8.1 pt,
+ * Excel 11.1-11.5). The plot keeps its place; only the legend moves in.
+ */
+export const WORKBOOK_RIGHT_LEGEND_EDGE_INSET_PT = 3.4;
+
 /** From a key to its name (px): half a filled key less 0.37 pt; 2.03 pt after a line's. */
 export function officeLegendKeyToNamePx(keyPx: number, lined: boolean): number {
   return lined ? 2.03 * PT : keyPx / 2 - 0.37 * PT;

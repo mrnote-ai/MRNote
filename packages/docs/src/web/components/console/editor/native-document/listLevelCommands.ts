@@ -372,6 +372,12 @@ export const DocumentListLevels = Extension.create({
           const target = newLevelTarget(state.selection, itemType);
           const indents =
             levelIndentsOfSink(state.selection, itemType) ?? levelIndentsOfOwnSubItems(state.selection, itemType);
+          if (!sinkListItemCommand(itemType)(state, undefined)) {
+            // No item above to go under: a body list going on with its
+            // numbering (Word's next level of the same w:numId, C5).
+            if (!dispatch) return increaseContinuedTopLevel(state.tr, state.selection, itemType);
+            return increaseContinuedTopLevel(tr, state.selection, itemType);
+          }
           if (!sinkListItemCommand(itemType)(state, dispatch)) return false;
           if (!dispatch) return true;
           const created = target ? tr.doc.nodeAt(target.pos) : null;
@@ -604,16 +610,180 @@ function heldListLevels(range: NodeRange): { pos: number; level: number }[] {
     if (level == null && node.type.name === "orderedList") {
       level = definedListLevelAt($base.doc.resolve(pos + 1), $base.doc.resolve(pos + 1).depth)?.level ?? null;
     }
+    if (level == null && !heldLevelsByNestingOff()) level = nestedListLevel($base.doc.resolve(pos));
     if (level != null) held.push({ pos, level });
     return true;
   });
   return held;
 }
 
+/** `globalThis.__docsHeldLevelsByNestingOff = true`: a sub-list whose items
+ * name no Word level is lifted with its item, as before (A/B). */
+function heldLevelsByNestingOff(): boolean {
+  return (globalThis as { __docsHeldLevelsByNestingOff?: boolean }).__docsHeldLevelsByNestingOff === true;
+}
+
+/**
+ * The Word level of the list starting at `$pos` read from its nesting, when
+ * neither it nor its items name one (a Google Docs bullet list: its
+ * paragraphs carry no numbering fact, corpus R566-D12 E14): the nearest
+ * enclosing list that states or knows its level, plus the lists between;
+ * else the number of lists it stands in (the body's list is level 0). Word
+ * keeps such a sub-list's w:ilvl when its item goes up a level (office-truth
+ * rr64-d12outdent: Decrease Indent on a level-2 bullet moved it to level 1,
+ * its four level-3 sub-items stayed at level 3). PURE.
+ */
+function nestedListLevel($pos: ResolvedPos): number | null {
+  let steps = 0;
+  for (let depth = $pos.depth; depth > 0; depth -= 1) {
+    const node = $pos.node(depth);
+    if (!LIST_NODE_NAMES.has(node.type.name)) continue;
+    if (node.type.name === "taskList") return null;
+    steps += 1;
+    const known = explicitOrderedListLevel(node) ?? wordLevelOfList(node);
+    if (known != null) return known + steps <= 8 ? known + steps : null;
+  }
+  return steps > 0 && steps <= 8 ? steps : null;
+}
+
+/** `globalThis.__docsStatedTopLevelListLevelsOff = true`: Increase /
+ * Decrease Indent on a body list stating a Word level act as before (the
+ * items lifted out of the list; the first item not demoted) (A/B). */
+function statedTopLevelListLevelsOff(): boolean {
+  return (globalThis as { __docsStatedTopLevelListLevelsOff?: boolean }).__docsStatedTopLevelListLevelsOff === true;
+}
+
+/** The Word level of a body list (one in the document itself or its page
+ * block, not in an item, a cell or a box) whose items Decrease / Increase
+ * Indent move within its numbering, or null. PURE. */
+function statedTopLevel(range: NodeRange): number | null {
+  const list = range.parent;
+  const bodyDepth = range.$from.node(1)?.type.name === "pageBlock" ? 2 : 1;
+  if (statedTopLevelListLevelsOff() || range.depth !== bodyDepth || !LIST_NODE_NAMES.has(list.type.name) || list.type.name === "taskList")
+    return null;
+  return wordLevelOfList(list);
+}
+
+/** A level's indents from the list's own definition (an imported item
+ * states the indents its w:lvl resolved to). PURE. */
+function definitionLevelIndents(definition: ListDefinition | null | undefined, level: number): ItemIndents | null {
+  const at = definition?.levels[level];
+  return at ? { left: at.indentPt, firstLine: at.alignAtPt - at.indentPt } : null;
+}
+
+/** The selected items of `list` that still state the `from` level's indents
+ * take the `to` level's (attributes only: no position moves). */
+function retargetItemIndents(tr: Transaction, range: NodeRange, from: ItemIndents | null, to: ItemIndents | null): void {
+  if (!from || !to || sameIndents(from, to)) return;
+  const list = range.parent;
+  let itemPos = range.start;
+  for (let index = range.startIndex; index < range.endIndex; index += 1) {
+    const node = list.child(index);
+    const paragraph = node.firstChild;
+    if (paragraph?.isTextblock && sameIndents(itemIndents(node), from)) {
+      tr.setNodeMarkup(itemPos + 1, undefined, { ...paragraph.attrs, indentLeftPt: to.left, firstLineIndentPt: to.firstLine });
+    }
+    itemPos += node.nodeSize;
+  }
+}
+
+/**
+ * Decrease Indent on items of a body list that states a Word level below
+ * the first (an imported list that starts at w:ilvl 1, or goes on with a list
+ * another list interrupted, reading 555). Word changes their w:ilvl to one
+ * level up in the same w:numId: "2.7" becomes "3", the items after it its
+ * "3.1", "3.2" (office-truth rr50-listcont C1, C3, C6; rr50-listoutdent).
+ * ProseMirror's lift took them out of the list: plain paragraphs, the
+ * numbering gone. The selected items split off into a list of their own one
+ * level up that goes on with the numbering (`listContinue`); the items after
+ * them keep their level and go into the last of them, as the import reads
+ * that file back. False (nothing done) for any other list. PURE but for `tr`.
+ */
+function decreaseStatedTopLevel(tr: Transaction, range: NodeRange): boolean {
+  const level = statedTopLevel(range);
+  if (level == null || level < 1) return false;
+  const list = range.parent;
+  const ordered = list.type.name === "orderedList";
+  const defined = ordered ? definedListLevelAt(range.$from, range.depth) : null;
+  retargetItemIndents(tr, range, definitionLevelIndents(defined?.definition, level), definitionLevelIndents(defined?.definition, level - 1));
+  const listPos = range.$from.before(range.depth);
+  const goesOn = ordered ? { listContinue: true } : {};
+  if (range.endIndex < list.childCount) {
+    tr.split(range.end, 1, [{ type: list.type, attrs: { ...list.attrs, ...goesOn, block_id: null, listLevel: level } }]);
+    const after = tr.doc.nodeAt(range.end + 1);
+    const $last = tr.doc.resolve(range.end - 1);
+    if (after && $last.parent.type === list.child(range.endIndex - 1).type &&
+        $last.parent.canReplaceWith($last.index(), $last.index(), after.type)) {
+      tr.delete(range.end + 1, range.end + 1 + after.nodeSize);
+      tr.insert(range.end - 1, after);
+    }
+  }
+  if (range.startIndex > 0) {
+    tr.split(range.start, 1, [{ type: list.type, attrs: { ...list.attrs, ...goesOn, block_id: null, listLevel: level - 1 } }]);
+    return true;
+  }
+  tr.setNodeMarkup(listPos, undefined, { ...list.attrs, listLevel: level - 1 });
+  return true;
+}
+
+/**
+ * Increase Indent on the first items of a body list that goes on with an
+ * earlier list's numbering (`listContinue`) and states its Word level: there
+ * is no item above to go under, and Word changes their w:ilvl to the next
+ * level of the same w:numId -- "3" back to "2.7", the items it held ("3.1",
+ * "3.2") its siblings again, "2.8", "2.9" (office-truth rr50-listcont C5).
+ * The first item of a list that starts its own numbering is not one: Word
+ * moves that whole list (listWholeIndent). False (nothing done) otherwise.
+ * PURE but for `tr`.
+ */
+function increaseContinuedTopLevel(tr: Transaction, selection: Selection, itemType: NodeType): boolean {
+  const { $from, $to } = selection;
+  const range = $from.blockRange($to, (node) => node.childCount > 0 && node.firstChild?.type === itemType);
+  if (!range || range.startIndex !== 0) return false;
+  const level = statedTopLevel(range);
+  const list = range.parent;
+  if (level == null || level >= MAX_DOCUMENT_LIST_LEVELS - 1 || list.attrs.listContinue !== true) return false;
+  const ordered = list.type.name === "orderedList";
+  const defined = ordered ? definedListLevelAt(range.$from, range.depth) : null;
+  retargetItemIndents(tr, range, definitionLevelIndents(defined?.definition, level), definitionLevelIndents(defined?.definition, level + 1));
+  const listPos = range.$from.before(range.depth);
+  if (range.endIndex < list.childCount) {
+    tr.split(range.end, 1, [{ type: list.type, attrs: { ...list.attrs, block_id: null, listLevel: level } }]);
+  }
+  tr.setNodeMarkup(listPos, undefined, { ...list.attrs, listLevel: level + 1 });
+  // The sub-items at the new level each moved item held: its siblings now,
+  // their w:ilvl unchanged (from the last, so earlier positions hold).
+  const moved = tr.doc.nodeAt(listPos);
+  if (!moved) return true;
+  const items: { pos: number; node: PmNode }[] = [];
+  moved.forEach((node, offset, index) => {
+    if (index < range.endIndex - range.startIndex) items.push({ pos: listPos + 1 + offset, node });
+  });
+  for (const { pos, node } of items.reverse()) {
+    const inner = node.lastChild;
+    if (node.childCount < 2 || !inner || inner.type !== list.type || wordLevelOfList(inner) !== level + 1) continue;
+    const innerPos = pos + node.nodeSize - 1 - inner.nodeSize;
+    const $start = tr.doc.resolve(innerPos + 1);
+    const $end = tr.doc.resolve(innerPos + inner.nodeSize - 1);
+    const children = new NodeRange($start, $end, $start.depth);
+    const target = liftTarget(children);
+    if (target != null) tr.lift(children, target);
+  }
+  return true;
+}
+
 export function liftListItemKeepingLists(itemType: NodeType) {
   return (state: EditorState, dispatch?: (tr: Transaction) => void): boolean => {
     const { $from, $to } = state.selection;
     const range = $from.blockRange($to, (node) => node.childCount > 0 && node.firstChild!.type === itemType);
+    if (range && statedTopLevel(range) != null && (statedTopLevel(range) ?? 0) >= 1) {
+      if (!dispatch) return true;
+      const tr = state.tr;
+      if (decreaseStatedTopLevel(tr, range)) {
+        dispatch(tr.scrollIntoView());
+        return true;
+      }
+    }
     if (!range || !dispatch || $from.node(range.depth - 1).type !== itemType) {
       return liftListItemCommand(itemType)(state, dispatch);
     }
@@ -634,15 +804,18 @@ export function liftListItemKeepingLists(itemType: NodeType) {
     const target = liftTarget(lifted);
     if (target == null) return false;
     tr.lift(lifted, target);
-    const $after = tr.doc.resolve(tr.mapping.map(end, -1) - 1);
-    if (canJoin(tr.doc, $after.pos) && $after.nodeBefore && $after.nodeAfter &&
-        sameListAttrs($after.nodeBefore, $after.nodeAfter)) {
-      tr.join($after.pos);
-    }
+    // The held levels are stated before the join below: a sub-list that keeps
+    // its deeper level is not the list of the items after the lifted one
+    // (corpus R566-D12 E14), which joined it and took its level.
     for (const { pos, level } of held) {
       const at = tr.mapping.mapResult(pos, 1);
       const node = at.deleted ? null : tr.doc.nodeAt(at.pos);
       if (node && LIST_NODE_NAMES.has(node.type.name)) tr.setNodeMarkup(at.pos, undefined, { ...node.attrs, listLevel: level });
+    }
+    const $after = tr.doc.resolve(tr.mapping.map(end, -1) - 1);
+    if (canJoin(tr.doc, $after.pos) && $after.nodeBefore && $after.nodeAfter &&
+        sameListAttrs($after.nodeBefore, $after.nodeAfter)) {
+      tr.join($after.pos);
     }
     dispatch(tr.scrollIntoView());
     return true;

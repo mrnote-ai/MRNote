@@ -12,7 +12,7 @@ import { officePrimaryFontFamily } from "../../../office-ribbon/officeTypography
 import { isWordLineMultiple, pxToPtRounded } from "../../../../lib/office-units";
 import { cssAbsoluteLengthPt } from "../../../../lib/css-absolute-length";
 import { lineBreakOpportunities } from "../../../../lib/text-engine/line-break";
-import { BULK_FILL_CHUNK_META, mappedThroughBulkFill, rebuildsAfterFill } from "../native-document/bulkFillTransaction";
+import { BULK_FILL_CHUNK_META, bulkFillRebuildAsked, mappedThroughBulkFill, rebuildsAfterFill } from "../native-document/bulkFillTransaction";
 import { Extension, type CommandProps } from "@tiptap/core";
 import { normalizeWordHorizontalRule } from "../../../../lib/document-word-horizontal-rule";
 import type { Node as PmNode } from "@tiptap/pm/model";
@@ -309,6 +309,29 @@ const TEXT_ALIGN_VALUES = new Set<DocumentTextAlign>([
   "justify",
   "distribute",
 ]);
+/**
+ * Where Word's Insert > Drop Cap is offered (Microsoft Support, "Insert a drop
+ * cap"): a body paragraph with text -- its first character a visible one --
+ * not in a table cell or a text box. Elsewhere Word greys the command out;
+ * the save could not write such a cap and left it out of the file by name
+ * (corpus R408-D13 WALK1: a drop cap on a cell paragraph declined the table,
+ * on an empty paragraph of a range "a drop cap needs a visible first
+ * character"). Turning a cap off reaches every paragraph.
+ */
+export function paragraphTakesDropCap(doc: PmNode, pos: number): boolean {
+  const node = doc.nodeAt(pos);
+  if (!node || node.type.name !== "paragraph") return false;
+  const $pos = doc.resolve(pos);
+  for (let depth = $pos.depth; depth > 0; depth -= 1) {
+    const name = $pos.node(depth).type.name;
+    if (name === "tableCell" || name === "tableHeader" || name === "textBox") return false;
+  }
+  const first = node.firstChild;
+  if (!first || !first.isText) return false;
+  const character = Array.from(first.text ?? "")[0];
+  return character !== undefined && /\S/u.test(character);
+}
+
 // Single objects that Home's alignment places as a whole: Word holds each in
 // a paragraph of its own and aligns it by that paragraph.
 const FLOW_OBJECT_TYPES = new Set<string>(["mathBlock", "chart", "documentMedia"]);
@@ -1313,6 +1336,13 @@ function documentOverflowPunctuationDecorations(
   return result;
 }
 
+/** The plugin's whole drawing: what a long table's rows drew before was drawn
+ * under other attributes or list typography, perhaps, and is drawn again. */
+function wholeDocumentFormatting(state: EditorState): DecorationSet {
+  formattingRowEpoch += 1;
+  return documentFormattingDecorations(state);
+}
+
 export function documentFormattingDecorations(state: EditorState): DecorationSet {
   const continuationTypography = listContinuationTypography(state.doc);
   return nativeListIndentDecorations(state, continuationTypography).add(state.doc, [
@@ -1332,9 +1362,81 @@ function topLevelBlockFormattingDecorations(
   node: PmNode,
   pos: number,
 ): Decoration[] {
+  if (node.type.name === "table" && node.childCount > LONG_TABLE_ROWS && formattingRowMemoOn()) {
+    return longTableFormattingDecorations(state, continuationTypography, node, pos);
+  }
+  return rangeFormattingDecorations(state, continuationTypography, node, pos);
+}
+
+/** More rows than a page holds: a table this long is drawn row by row, each
+ * row's decorations kept by the row node (formattingRowMemoOn). */
+const LONG_TABLE_ROWS = 64;
+
+/** Bumped by every whole drawing of the plugin (the document's attributes or
+ * its list typography changed, a fill): a row drawn before it is drawn again. */
+let formattingRowEpoch = 0;
+
+/** A row's decorations as drawn, at the position the row stood at then. */
+const formattingRowMemo = new WeakMap<PmNode, { key: string; at: number; drawn: readonly Decoration[] }>();
+/** prosemirror-view's own `Decoration.copy`: the same decoration (its type, so
+ * the view finds it equal) at other positions, whatever its kind. */
+type CopyableDecoration = Decoration & { copy(from: number, to: number): Decoration };
+
+
+
+
+
+
+
+function formattingRowMemoOn(): boolean {
+  return typeof window === "undefined" ||
+    (window as Window & { __docsFormattingRowMemoOff?: boolean }).__docsFormattingRowMemoOff !== true;
+}
+
+/** The flow a top-level table gives the paragraphs of its cells (nativeListIndentDecorationList). */
+function topLevelTableCellFlow(table: PmNode): boolean {
+  const source = table.attrs.source as { adapter?: unknown; cellParagraphFlow?: unknown } | null | undefined;
+  return source?.adapter === undefined ? false : source.adapter === "docx" && source.cellParagraphFlow === 1;
+}
+
+function longTableFormattingDecorations(
+  state: EditorState,
+  continuationTypography: ReadonlyMap<PmNode, PmNode["attrs"]>,
+  table: PmNode,
+  pos: number,
+): Decoration[] {
+  const cellFlow = topLevelTableCellFlow(table);
+  const key = `${formattingRowEpoch}|${cellFlow ? 1 : 0}`;
+  const out: Decoration[] = [];
+  table.forEach((row, offset) => {
+    const rowPos = pos + 1 + offset;
+    const kept = formattingRowMemo.get(row);
+    if (!kept || kept.key !== key) {
+      const drawn = rangeFormattingDecorations(state, continuationTypography, row, rowPos, cellFlow);
+      formattingRowMemo.set(row, { key, at: rowPos, drawn });
+      out.push(...drawn);
+      return;
+    }
+    const shift = rowPos - kept.at;
+    for (const decoration of kept.drawn) {
+      out.push(shift === 0 ? decoration : (decoration as CopyableDecoration).copy(decoration.from + shift, decoration.to + shift));
+    }
+  });
+  return out;
+}
+
+/** The formatting decorations of `node` at `pos`, a top-level block or a row
+ * of a long table (`cellFlow`: the flow its table gives its cells). */
+function rangeFormattingDecorations(
+  state: EditorState,
+  continuationTypography: ReadonlyMap<PmNode, PmNode["attrs"]>,
+  node: PmNode,
+  pos: number,
+  cellFlow?: boolean,
+): Decoration[] {
   const end = pos + node.nodeSize;
   return [
-    ...nativeListIndentDecorationList(state, continuationTypography, { node, pos }),
+    ...nativeListIndentDecorationList(state, continuationTypography, { node, pos, cellFlow }),
     ...documentOverflowPunctuationDecorations(state.doc, continuationTypography, pos, end),
     ...documentHeadingStyleSizeDecorations(state.doc, pos, end),
     ...listParagraphSpacingDecorations(state.doc, pos, end),
@@ -1441,11 +1543,11 @@ function applyDocumentFormattingDecorations(
   state: EditorState,
 ): DecorationSet {
   if (!sameFormattingDocAttrs(tr.before, tr.doc) || !tr.steps.every(knownFormattingStep)) {
-    return documentFormattingDecorations(state);
+    return wholeDocumentFormatting(state);
   }
   const continuationTypography = listContinuationTypography(tr.doc);
   if (!sameContinuationTypography(listContinuationTypography(tr.before), continuationTypography)) {
-    return documentFormattingDecorations(state);
+    return wholeDocumentFormatting(state);
   }
   let next = previous.map(decorationMapping(tr), tr.doc);
   const blocks = touchedTopLevelBlocks(tr);
@@ -1624,7 +1726,7 @@ function nativeListIndentDecorations(
 function nativeListIndentDecorationList(
   state: EditorState,
   continuationTypography: ReadonlyMap<PmNode, PmNode["attrs"]>,
-  root: { node: PmNode; pos: number } | null,
+  root: { node: PmNode; pos: number; cellFlow?: boolean } | null,
 ): Decoration[] {
   const doc = state.doc;
   const resolveTypography = createEffectiveKerningThresholdResolver(state);
@@ -1863,7 +1965,7 @@ function nativeListIndentDecorationList(
       ),
     );
   };
-  if (root) visit(root.node, root.pos, 0, true, false);
+  if (root) visit(root.node, root.pos, 0, true, root.cellFlow ?? false);
   else visit(doc, 0, 0, true, false);
   return result;
 }
@@ -1882,14 +1984,16 @@ const DocumentFormatting = Extension.create<DocumentFormattingOptions>({
       new Plugin<DecorationSet>({
         key: nativeListIndentKey,
         state: {
-          init: (_, state) => documentFormattingDecorations(state),
+          init: (_, state) => wholeDocumentFormatting(state),
           apply: (tr, previous, _old, state) =>
-            !tr.docChanged
+            bulkFillRebuildAsked(tr, "documentFormatting")
+              ? (rebuildsAfterFill(previous) ? wholeDocumentFormatting(state) : previous)
+              : !tr.docChanged
               ? previous
               : tr.getMeta(BULK_FILL_CHUNK_META) === true
                 ? mappedThroughBulkFill(previous.map(decorationMapping(tr), tr.doc))
                 : rebuildsAfterFill(previous)
-                  ? documentFormattingDecorations(state)
+                  ? wholeDocumentFormatting(state)
                   : applyDocumentFormattingDecorations(tr, previous, state),
         },
         props: { decorations: (state) => nativeListIndentKey.getState(state) },
@@ -2785,6 +2889,7 @@ const DocumentFormatting = Extension.create<DocumentFormattingOptions>({
           nodeType?: string,
         ) => Record<string, unknown>,
         includeFlowObjects = false,
+        accepts?: (doc: PmNode, pos: number) => boolean,
       ) =>
       ({ editor, state, dispatch }: CommandProps) => {
         if (!editor.isEditable) return false;
@@ -2818,6 +2923,11 @@ const DocumentFormatting = Extension.create<DocumentFormattingOptions>({
           }
         }
         addSplitParagraphFragments(state.doc, positions);
+        if (accepts) {
+          for (const pos of [...positions.keys()]) {
+            if (!accepts(state.doc, pos)) positions.delete(pos);
+          }
+        }
 
         if (positions.size === 0) {
           return false;
@@ -3050,14 +3160,18 @@ const DocumentFormatting = Extension.create<DocumentFormattingOptions>({
           shadingColor: normalizeShadingColor(color),
         })),
       setDropCap: (value) =>
-        updateSelectedTextBlocks((attrs) => ({
-          ...attrs,
-          dropCap: normalizeDropCap(value),
-          // Turning the cap off forgets its options, as Word's None does.
-          ...(normalizeDropCap(value)
-            ? {}
-            : { dropCapLines: null, dropCapPosition: null, dropCapDistancePt: null }),
-        })),
+        updateSelectedTextBlocks(
+          (attrs) => ({
+            ...attrs,
+            dropCap: normalizeDropCap(value),
+            // Turning the cap off forgets its options, as Word's None does.
+            ...(normalizeDropCap(value)
+              ? {}
+              : { dropCapLines: null, dropCapPosition: null, dropCapDistancePt: null }),
+          }),
+          false,
+          normalizeDropCap(value) ? paragraphTakesDropCap : undefined,
+        ),
       setDropCapOptions: (options) =>
         updateSelectedTextBlocks((attrs, type) => {
           // Word draws a drop cap only on a body paragraph (a heading's
@@ -3084,7 +3198,7 @@ const DocumentFormatting = Extension.create<DocumentFormattingOptions>({
                 ? normalizeDropCapDistancePt(attrs.dropCapDistancePt)
                 : normalizeDropCapDistancePt(options.distancePt),
           };
-        }),
+        }, false, options.position === null ? undefined : paragraphTakesDropCap),
       setTabStops: (value) =>
         updateSelectedTextBlocks((attrs) => ({
           ...attrs,

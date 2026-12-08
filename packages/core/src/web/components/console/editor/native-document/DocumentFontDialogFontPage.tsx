@@ -324,7 +324,9 @@ export default function DocumentFontDialogFontPage({
       fontFamily: family ? [family, cjk].filter(Boolean).join(", ") : undefined,
       fontWeight: marks ? (marks.bold ? 700 : 400) : undefined,
       fontStyle: marks ? (marks.italic ? "italic" : "normal") : undefined,
-      fontSize: Number.isFinite(size) && size > 0 ? `${Math.min(size, 72)}pt` : undefined,
+      // The size as set, up to Word's 1638 pt: the box keeps its height and
+      // shows the middle of a larger sample, as Word's preview does.
+      fontSize: Number.isFinite(size) && size > 0 ? `${size}pt` : undefined,
       color: draft.color === MIXED ? undefined : (draft.color ?? automaticColor),
       textDecorationLine: underline ? "underline" : "none",
       textDecorationStyle: underline

@@ -285,6 +285,7 @@ export function CodeRibbonStrip({
   const strip = (
     <OfficeRibbonSurfaceStrip
       surface={activeTab === "home" || false ? "home" : "insert"}
+      foldGroups
       density="office"
       bandHeight={100}
       {...stripProps}

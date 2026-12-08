@@ -44,6 +44,9 @@ export interface TextBoxEditLike extends PdfTextBoxTypographyFields {
   sourceText?: import("./source-text-box").PdfSourceTextBoxBinding;
   id?: string;
   page?: number;
+  /** A box on a page inserted in MR Office: that page's id, `page` then the
+   * page before it (lib/pdf/inserted-page-identity). */
+  insertedPageId?: string;
   x?: number;
   y?: number;
   width?: number;
@@ -247,6 +250,7 @@ export function flattenTextBoxesFromEdits(
     out.push({
       // The editor stores a 0-based page index; flatten is 1-based.
       page: pageNumber,
+      ...(typeof edit.insertedPageId === "string" && edit.insertedPageId ? { insertedPageId: edit.insertedPageId } : {}),
       x: x * 100,
       y: y * 100,
       width: width * 100,

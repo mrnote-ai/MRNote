@@ -238,6 +238,18 @@ export function officePrintedGothicDescentDots(fonts: readonly OfficeRowFont[]):
   return descent;
 }
 
+/** The room above a centred wrapped line's printer pitch in its row, px:
+ * half what the pitch, in whole printer dots, leaves of the row's dots, the
+ * odd dot below (lookwin lw215: x32's Microsoft Sans Serif 8.25 header line
+ * 18 dots down a 124-dot row under its 87-dot pitch, not 18.5; R361-X03 at
+ * 72 %, its 66.96-dot pitch taken as 67). `dotPx`: a printer dot on the page,
+ * px. The API's _office_wrapped_middle_gap_pt. */
+export function officeWrappedMiddleGapPx(heightPx: number, pitchPx: number, dotPx: number | undefined): number {
+  if (dotPx === undefined || !(dotPx > 0)) return (heightPx - pitchPx) / 2;
+  const gap = heightPx / dotPx - Math.floor(pitchPx / dotPx + 0.5);
+  return Math.floor(gap / 2 + 1e-6) * dotPx;
+}
+
 /** One line's printer box, 600-dpi dots at 100 %: its ascent with leading and
  * its descent; a centred line stands it in the middle of its row. */
 export function officePrintedBoxDots(fonts: readonly OfficeRowFont[]): { top: number; descent: number } | undefined {

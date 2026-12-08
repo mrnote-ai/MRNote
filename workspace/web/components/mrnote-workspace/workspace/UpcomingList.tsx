@@ -129,6 +129,7 @@ export function UpcomingList({
   notebookId,
   offerOpenCalendar = true,
   onCount,
+  visitor,
 }: {
   readonly limit: number;
   readonly days: number;
@@ -139,12 +140,15 @@ export function UpcomingList({
   readonly offerOpenCalendar?: boolean;
   /** How many events and tasks there are (null: not known yet): the home shows its card only with some. */
   readonly onCount?: (count: number | null) => void;
+  /** A visitor's list (signed out, GuestRegisterGate): nothing is read -- it is a new account's, empty -- and its
+   * meeting-notes row is the host's (it asks for an account); "Open calendar" is onOpenCalendar as ever. */
+  readonly visitor?: { readonly onNewMeetingNotes: () => void };
 }) {
   const t = useTranslations("console-notebooks");
   const tc = useTranslations("console");
   const locale = useLocale();
   const shown = Math.min(limit, UPCOMING_MAX_ROWS);
-  const [events, setEvents] = useState<CachedEvent[] | null>(() => cachedEvents(days));
+  const [events, setEvents] = useState<CachedEvent[] | null>(() => (visitor ? [] : cachedEvents(days)));
   // a save in the calendar (new, changed, deleted) says so: read the list again
   const [reload, setReload] = useState(0);
   useEffect(() => {
@@ -152,7 +156,9 @@ export function UpcomingList({
     window.addEventListener(FIRST_CLASS_CALENDAR_REFRESH_EVENT, onChanged);
     return () => window.removeEventListener(FIRST_CLASS_CALENDAR_REFRESH_EVENT, onChanged);
   }, []);
+  const reads = !visitor;
   useEffect(() => {
+    if (!reads) return undefined;
     let live = true;
     const start = new Date();
     const end = new Date(start.getTime() + days * 86_400_000);
@@ -175,8 +181,8 @@ export function UpcomingList({
     return () => {
       live = false;
     };
-  }, [days, reload]);
-  const tasks = useUpcomingTasks(days, reload);
+  }, [days, reload, reads]);
+  const tasks = useUpcomingTasks(days, reload, reads);
   const count = events === null ? null : events.length + tasks.length;
   useEffect(() => onCount?.(count), [count, onCount]);
   const notes = useMeetingNotes(notebookId, events, shown);
@@ -194,7 +200,7 @@ export function UpcomingList({
             onClick={onOpenCalendar}
           />
         ) : null}
-        {notebookId ? <NewMeetingNotesRow notebookId={notebookId} /> : null}
+        {notebookId ? <NewMeetingNotesRow notebookId={notebookId} onPress={visitor?.onNewMeetingNotes} /> : null}
       </div>
     );
   }
@@ -305,10 +311,10 @@ function taskMoment(task: UpcomingTask): number {
 }
 
 /** My tasks of every workspace due from today through the list's days (the same query as My tasks; item 20). */
-function useUpcomingTasks(days: number, reload: number): UpcomingTask[] {
+function useUpcomingTasks(days: number, reload: number, reads: boolean): UpcomingTask[] {
   const [tasks, setTasks] = useState<UpcomingTask[]>([]);
   useEffect(() => {
-    if (process.env.NEXT_PUBLIC_MRNOTE_WORKSPACE !== "1") return;
+    if (process.env.NEXT_PUBLIC_MRNOTE_WORKSPACE !== "1" || !reads) return;
     let live = true;
     const from = new Date();
     const to = new Date(from.getTime() + days * 86_400_000);
@@ -318,12 +324,12 @@ function useUpcomingTasks(days: number, reload: number): UpcomingTask[] {
     return () => {
       live = false;
     };
-  }, [days, reload]);
+  }, [days, reload, reads]);
   return tasks;
 }
 
  
-function NewMeetingNotesRow({ notebookId }: { readonly notebookId: string }) {
+function NewMeetingNotesRow({ notebookId, onPress }: { readonly notebookId: string; readonly onPress?: () => void }) {
   const t = useTranslations("console-notebooks");
   
   const locale = useLocale();
@@ -335,6 +341,10 @@ function NewMeetingNotesRow({ notebookId }: { readonly notebookId: string }) {
       icon={<CalendarEventIcon glyph={MEETING_NOTES_GLYPH} />}
       label={t("mrnoteWorkspace.meeting.title.default")}
       onClick={() => {
+        if (onPress) {
+          onPress();
+          return;
+        }
         if (busy) return;
         setBusy(true);
         newMeetingNotesPage(notebookId, t("mrnoteWorkspace.meeting.title.default"), { t: (key, values) => t(key as never, values as never), locale })

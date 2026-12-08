@@ -73,6 +73,7 @@ import {
   useState,
   type CSSProperties,
   type KeyboardEvent as ReactKeyboardEvent,
+  type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
   type RefObject,
   type SyntheticEvent,
@@ -83,6 +84,7 @@ import { diff } from "@codemirror/merge";
 import { useLocale, useTranslations } from "@mrnote/core/host/next-intl.tsx";
 import { TEXTBOX_FONT_FAMILY_OPTIONS } from "../../../../lib/pdf/text-box-font-options";
 import { isPortableNativeTextBoxTypography } from "../../../../lib/pdf/native-text-box-roundtrip";
+import { PDF_NATIVE_TEXT_LINE_EDITOR_TEST_ID } from "../../../../lib/pdf/native-text-rebuild-click";
 import { pdfEngineFailureMessageKey } from "../../../../lib/pdf/pdf-native-remote";
 import { MRAI_NATIVE_GLYPHS_READ_AS_BLANKS_MESSAGE } from "../../../../lib/pdf/engine/native/vocabulary";
 import { pdfTextHasRightToLeftRun } from "../../../../lib/pdf/engine/native/reader-order";
@@ -251,10 +253,12 @@ import {
 } from "../../../../lib/pdf/native-text-rule-range";
 import { pdfNativeTextLinearTurned } from "../../../../lib/pdf/native-text-turn";
 import { officeObjectTextKey } from "@mrnote/core/web/lib/office-object-nudge.ts";
-import { pdfTextEdgeKey } from "../../../../lib/pdf/keyboard-nav";
+import { pdfTextEdgeKey, pdfTextLineEdgeOffset } from "../../../../lib/pdf/keyboard-nav";
 import { savePdfTextKeyboardInput, usePdfTextKeyboardInput } from "../../../../lib/pdf/text-keyboard-input";
 import {
+  notePdfNativeTextPress,
   readPdfNativeTextDoublePress,
+  readPdfNativeTextPressJustMade,
   subscribePdfNativeTextDoublePress,
   takePdfNativeTextDoublePress,
   type PdfNativeTextPress,
@@ -637,6 +641,11 @@ export interface PdfNativeListTextEditDialogProps {
    * Undo takes the box whole rather than leave the line as it opened, on
    * the box's first letter (lib/pdf/created-text-typing). */
   readonly pageTakesUndo?: () => boolean;
+  /** Undo or Redo pressed with the block only picked (one press, nothing of
+   * it changed): the page's own history takes the press -- its last edit
+   * taken back or brought back, as with nothing picked (WPS). True when the
+   * page took it. */
+  readonly pageTakesHistoryKey?: (direction: "undo" | "redo") => boolean;
   /** The line pressed next while an earlier editor of this line held it
    * (this editor opened anew on the revision): taken over at mount. */
   readonly inheritNextTextTarget?: () => ((accepted: boolean) => void) | null;
@@ -2170,6 +2179,7 @@ function PdfNativeListTextInlineEditor({
   onCancel,
   captureNextTextTarget,
   pageTakesUndo,
+  pageTakesHistoryKey,
   inheritNextTextTarget,
 }: Omit<PdfNativeListTextEditDialogProps, "open">): React.JSX.Element {
   const originalText = editableSourceText(sourceOriginalText);
@@ -9536,6 +9546,66 @@ function PdfNativeListTextInlineEditor({
       : null;
     enterTextEditing(offset ?? undefined);
   };
+  
+
+
+
+
+
+
+
+
+
+  const takeSecondPressOfDoubleClick = (event: ReactPointerEvent<HTMLElement>): boolean => {
+    if (event.button !== 0) return false;
+    const first = readPdfNativeTextPressJustMade(returnFocusRef.current) ??
+      (inlineEditorHost ? readPdfNativeTextPressJustMade(inlineEditorHost) : null);
+    if (!first || Math.hypot(event.clientX - first.clientX, event.clientY - first.clientY) > 4) return false;
+    if (!objectSelectedRef.current) {
+      // The editor the first press opened is not the selected block yet (its
+      // opening still being proved) when the second press meets its frame:
+      // the press is noted as the double click's second, which the block
+      // reads the moment it is selected (readPdfNativeTextDoublePress) and
+      // puts the caret in where it was made. Not noted, the line came up a
+      // block 0.2 s later, Home did nothing and the words typed went after
+      
+      // covered a block already selected).
+      if (first.count >= 2) return false;
+      event.preventDefault();
+      event.stopPropagation();
+      notePdfNativeTextPress(first.target, 2, event.clientX, event.clientY);
+      return true;
+    }
+    event.preventDefault();
+    event.stopPropagation();
+    takePdfNativeTextDoublePress(first);
+    // (A block that takes formats alone: the words are the line's under the press.)
+    if (wordsByLineRef.current && onOpenLineOfBlock) onOpenLineOfBlock({ clientX: event.clientX, clientY: event.clientY });
+    else enterTextAtPressRef.current(event.clientX, event.clientY);
+    return true;
+  };
+  
+
+
+
+
+
+
+
+
+
+  const takeDoubleClickOnFrame = (event: ReactMouseEvent<HTMLElement>) => {
+    if (event.button !== 0) return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (!objectSelectedRef.current) {
+      const box = returnFocusRef.current ?? inlineEditorHost;
+      if (box) notePdfNativeTextPress(box, 2, event.clientX, event.clientY);
+      return;
+    }
+    if (wordsByLineRef.current && onOpenLineOfBlock) onOpenLineOfBlock({ clientX: event.clientX, clientY: event.clientY });
+    else enterTextAtPressRef.current(event.clientX, event.clientY);
+  };
   const pressSelectedBlock = (event: ReactPointerEvent<HTMLElement>) => {
     pendingObjectPressRef.current = Object.freeze({
       pointerId: event.pointerId, clientX: event.clientX, clientY: event.clientY, target: event.currentTarget,
@@ -10303,7 +10373,7 @@ function PdfNativeListTextInlineEditor({
       // read-only input also takes no input method).
       readOnly={inputReadOnly || wordsFixed !== null || (objectSelected && !keyboardInputStartsEditing)}
       aria-busy={preparationPending && !initialLayout?.promoted}
-      data-testid="pdf-native-list-text-edit-input"
+      data-testid={PDF_NATIVE_TEXT_LINE_EDITOR_TEST_ID}
       // Drawn on the page's glyphs, its selection is painted by the source
       // caret, held there while a ribbon list has the focus; the shared
       // ghost would paint a second band in the box's own layout.
@@ -10486,9 +10556,16 @@ function PdfNativeListTextInlineEditor({
         if (edgeKey) {
           event.preventDefault();
           const input = event.currentTarget;
-          const offset = edgeKey === "start" ? 0 : input.value.length;
           const anchor = input.selectionDirection === "backward"
             ? input.selectionEnd : input.selectionStart;
+          // Home / End go to the start or end of the line the caret is on, as
+          // in Word and Acrobat; Cmd+Up / Cmd+Down to the text's own ends. In
+          // a box of two lines Home on the second went to the first's start
+          
+          const focus = input.selectionDirection === "backward" ? input.selectionStart : input.selectionEnd;
+          const offset = event.key === "Home" || event.key === "End"
+            ? pdfTextLineEdgeOffset(input.value, focus, edgeKey)
+            : edgeKey === "start" ? 0 : input.value.length;
           input.setSelectionRange(
             event.shiftKey ? Math.min(anchor, offset) : offset,
             event.shiftKey ? Math.max(anchor, offset) : offset,
@@ -10549,6 +10626,16 @@ function PdfNativeListTextInlineEditor({
             return;
           }
           if (((key === "z" && !event.shiftKey) || redo) && stepLineHistory(redo ? "redo" : "undo")) {
+            event.preventDefault();
+            return;
+          }
+          // The block only picked, nothing of it changed: the press is the
+          // page's. This field took the key (it stops there) and its own
+          // undo holds nothing, so the press went nowhere -- a page
+          // inserted, a box picked by the next press, Undo: the page stayed
+          
+          if (((key === "z" && !event.shiftKey) || redo) && objectSelected && !draftDirty &&
+            pageTakesHistoryKey?.(redo ? "redo" : "undo")) {
             event.preventDefault();
             return;
           }
@@ -14613,7 +14700,17 @@ function PdfNativeListTextInlineEditor({
               // (A line of words not read as drawn: a press on its frame
               // says why it stays only once the pointer carries it, as a
               // press on its body does; a click there is told nothing.)
-              onPointerDown={(event) => (wordsUnread ? pressSelectedBlock(event) : beginLayoutDrag("move", event))}
+              // The move band lies round the frame, under a line's first and
+              // last letters' edges: the second press of a double click made
+              // there is the double click's, as on a grip (r11a) -- taken as
+              // the band's, the line stayed a block, Home did nothing and the
+              
+              onPointerDown={(event) => {
+                if (takeSecondPressOfDoubleClick(event)) return;
+                if (wordsUnread) pressSelectedBlock(event);
+                else beginLayoutDrag("move", event);
+              }}
+              onDoubleClick={takeDoubleClickOnFrame}
               onKeyDown={(event) => {
                 if (!leaveOnEscape(event)) handleLayoutControlKeyDown("move", event);
               }}
@@ -14722,7 +14819,10 @@ function PdfNativeListTextInlineEditor({
                   handle,
                 })}
                 title={translate("pdf.nativeTextEdit.resizeTextBoxHint")}
-                onPointerDown={(event) => beginLayoutDrag(handle, event)}
+                onPointerDown={(event) => {
+                  if (!takeSecondPressOfDoubleClick(event)) beginLayoutDrag(handle, event);
+                }}
+                onDoubleClick={takeDoubleClickOnFrame}
                 onKeyDown={(event) => {
                   if (!leaveOnEscape(event)) handleLayoutControlKeyDown(handle, event);
                 }}

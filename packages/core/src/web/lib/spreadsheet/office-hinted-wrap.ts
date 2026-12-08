@@ -32,6 +32,7 @@ import TABLE from "./office-wrap-advances.json";
 import { excelWindowsFaceKey, type ExcelFontRecordClass } from "../office-fonts/excel-windows-faces";
 import { officeArabicWrapAdvances } from "./office-arabic";
 import { officeRegionalLetterAdvance } from "./office-regional-letters";
+import { measureText } from "../text-engine/measure";
 
 type FaceTable = Readonly<Record<string, Readonly<Record<string, Readonly<Record<string, string>>>>>>;
 
@@ -320,6 +321,42 @@ export function advancesOf(face: OfficeHintedWrapFace): ((ch: string) => number 
   };
 }
 
+/**
+ * The advances of a complex (Arabic) cell's other characters: the face's
+ * hinted widths, and where its table lacks one (the IPA letters ɑ ʔ ə ː ʒ of
+ * R549-X07's notes, "/ʔ(ə)m/") Carlito's design advance in whole pixels at
+ * the cell's size, as the API's writer sets each non-Arabic character of a
+ * Calibri Arabic line on the screen (stringWidth's arabic_screen pieces:
+ * text_advance of the served face, rounded to a pixel). Undefined where
+ * neither says (Carlito not loaded yet: the row keeps its stated height).
+ */
+export function officeComplexOtherAdvances(face: OfficeHintedWrapFace): ((ch: string) => number | undefined) | undefined {
+  const hinted = advancesOf(face);
+  if (!hinted || !(face.sizePt > 0)) return hinted;
+  const font = { stack: "Carlito", weight: face.bold ? 700 : 400, italic: face.italic === true, sizePx: (face.sizePt * 96) / 72 };
+  return (ch) => {
+    const own = hinted(ch);
+    if (own !== undefined) return own;
+    const measured = measureText(ch, font);
+    return measured.status === "ok" ? Math.floor(measured.width + 0.5) : undefined;
+  };
+}
+
+/**
+ * Whether a complex cell's piece of text in `face` wraps at widths Windows
+ * Excel's own (officeHintedWrapRunLines): its Arabic at the face's Arabic
+ * table, any other piece at the face's hinted widths or Carlito's
+ * (officeComplexOtherAdvances). A rich cell asks it of each run in its own
+ * face: R549-X07's notes, a "(= ID 10)" run in "Calibri (Body)" (Arial on
+ * Windows) beside Calibri's Arabic, wrap 11 lines as Excel fits the row.
+ */
+export function officeComplexPieceKnown(text: string, face: OfficeHintedWrapFace | undefined): boolean {
+  if (!face?.family || !(face.sizePt > 0)) return false;
+  const other = officeComplexOtherAdvances(face);
+  if (OFFICE_COMPLEX_WRAP_TEXT.test(text)) return officeArabicWrapAdvances(text, face.family, face.bold === true, face.sizePt, other) !== undefined;
+  return other !== undefined && [...text].every((ch) => ch === "\n" || ch === "\r" || other(ch) !== undefined);
+}
+
 /** The tokens a line may break after: a word up to and including a hyphen,
  * a word, or one space. */
 function tokens(paragraph: string): string[] {
@@ -339,7 +376,7 @@ export function officeHintedWrapLines(text: string, face: OfficeHintedWrapFace, 
     // (officeArabicWrapAdvances, lookwin p220-lw), in Excel's room of the
     // column scaled to the face's size (complexWrapWidth; the API's
     // cell_text_lines); other complex text the table cannot say for.
-    const shares = officeArabicWrapAdvances(text, face.family, face.bold === true, face.sizePt);
+    const shares = officeArabicWrapAdvances(text, face.family, face.bold === true, face.sizePt, officeComplexOtherAdvances(face));
     if (!shares) return undefined;
     const scale = complexRoomScale(face.sizePt);
     return wrapWith(text, (at) => (shares[at] ?? 0) * scale, columnPx, emPxOf(face.sizePt), options, officeDigitPx(face));
@@ -419,12 +456,19 @@ export function officeHintedWrapRunLines(runs: readonly OfficeHintedWrapRun[], c
     }
     if (complex && OFFICE_COMPLEX_WRAP_TEXT.test(piece)) {
       // Each run's words at its face's Arabic widths (officeHintedWrapLines).
-      const shares = officeArabicWrapAdvances(piece, run.family, run.bold === true, run.sizePt);
+      const shares = officeArabicWrapAdvances(piece, run.family, run.bold === true, run.sizePt, officeComplexOtherAdvances(run.script === true ? { ...run, sizePt: run.sizePt * OFFICE_SCRIPT_WRAP_SCALE } : run));
       if (!shares || /[\ud800-\udfff]/.test(piece)) return undefined;
       owners.push(...shares.map((share) => () => share * scale));
     } else if (complex) {
+      // The Latin runs of a complex cell are set as its Arabic run's other
+      // characters are (officeComplexOtherAdvances): the IPA letters the
+      // hinted table lacks at Carlito's whole pixels, as the API's writer sets
+      // the whole cell on the screen (arabic_screen). R549-X07's J16, its
+      // "\nipa: /ɑbu/ " run apart from its Arabic ones, left the measure to
+      // the browser: 40 px for Excel's ten lines, 200.
+      const other = officeComplexOtherAdvances(run.script === true ? { ...run, sizePt: run.sizePt * OFFICE_SCRIPT_WRAP_SCALE } : run) ?? advance;
       owners.push(...Array.from(piece, () => (ch: string) => {
-        const value = advance(ch);
+        const value = other(ch);
         return value === undefined ? undefined : value * scale;
       }));
     } else owners.push(...Array.from(piece, () => advance));

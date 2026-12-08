@@ -4,6 +4,7 @@
  * Licensed under the GNU AGPL v3 with the additional terms in NOTICE.md.
  */
 import { plainTextEdits } from "./textblockOnlyEdits";
+import { sheetwiseDecorations } from "./paged/sheetDecorationSet";
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
 import { Plugin, PluginKey } from "@tiptap/pm/state";
 import { Decoration, DecorationSet } from "@tiptap/pm/view";
@@ -127,7 +128,20 @@ function carrierGapDecoration(
   });
 }
 
+/** Each sheet's set, for the document attributes and switch it was read with. */
+let addsUpSheets: { attrs: unknown; carriersOff: boolean; sets: WeakMap<ProseMirrorNode, DecorationSet> } | null = null;
+
 export function paragraphSpacingAddsUpDecorations(doc: ProseMirrorNode): DecorationSet {
+  const carriersOff = carrierSpacingOff();
+  if (!addsUpSheets || addsUpSheets.attrs !== doc.attrs || addsUpSheets.carriersOff !== carriersOff) {
+    addsUpSheets = { attrs: doc.attrs, carriersOff, sets: new WeakMap() };
+  }
+  return sheetwiseDecorations(doc, addsUpSheets.sets, (root) => spacingAddsUpDecorations(doc, root));
+}
+
+/** The decorations of `root`'s content (the document or one of its sheets),
+ * positions relative to its start; `doc` gives the defaults. */
+function spacingAddsUpDecorations(doc: ProseMirrorNode, root: ProseMirrorNode): Decoration[] {
   const everywhere = doc.attrs?.wordSpacingAddsUp === true;
   const decorations: Decoration[] = [];
   const carriers = !everywhere && !carrierSpacingOff();
@@ -194,8 +208,8 @@ export function paragraphSpacingAddsUpDecorations(doc: ProseMirrorNode): Decorat
       previousPos = position;
     });
   };
-  visit(doc, 0);
-  return decorations.length ? DecorationSet.create(doc, decorations) : DecorationSet.empty;
+  visit(root, 0);
+  return decorations;
 }
 
 export function createParagraphSpacingAddsUpPlugin(): Plugin<DecorationSet> {

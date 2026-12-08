@@ -31,7 +31,7 @@ import {
   type SpreadsheetChartV2Live,
 } from "./chart-v2-model";
 import { chartVisiblePointIndices, projectChartVisibilityRows } from "./chart-visibility";
-import { matchingChartValueCache, type ChartValueCache } from "./chart-value-cache";
+import { chartValueCacheSource, matchingChartValueCache, type ChartValueCache } from "./chart-value-cache";
 import { normalizeDataTables, normalizeTableColumnNames, type DataTable } from "./data-table";
 import { cellPictureEntries } from "./cell-picture";
 import { cellPhoneticReading, readCellPhonetic } from "./cell-phonetic";
@@ -218,11 +218,15 @@ export function buildSpillOverlay(
   }
   const statedSpill = (row: number, col: number): boolean =>
     stated.some(([r1, c1, r2, c2]) => row >= r1 && row <= r2 && col >= c1 && col <= c2);
+  // A dynamic array calculated over a circular reference keeps the range its
+  // file states and spills nothing new (cycleHeldArrayKept).
+  const arrayAt = (row: number, col: number) =>
+    cycleHeldArrayKept(cells[`${row}:${col}`], row, col, evaluator) ? null : evaluator.getArray(row, col);
   return computeSpillOverlay({
     anchors,
     getArray: beyond
       ? (row, col) => {
-          const block = evaluator.getArray(row, col);
+          const block = arrayAt(row, col);
           // Rows not read here may hold what blocks it: whether it spills is not known.
           if (block && !beyond.rowsKnown(row, row + block.length - 1)) {
             beyond.undetermined.add(`${row}:${col}`);
@@ -230,7 +234,7 @@ export function buildSpillOverlay(
           }
           return block;
         }
-      : (row, col) => evaluator.getArray(row, col),
+      : arrayAt,
     isOccupied: beyond
       ? (row, col) => spillTargetOccupied(cells, covered, row, col, mergeAnchors) ||
           (spillTargetOccupied(beyond.cells, covered, row, col) && !statedSpill(row, col))
@@ -302,6 +306,20 @@ export function resolveCellDisplay(
         ? cell.style.numberFormat.trim()
         : "";
   if (cell?.formula || computedWhatIfTableCell(cell, row, col, evaluator)) {
+    // A dynamic array calculated over a circular reference shows the value
+    
+    // Its file's cached value (`chartValueCache`, read on import) when the
+    // page has no display of it yet: a held array moved by a line edit, or
+    // one opened afresh, showed #SPILL! and was saved as #VALUE!.
+    if (cycleHeldArrayKept(cell, row, col, evaluator)) {
+      const held = cycleHeldKeptNumber(cell);
+      if (held !== undefined) {
+        if (fmt) return applyCellNumberFormat(held, fmt, dateSystem);
+        if (separators) return formatGeneralNumberWith(held, separators);
+        return formatCellValue(held);
+      }
+      if (typeof cell?.display === "string") return cell.display;
+    }
     // A spilled array anchor whose footprint is blocked shows #SPILL! (Excel
     // parity) rather than its top-left value.
     if (overlay.blocked.has(key)) return ERRORS.SPILL.code;
@@ -1129,10 +1147,15 @@ export function withDisplayCache<S extends DisplayCacheSheet>(
         Number.isFinite(row) && Number.isFinite(col)
           ? resolveCellDisplay(cell, row, col, evaluator, overlay)
           : "";
-      if (cell.formula && Number.isFinite(row) && Number.isFinite(col) && evaluator.getFormula(row, col) === cell.value) {
+      if (cell.formula && Number.isFinite(row) && Number.isFinite(col) && cycleHeldArrayKept(cell, row, col, evaluator)) {
+        // A held array keeps the value its file caches, never the one
+        
+        const held = cycleHeldKeptNumber(cell);
+        if (held !== undefined) chartValueCache = { kind: "number", source: chartValueCacheSource(cell.value), value: held };
+      } else if (cell.formula && Number.isFinite(row) && Number.isFinite(col) && evaluator.getFormula(row, col) === cell.value) {
         const value = resolveCellChartScalar(cell, row, col, evaluator, overlay);
         if (typeof value === "number" && Number.isFinite(value)) {
-          chartValueCache = { kind: "number", source: cell.value, value };
+          chartValueCache = { kind: "number", source: chartValueCacheSource(cell.value), value };
         }
       }
     } catch (error) {
@@ -1174,6 +1197,10 @@ export function withDisplayCache<S extends DisplayCacheSheet>(
       
       // over P4:P23 lost its range on the first edit, and the save read it
       // as a plain formula while the file kept the array).
+      spillRef = (cell as { spillRef?: string }).spillRef;
+    } else if (cycleHeldArrayKept(cell, row, col, evaluator)) {
+      // Calculated over a circular reference: Excel recalculates none of
+      
       spillRef = (cell as { spillRef?: string }).spillRef;
     } else if (cell.formula && !(cell as { arrayRef?: unknown }).arrayRef && Number.isFinite(row) && Number.isFinite(col)) {
       try {
@@ -1380,6 +1407,48 @@ export function withSheetChartModels<S extends ChartModelSheet>(
     ...(charts !== sheet.charts ? { charts } : {}),
     ...(objects !== sheet.objects ? { objects } : {}),
   } as S;
+}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+export function cycleHeldArrayKept(
+  cell: SpreadsheetCell | undefined,
+  row: number,
+  col: number,
+  evaluator: SheetEvaluator,
+): boolean {
+  const ref = (cell as { spillRef?: unknown } | undefined)?.spillRef;
+  if (typeof ref !== "string" || !ref.includes(":") || !cell?.formula) return false;
+  if ((cell as { arrayRef?: unknown }).arrayRef) return false;
+  if ((globalThis as { __sheetCycleHeldArraysOff?: boolean }).__sheetCycleHeldArraysOff) return false;
+  if (!evaluator.isCycleHeld || !Number.isFinite(row) || !Number.isFinite(col)) return false;
+  try {
+    return evaluator.isCycleHeld(row, col);
+  } catch (error) {
+    if (error instanceof FormulaResultUnavailableError) return false;
+    throw error;
+  }
+}
+
+/** The number a cycle-held dynamic array's file caches at its anchor (its
+ *  `chartValueCache`, while it names the cell's formula), if any. */
+function cycleHeldKeptNumber(cell: SpreadsheetCell | undefined): number | undefined {
+  const cached = cell?.chartValueCache;
+  if (!cell || typeof cell.value !== "string" || !matchingChartValueCache(cached, cell.value)) return undefined;
+  return Number.isFinite(cached.value) ? cached.value : undefined;
 }
 
 /** Whether a formula calls a function this engine does not know (outside its

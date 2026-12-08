@@ -79,10 +79,27 @@ function sectionOwners(
   return owners;
 }
 
-/** Old sections merged into new section `index` (their breaks were deleted). */
-function mergedAway(owners: readonly number[], index: number): number[] {
-  const previous = index === 0 ? -1 : owners[index - 1];
+/** Old sections merged into new section `index` (their breaks were deleted).
+ * `stayed`, when the batch moved a break (a paragraph that carries one, moved
+ * with it): the old breaks that are still where they stood. The walk back
+ * from the section's owner then takes the sections whose break went away from
+ * right before it -- deleted, or moved elsewhere (Word's Cut of the carrier
+ * merges the section after it, which takes the moved section's stories when
+ * it owns none: office-truth rr64-d10move) -- and stops at a break that
+ * stayed. A moved break pasted further on splits the section it lands in, and
+ * that section keeps its own references (corpus R471-D51: the body's linked
+ * sectPr unchanged); read by position alone, it took an unrelated section's. */
+function mergedAway(
+  owners: readonly number[],
+  index: number,
+  stayed?: (old: number) => boolean,
+): number[] {
   const out: number[] = [];
+  if (stayed) {
+    for (let old = owners[index] - 1; old >= 0 && !stayed(old); old -= 1) out.push(old);
+    return out;
+  }
+  const previous = index === 0 ? -1 : owners[index - 1];
   for (let old = owners[index] - 1; old > previous; old -= 1) out.push(old);
   return out;
 }
@@ -98,6 +115,7 @@ function ownsAnyStory(section: SectionStorySection): boolean {
 export function alignSectionStoryGraph(
   graphValue: unknown,
   owners: readonly number[],
+  stayed?: (old: number) => boolean,
 ): unknown | null {
   const oldCount = Math.max(...owners) + 1;
   const graph = normalizeSectionStoryGraph(graphValue, oldCount);
@@ -111,7 +129,7 @@ export function alignSectionStoryGraph(
     }
     const merged: SectionStorySection = { ...own };
     if (ownsAnyStory(own)) return merged;
-    const donor = mergedAway(owners, index)
+    const donor = mergedAway(owners, index, stayed)
       .map((old) => graph.sections[old])
       .find(ownsAnyStory);
     if (donor) for (const slot of SECTION_STORY_SLOTS) merged[slot] = donor[slot];
@@ -124,6 +142,7 @@ export function alignSectionBands(
   bandsValue: unknown,
   owners: readonly number[],
   graphValue?: unknown,
+  stayed?: (old: number) => boolean,
 ): SectionBandEntry[] | null {
   const oldCount = Math.max(...owners) + 1;
   const bands = normalizeSectionBands(bandsValue);
@@ -152,7 +171,7 @@ export function alignSectionBands(
     }
     if (!owns(owner)) {
       // A merged section that owns no story takes the removed section's.
-      const donorIndex = mergedAway(owners, index).find(owns);
+      const donorIndex = mergedAway(owners, index, stayed).find(owns);
       const donor = donorIndex === undefined ? undefined : bands[donorIndex];
       if (donor) {
         for (const key of BAND_LINK_KEYS) {
@@ -240,7 +259,12 @@ export function sectionStoryBoundarySyncTransaction(
 
   const before = liveBreaks(oldState.doc);
   const after = liveBreaks(newState.doc);
-  const { carried } = carriedSectionBreaks(transactions, before, after);
+  const { carried, claimed, movedBreaks } = carriedSectionBreaks(transactions, before, after);
+  const stayed =
+    movedBreaks.size > 0 &&
+    (globalThis as { __docsMovedCarrierTakesBreakOff?: boolean }).__docsMovedCarrierTakesBreakOff !== true
+      ? (old: number) => claimed.has(old) && !movedBreaks.has(old)
+      : undefined;
   const identity =
     before.length === after.length &&
     carried.every((value, index) => value === index);
@@ -249,13 +273,13 @@ export function sectionStoryBoundarySyncTransaction(
 
   let tr: Transaction | null = null;
   if (graphPresent && !graphOwned) {
-    const next = alignSectionStoryGraph(graphValue, owners);
+    const next = alignSectionStoryGraph(graphValue, owners, stayed);
     if (next) {
       tr = (tr ?? newState.tr).setDocAttribute("sectionStoryGraph", next);
     }
   }
   if (bandsPresent && !bandsOwned) {
-    const next = alignSectionBands(bandsValue, owners, graphPresent ? graphValue : null);
+    const next = alignSectionBands(bandsValue, owners, graphPresent ? graphValue : null, stayed);
     if (next) tr = (tr ?? newState.tr).setDocAttribute("sectionBands", next);
   }
   if (startFollows) {
@@ -265,7 +289,13 @@ export function sectionStoryBoundarySyncTransaction(
     // inserted one before it moves it on (corpus R456-D21 E59: the first
     // break deleted, the numbered footer of the merged first section lost
     // its PAGE field in the export).
-    const next = owners.findIndex((owner) => owner >= (startValue as number));
+    // A section break moved with its carrier paragraph (Word's Cut of the whole
+    // paragraph, office-truth rr64-d10move) takes the section to its new place:
+    // the owners are no longer in order, and the section itself is followed.
+    const own = (globalThis as { __docsMovedCarrierTakesBreakOff?: boolean }).__docsMovedCarrierTakesBreakOff === true
+      ? -1
+      : owners.indexOf(startValue as number);
+    const next = own >= 0 ? own : owners.findIndex((owner) => owner >= (startValue as number));
     const moved = next < 0 ? owners.length - 1 : next;
     if (moved !== startValue) tr = (tr ?? newState.tr).setDocAttribute("pageNumberStartSection", moved);
   }

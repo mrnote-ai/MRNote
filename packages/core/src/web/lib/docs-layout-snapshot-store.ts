@@ -12,6 +12,7 @@
  * kept, or none read in time, and the page is laid out as it always was.
  */
 import { apiGet, apiPut } from "./api";
+import { hasSessionSignal } from "./session-signal";
 import type { ProjectionNodeRecipe } from "../components/console/editor/native-document/paged/paginationProjectionReceipt";
 
 export type LayoutEngine = "chromium" | "webkit";
@@ -64,7 +65,8 @@ const LONGEST_WAIT_MS = 2500;
 /** An import's first pages (DocxFirstPagesPreview's editor, `first-pages-<preview id>`)
  * are no page: nothing is kept for them nor read (the server answered 404 to each). */
 function keptPage(pageId: string): boolean {
-  return !!pageId && !pageId.startsWith("first-pages-");
+  // (a visitor's pages are this tab's: none is kept on the server, and the reads only answered 401)
+  return !!pageId && !pageId.startsWith("first-pages-") && hasSessionSignal();
 }
 
 function snapshotsPath(pageId: string, part?: number): string {

@@ -80,6 +80,31 @@ const CLASSIC_ELEMENT_STYLE_KEYS = [
 ] as const;
 
 /** The chart as that type, or `null` when its data cannot be that type. */
+/** The families Change Chart Type turns between by `c:barDir` alone (col <-> bar). */
+const BAR_FLIP_FAMILIES: ReadonlySet<string> = new Set(["column", "bar"]);
+/** Chart attrs keyed by the drawn axis (horizontal X, vertical Y). */
+const PHYSICAL_AXIS_ATTR_PAIRS = [["axisTitleX", "axisTitleY"], ["axisTitleXRuns", "axisTitleYRuns"]] as const;
+/** Format keys keyed by the drawn axis. */
+const PHYSICAL_AXIS_FORMAT_PAIRS = [
+  ["gridlinesX", "gridlinesY"], ["minorGridlinesX", "minorGridlinesY"],
+  ["gridlineStyleX", "gridlineStyleY"], ["minorGridlineStyleX", "minorGridlineStyleY"], ["axisX", "axisY"],
+] as const;
+/** The Quick Layout record's keys by the drawn axis (`OfficeChartLayout`). */
+const PHYSICAL_AXIS_LAYOUT_PAIRS = [
+  ["axisTitleX", "axisTitleY"], ["majorTickX", "majorTickY"], ["minorGridlinesX", "minorGridlinesY"],
+] as const;
+
+function swapPhysicalAxisKeys(target: Record<string, unknown>, pairs: readonly (readonly [string, string])[]): void {
+  for (const [x, y] of pairs) {
+    const hadX = x in target, hadY = y in target;
+    const valueX = target[x], valueY = target[y];
+    delete target[x];
+    delete target[y];
+    if (hadY) target[x] = valueY;
+    if (hadX) target[y] = valueX;
+  }
+}
+
 export function officeChartWithType(
   attrs: ChartBlockAttrsV2,
   family: ChartFamily,
@@ -155,6 +180,24 @@ export function officeChartWithType(
   const next = { ...attrs, chartType: family, chartSubtype: subtype, data };
   // Layout atoms that the destination does not own are retired together.
   const format = { ...next.format };
+  // Column <-> bar turns the axes: the category axis goes from the bottom to
+  // the left and the value axis from the left to the bottom, each with what
+  // is its own -- its title, its gridlines, its tick marks -- as PowerPoint
+  // keeps them (and as the file is written: `c:axPos` b <-> l, each axis' own
+  // children kept). What the page keys by the drawn (physical) axis X / Y
+  // follows; what it keys by data role (`axisTitleStyles`, `axisOptions`
+  
+  // left as the vertical title of the bar chart read back on the category
+  // axis, and the chart was declined).
+  if ((attrs.chartType === "bar") !== (family === "bar") && BAR_FLIP_FAMILIES.has(attrs.chartType) && BAR_FLIP_FAMILIES.has(family)) {
+    swapPhysicalAxisKeys(next as unknown as Record<string, unknown>, PHYSICAL_AXIS_ATTR_PAIRS);
+    swapPhysicalAxisKeys(format as unknown as Record<string, unknown>, PHYSICAL_AXIS_FORMAT_PAIRS);
+    if (format.layout && typeof format.layout === "object") {
+      const layout = { ...(format.layout as unknown as Record<string, unknown>) };
+      swapPhysicalAxisKeys(layout, PHYSICAL_AXIS_LAYOUT_PAIRS);
+      format.layout = layout as unknown as typeof format.layout;
+    }
+  }
   // An Office 2016 (chartEx) part keeps only its frame's paint (chart area,
   // plot area, title, legend); the element styles are a classic chart's, and
   // a series' own paint reaches a funnel at most. Office keeps what the new

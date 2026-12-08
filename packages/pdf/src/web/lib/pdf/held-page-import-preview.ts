@@ -84,7 +84,8 @@ export function pdfHeldImportedPageTextRuns(
 /** What `renderPdfHeldPagePreview` reads of a pdf.js page. */
 type PreviewPage = Parameters<typeof readPdfTextContent>[0] & {
   getViewport(options: { scale: number }): { width: number; height: number; transform: number[] };
-  render(options: { canvas: HTMLCanvasElement; canvasContext: CanvasRenderingContext2D; viewport: unknown }): { promise: Promise<unknown> };
+  render(options: { canvas: HTMLCanvasElement; canvasContext: CanvasRenderingContext2D; viewport: unknown;
+    annotationMode?: number }): { promise: Promise<unknown> };
 };
 
 /** One pdf.js page drawn for the reader, with its words: a page of a file
@@ -92,6 +93,12 @@ type PreviewPage = Parameters<typeof readPdfTextContent>[0] & {
 export async function renderPdfHeldPagePreview(
   page: unknown,
   scale = 1.5,
+  options?: Readonly<{
+    /** Only the page's own content, no annotation's appearance (pdf.js
+     * AnnotationMode.DISABLE): for a page whose annotations the reader
+     * draws itself. */
+    withoutAnnotations?: boolean;
+  }>,
 ): Promise<PdfHeldImportedPagePreview> {
   const source = page as PreviewPage;
   const base = source.getViewport({ scale: 1 });
@@ -103,7 +110,8 @@ export async function renderPdfHeldPagePreview(
   if (!context) throw new Error("The page could not be drawn.");
   context.fillStyle = "#fff";
   context.fillRect(0, 0, canvas.width, canvas.height);
-  await source.render({ canvas, canvasContext: context, viewport }).promise;
+  await source.render({ canvas, canvasContext: context, viewport,
+    ...(options?.withoutAnnotations ? { annotationMode: 0 } : {}) }).promise;
   let text: PdfOcrRun[] | undefined;
   try {
     const content = await readPdfTextContent(source);

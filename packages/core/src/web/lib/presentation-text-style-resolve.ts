@@ -13,16 +13,16 @@ import type {
   PresentationBlock,
   PresentationShapeBlock,
   PresentationTextBlock,
-} from "@mrnote/core/web/components/console/editor/native-document/documentCommands.ts";
-import { pxToPtRounded } from "@mrnote/core/web/lib/office-units.ts";
-import { resolveWithMaster, type SlideMaster } from "@mrnote/core/web/lib/presentation-master.ts";
+} from "../components/console/editor/native-document/documentCommands";
+import { pxToPtRounded } from "./office-units";
+import { resolveWithMaster, type SlideMaster } from "./presentation-master";
 import {
   emptyPlaceholderFontSize,
   placeholderStageFontSize,
   presentationTextUsesPoints,
-} from "@mrnote/core/web/lib/presentation-text-buttons.ts";
-import type { DeckTheme } from "@mrnote/core/web/lib/presentation-theme.ts";
-import { designPxToPoints } from "@mrnote/core/web/lib/presentation/text-units.ts";
+} from "./presentation-text-buttons";
+import type { DeckTheme } from "./presentation-theme";
+import { designPxToPoints } from "./presentation/text-units";
 import { UNSIZED_BODY_TEXT_PX } from "./presentation-unsized-text";
 
 /** PowerPoint's size for words no level of their chain sizes. */

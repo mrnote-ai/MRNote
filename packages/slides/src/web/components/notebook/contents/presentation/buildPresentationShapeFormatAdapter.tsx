@@ -163,7 +163,10 @@ export interface BuildPresentationShapeFormatAdapterCtl {
   shapeTabWordArtReason: string | undefined;
   /** Text Fill / Outline / Effects on the characters the group acts on:
    * each run's own paint edited (the selected ones while typed in). */
-  editShapeTabTextPaint: (edit: (paint: OfficeTextPaint) => OfficeTextPaint | null) => void;
+  editShapeTabTextPaint: (
+    edit: (paint: OfficeTextPaint) => OfficeTextPaint | null,
+    options?: { readonly setsFill?: boolean; readonly body?: boolean },
+  ) => void;
   /** A WordArt gallery style on the characters the group acts on. */
   writeShapeTabWordArtStyle: (style: PresentationWordArtStyle) => void;
   presentationShapeFormatLabels: () => OfficeShapeFormatLabels;
@@ -621,7 +624,7 @@ export function buildPresentationShapeFormatAdapter(ctl: BuildPresentationShapeF
             disabled: Boolean(shapeTabWordArtReason),
             disabledReason: shapeTabWordArtReason,
             onPick: (color) =>
-              editShapeTabTextPaint((paint) => patchOfficeTextPaint(paint, { fill: color ?? "none" })),
+              editShapeTabTextPaint((paint) => patchOfficeTextPaint(paint, { fill: color ?? "none" }), { setsFill: true }),
           },
           textOutline: {
             value: shapeTabTextPaint?.outline === "none" ? undefined : shapeTabTextPaint?.outline,

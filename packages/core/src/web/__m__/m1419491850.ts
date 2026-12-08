@@ -585,13 +585,74 @@ function guardProse(text: string): string {
   return result;
 }
 
+const FENCE_LINE = /^ {0,3}(`{3,}|~{3,})/;
+const BARE_SVG_LINE = /^ {0,3}<svg[\s>]/;
+
+
+
+
+
+
+
+
+export function fenceBareSvg(text: string, streaming = false): string {
+  if (!text.includes("<svg")) return text;
+  const lines = text.split("\n");
+  const out: string[] = [];
+  let fence: string | null = null;
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    const marker = FENCE_LINE.exec(line)?.[1];
+    if (fence) {
+      if (marker && marker[0] === fence[0] && marker.length >= fence.length && line.trim() === marker) fence = null;
+      out.push(line);
+      continue;
+    }
+    if (marker) {
+      fence = marker;
+      out.push(line);
+      continue;
+    }
+    if (!BARE_SVG_LINE.test(line)) {
+      out.push(line);
+      continue;
+    }
+    let end = i;
+    let close = -1;
+    for (; end < lines.length; end++) {
+      close = lines[end].indexOf("</svg>");
+      if (close >= 0) break;
+    }
+    if (close < 0 && !streaming) {
+      out.push(line);
+      continue;
+    }
+    const last = close < 0 ? lines.length - 1 : end;
+    const body = lines.slice(i, last + 1);
+    let rest = "";
+    if (close >= 0) {
+      rest = body[body.length - 1].slice(close + "</svg>".length);
+      body[body.length - 1] = body[body.length - 1].slice(0, close + "</svg>".length);
+    }
+    if (out.length && out[out.length - 1].trim() !== "") out.push("");
+    out.push("```svg", ...body);
+    if (close >= 0) {
+      out.push("```");
+      if (rest.trim()) out.push("", rest.trimStart());
+      else if (last + 1 < lines.length && lines[last + 1].trim() !== "") out.push("");
+    }
+    i = last;
+  }
+  return out.join("\n");
+}
+
 /**
  * An answer's text as every answer renderer draws it: without the hidden
  * next-prompt block, LaTeX delimiters as dollars, money dollars escaped, and
  * one-line display formulas set apart. Display only.
  */
 export function answerMarkdownForDisplay(text: string, streaming = false): string {
-  const reader = withoutNextPrompt(text);
+  const reader = fenceBareSvg(withoutNextPrompt(text), streaming);
   const shown = !streaming
     ? reader
     : closingFenceForPrefix(reader)

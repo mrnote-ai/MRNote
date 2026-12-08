@@ -5,7 +5,8 @@
  * Copyright (C) 2026 MRNote. SPDX-License-Identifier: AGPL-3.0-only
  * Licensed under the GNU AGPL v3 with the additional terms in NOTICE.md.
  */
-import { documentSaveKindField, documentUpdateSaveKind, foldDocumentUpdateSaveKind, type PendingSaveKinds } from "@mrnote/core/web/lib/document-save-kind.ts";
+import { documentSaveKindField, documentUpdateReviewAll, documentUpdateSaveKind, foldDocumentUpdateReviewAll, foldDocumentUpdateSaveKind, type PendingSaveKinds } from "@mrnote/core/web/lib/document-save-kind.ts";
+import { noteDocumentEditable } from "@mrnote/core/web/lib/document-editable.ts";
 import { announceDeskContentEdited, DESK_EDITS_ANNOUNCED_ATTR, pageEditorMayUnload, useDeskWindowUnloadable } from "@mrnote/core/web/lib/desk-window-unload.ts";
 import { docsSaveStallFace, useSaveSurfaceStallReport } from "@mrnote/core/web/lib/save-stall-report.ts";
 import { onlyofficeInitialZoom, onlyofficeMakesActionLinks, onlyofficeOpensReflowed, requestOnlyofficeActionLink } from "@mrnote/core/web/lib/embed/onlyoffice-frame.ts";
@@ -76,6 +77,7 @@ import { createTypingSaveGate } from "@mrnote/core/web/lib/typing-session.ts";
 import { NodeSelection, type Transaction } from "@tiptap/pm/state";
 import type { EditorView } from "@tiptap/pm/view";
 import {
+  isPageMarkerReadOnlyRefusal,
   useAutosavedPageDocument,
   type PageDocumentDraft,
   type PageSaveStatus,
@@ -111,6 +113,7 @@ import {
   isComplexImportTooLarge,
 } from "@mrnote/core/web/lib/document-import/editableDocumentFile.ts";
 import { isOfficeImportConnectionRequired } from "../../../lib/document-import/officeImportProjectionClient";
+import { previewHandOverPending } from "../../../lib/document-import/preview-edits";
 import type {
   DocxRootImportPlan,
   DocxRootImportSource,
@@ -149,9 +152,10 @@ import {
 } from "@mrnote/core/web/lib/page-import-capabilities.ts";
 import { useWindowManagerActions } from "@mrnote/core/web/components/notebook/WindowManager.tsx";
 import { EditorLoadingState } from "@mrnote/core/web/components/ui/editor-loading-state.tsx";
-import { LocalFilePreviewContext, useLocalFilePreviewInScope } from "@mrnote/core/web/components/ui/local-file-preview-context.ts";
+import { LocalFilePreviewContext, useImportPreviewAbove, useLocalFilePreviewInScope } from "@mrnote/core/web/components/ui/local-file-preview-context.ts";
 import ImportPreviewStay from "@mrnote/core/web/components/notebook/ImportPreviewStay.tsx";
 import { PAGE_HYDRATED_ATTRIBUTE } from "../../../lib/document-import/page-hydrated";
+import { usePreviewEditsRecovery } from "../../../lib/document-import/preview-edits-recovery";
 import { importEditableFirstPagesEnabled } from "@mrnote/core/web/lib/document-import/editable-first-pages.ts";
 import BacklinksPanel from "@mrnote/core/web/components/console/editor/BacklinksPanel.tsx";
 import CommentsPanel from "@mrnote/core/web/components/console/editor/CommentsPanel.tsx";
@@ -259,6 +263,7 @@ import {
   type TocHeading,
 } from "@mrnote/core/web/components/console/editor/native-document/tableOfContents.ts";
 import { insertPlainTextParagraphs } from "./native-document/plainTextInsert";
+import { mergeFormattingPasteTransaction } from "./native-document/mergeFormattingPaste";
 import {
   parsePlainTextTableRows,
   pasteTableCellsIntoTable,
@@ -499,6 +504,7 @@ import {
   registerDocumentShellImportAuthority,
   READ_ONLY_TRUSTED_MUTATION_META,
   trustReadOnlyDocumentMutation,
+  documentAttrsReadingTransaction,
   type DocumentShellImportAuthorityToken,
 } from "@mrnote/core/web/components/console/editor/native-document/readOnlyTransactionAuthority.ts";
 import {
@@ -514,8 +520,10 @@ import {
 } from "./native-document/documentShellWriteAuthority";
 import {
   createImeDeferredCommitQueue,
+  afterImeCompositionAround,
   hasImeCompositionTransaction,
   isImeCompositionActive,
+  isImeCompositionActiveAround,
   onImeCompositionSettled,
 } from "@mrnote/core/web/components/console/editor/native-document/imeCompositionGuard.ts";
 import {
@@ -523,7 +531,8 @@ import {
   mergePagedRuntimeContinuationsJson,
 } from "@mrnote/core/web/components/console/editor/native-document/paged/serialization.ts";
 import { captureSavedPaginationProjectionInSteps, runtimeDocumentJson } from "@mrnote/core/web/__cut__/m2c7d818b46.ts";
-import { changedBlockPieces, lastMergeRefusal, mergedPartTransaction, partSheetsOfView, serializeViewParts, viewBlockIdsOf, type PartSerializations } from "./native-document/documentPartMerge";
+import { deferredDocumentDraft, deferredDraftAfterPartLoad } from "@mrnote/core/web/components/console/editor/deferredDocumentDraft.ts";
+import { changedBlockPieces, lastMergeRefusal, mergedPartTransaction, partSheetsOfView, serializeViewParts, viewBlockIdsOf, type PartSerializations } from "@mrnote/core/web/components/console/editor/native-document/documentPartMerge.ts";
 import { splitPieceRoot } from "@mrnote/core/web/components/console/editor/native-document/paged/paginationProjectionKeys.ts";
 import { cachedDocsLayoutReceipt, cachedDocsLayoutSizes } from "@mrnote/core/web/lib/docs-layout-receipt-cache.ts";
 import { layoutSnapshotPartRead, layoutSnapshotsAwaited, preloadLayoutSnapshots } from "@mrnote/core/web/lib/docs-layout-snapshot-store.ts";
@@ -579,6 +588,7 @@ import CopilotSelectionOverlay, {
   DOCS_COPILOT_RESUME_HOSTS,
 } from "@mrnote/core/web/__cut__/m7063a7465b.tsx";
 import { usePendingCopilotResume } from "@mrnote/core/web/__cut__/m2da8b6d223.ts";
+import { LatestPerDocument } from "@mrnote/core/web/lib/editor/latest-per-document.ts";
 import { CopilotPartsPanel } from "@mrnote/core/web/__cut__/m795d7b4de9.tsx";
 import { PageIdProvider } from "@mrnote/core/web/components/console/editor/PageIdContext.tsx";
 import { registerDocumentPictureReferences } from "@mrnote/core/web/lib/document-picture-references.ts";
@@ -589,6 +599,7 @@ import {
   documentBodyCutNeedsSaying,
   documentDraftReach,
   documentPartsArrivingAttrs,
+  documentPartsViewStopped as documentPartsViewStoppedFor,
   documentPartsCount,
   knownDocumentPartsPage,
   rememberDocumentPartsPage,
@@ -1949,6 +1960,10 @@ interface NoteEditorProps {
   /** Mount-bound: preview uses the production body with no page-write session.
    * Publishing requires a new mount with the real page identity. */
   surfaceMode?: "editor" | "preview" | "locked";
+  /** Not mount-bound: while true the surface takes no input (contenteditable
+   * false), the document and its view kept as they are -- a first-pages
+   * preview whose page opened read-only (DocxFirstPagesPreview). */
+  surfaceLocked?: boolean;
   /** Browser layout observation only; never a save/export/delivery receipt. */
   onSurfaceReadinessChange?: (value: DocumentSurfaceReadiness) => void;
   /** One entry animation for the real chrome, after the host accepts a draft. */
@@ -2342,6 +2357,7 @@ const DOCUMENT_OPEN_SLOW_MS = 20_000;
 export default function NoteEditor({
   pageId,
   surfaceMode = "editor",
+  surfaceLocked = false,
   onSurfaceReadinessChange,
   chromeReveal = false,
   footerPortalTarget,
@@ -2798,7 +2814,9 @@ export default function NoteEditor({
   // The save's serialization of the view's document, for a long document's part
   // rooms to read the same document without a second whole-document pass (it was
   // half of the seconds another member waited for a word).
-  const documentPartsSerializedRef = useRef<{ doc: unknown; document: Record<string, unknown> } | null>(null);
+  // Held by the document (lib/editor/latest-per-document): an entry that held
+  // its document kept the nodes of documents the editor had left behind.
+  const documentPartsSerializedRef = useRef(new LatestPerDocument<Record<string, unknown>>());
   const typingSerializeGateRef = useRef<InkWritingSaveGate | null>(null);
   if (typingSerializeGateRef.current === null) typingSerializeGateRef.current = createTypingSaveGate();
   // An open header/footer pane's draft, written to the document on demand
@@ -3679,7 +3697,11 @@ export default function NoteEditor({
     if (autosave.saveStatus === "saved" && saveRefusalReadRef.current?.pending === false) saveRefusalReadRef.current = null;
   }, [autosave.saveStatus]);
   onDocumentSaveRefusedRef.current = (error) => {
-    if (error.code !== "page_causal_checkpoint_required" && error.code !== "page_causal_epoch_stale") return false;
+    // (And a save refused as an edit of a read-only preview because the page
+    // was held as parts under this view -- another tab's split, a Word
+    // import's whole read: read again once, and handed over to the parts.)
+    if (error.code !== "page_causal_checkpoint_required" && error.code !== "page_causal_epoch_stale" &&
+      !isPageMarkerReadOnlyRefusal(error)) return false;
     // Harness switch (`window.__docsSaveRefusalIsConflict = true`): the old
     
     // drives a whole view's conflict read with it).
@@ -4102,6 +4124,8 @@ export default function NoteEditor({
     autoCorrectOnRef.current = autoCorrectOn;
   }, [autoCorrectOn]);
   const autosaveQueueSaveRef = useRef(autosave.queueSave);
+  // Optional: editor mocks written against the older hook contract lack it.
+  const autosaveNoteCausalHousekeepingRef = useRef<(() => void) | undefined>(autosave.noteCausalHousekeeping);
   const autosaveReplacePendingDraft = autosave.replacePendingDraft;
   // This view is still catching up with what a tab that just closed sent: it
   // says "saving" (it is, elsewhere) and takes no typing until it has it.
@@ -4688,6 +4712,9 @@ export default function NoteEditor({
   useLayoutEffect(() => {
     autosaveQueueSaveRef.current = autosave.queueSave;
   }, [autosave.queueSave]);
+  useLayoutEffect(() => {
+    autosaveNoteCausalHousekeepingRef.current = autosave.noteCausalHousekeeping;
+  }, [autosave.noteCausalHousekeeping]);
 
   const pluginRegistry = useMemo(
     () =>
@@ -4948,7 +4975,7 @@ export default function NoteEditor({
   // normalization seeded it EMPTY, and the welcome page that followed was
   // rendered away as an unauthored change. It opens once the content is in.
   const editorSurfaceEditable =
-    editorMayEdit && !readingViewActive && (!guestMode || editorHydrated);
+    editorMayEdit && !readingViewActive && (!guestMode || editorHydrated) && !surfaceLocked;
   const editorSurfaceEditableRef = useRef(editorSurfaceEditable);
   editorSurfaceEditableRef.current = editorSurfaceEditable;
   // When each condition for taking input first held, per page (probes read
@@ -4980,6 +5007,15 @@ export default function NoteEditor({
       // diagnostics never matter
     }
   }, [editableGateKey, guestMode, pageId, previewMode]);
+  // Its document takes input now (lib/document-editable): once per page, the
+  // first-pages preview of an import included.
+  const editableNotedForRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!editorSurfaceEditable || !pageId || previewMode) return;
+    if (editableNotedForRef.current === pageId) return;
+    editableNotedForRef.current = pageId;
+    noteDocumentEditable();
+  }, [editorSurfaceEditable, pageId, previewMode]);
   // A whole document whose surface stops taking input on its own (its room's
   // session ended -- the page split under it is told so seconds later; its
   // save refused as stale; the split it asked for done): what is typed from
@@ -5159,7 +5195,16 @@ export default function NoteEditor({
         // A later part of a Word document held as parts, appended as the
         // reader nears the end, is what the server already holds: loading it
         // is not an edit, and nothing of the page is saved for it.
-        if (transaction?.getMeta(READ_ONLY_TRUSTED_MUTATION_META) === "document-part-load") return;
+        if (transaction?.getMeta(READ_ONLY_TRUSTED_MUTATION_META) === "document-part-load") {
+          // A large document's draft still waiting to be serialized holds the
+          // document of its keystroke, without these blocks: run as it was, it
+          // read as their deletion from the part (deferredDocumentDraft). It
+          // reads the view as it is when it runs.
+          const waiting = pendingSerializeRef.current;
+          pendingSerializeRef.current = deferredDraftAfterPartLoad(waiting);
+          if (waiting !== pendingSerializeRef.current) traceDocsHandover({ step: "deferred-draft-reads-live" });
+          return;
+        }
         // A real change of the document, this person's or a collaborator's: a desk picture of it is out of date
         // (lib/desk-window-unload DESK_CONTENT_EDITED_EVENT; its pagination and line boxes do not count).
         announceDeskContentEdited(ed.view?.dom);
@@ -5183,6 +5228,12 @@ export default function NoteEditor({
             history: canonicalReady && isCanonicalDocumentHistoryTransaction(ed),
             remote: !canonicalReady && isLegacyRoomProjectionUpdate(transaction, appendedTransactions),
           }),
+        );
+        // Review > Accept All / Reject All among them (the command's own
+        // transaction says which): the save says so (`review_all`).
+        pendingSaveKindsRef.current = foldDocumentUpdateReviewAll(
+          pendingSaveKindsRef.current,
+          documentUpdateReviewAll(transaction, appendedTransactions),
         );
         // Clean before this update (nothing queued or unacknowledged): an
         // update that leaves the author content as the server holds it is
@@ -5236,9 +5287,8 @@ export default function NoteEditor({
           // save takes it as its own body without copying it.
           markDocumentSaveBody(json as Record<string, unknown>);
           latestContentRef.current = json;
-          documentPartsSerializedRef.current = documentAtCommit && !deferPagination
-            ? { doc: documentAtCommit, document: json as Record<string, unknown> }
-            : null;
+          if (documentAtCommit && !deferPagination) documentPartsSerializedRef.current.set(documentAtCommit, json as Record<string, unknown>);
+          else documentPartsSerializedRef.current.clear();
           // Live part rooms take it as soon as it is read. A view that moved on
           // before this serialization ran is published as it is now
           // (publishViewToRooms serializes the live view): what moved it may be
@@ -5315,6 +5365,10 @@ export default function NoteEditor({
             ) {
               localSaveGenerationRef.current = { ...state, dirty: false };
               setTrackedLocalSaveStatus("saved");
+              // What it filled in reached the page's room all the same: the
+              // room's model no longer matches its last receipt, which is no
+              
+              autosaveNoteCausalHousekeepingRef.current?.();
               return;
             }
           }
@@ -5379,9 +5433,10 @@ export default function NoteEditor({
         // is a projection only when all of them were.
         const coalescedAuthored = !remoteProjectionAtUpdate ||
           (pendingSerializeRef.current as { authored?: boolean } | null)?.authored === true;
-        pendingSerializeRef.current = Object.assign(
+        pendingSerializeRef.current = deferredDocumentDraft(
           () => commit(false, !coalescedAuthored),
-          { authored: coalescedAuthored },
+          () => commit(true, !coalescedAuthored),
+          coalescedAuthored,
         );
         if (serializeTimerRef.current !== null) {
           window.clearTimeout(serializeTimerRef.current);
@@ -5414,6 +5469,14 @@ export default function NoteEditor({
   // the first-open upgrade landing after the writer began), the editor keeps
   // the writer's caret, scroll and focus (useEditorContinuity).
   useEditorContinuity(isUsableEditor(editor) ? (editor as unknown as Editor) : null, pageId);
+  // What a closed tab (or a view of this one that went) typed in this page's
+  // Word import preview before the page took it: made in the page once it
+  // holds its content, or given back to copy (lib/document-import/preview-edits-recovery).
+  usePreviewEditsRecovery(
+    isUsableEditor(editor) ? (editor as unknown as Editor) : null,
+    pageId,
+    editorHydrated && !previewMode && !guestMode,
+  );
   // An import's first pages stay over this editor, editable, until it takes
   
   // lib/document-import/editable-first-pages): its first layout runs with the
@@ -5460,7 +5523,15 @@ export default function NoteEditor({
       window.clearTimeout(cap);
     };
   }, [editor, editorHydrated, importPageTakesInput, importPreviewWanted]);
-  const keepImportPreview = importPreviewWanted && !importPageTakesInput;
+  // The window shows the first pages above everything from one place for the
+  // whole opening (ImportPreviewHost): this editor shows no stay of its own,
+  // and tells it when it takes input.
+  const importPreviewAbove = useImportPreviewAbove();
+  const importPreviewShownAbove = Boolean(importPreview && importPreviewAbove?.entryId === importPreview.id);
+  useEffect(() => {
+    if (importPreviewShownAbove && importPageTakesInput) importPreviewAbove?.pageTakesInput();
+  }, [importPreviewAbove, importPreviewShownAbove, importPageTakesInput]);
+  const keepImportPreview = importPreviewWanted && !importPageTakesInput && !importPreviewShownAbove;
   const importPreviewStay = keepImportPreview && importPreview ? (
     <ImportPreviewStay key="import-preview-stay" entry={importPreview} label={importPreview.status ?? ""} />
   ) : null;
@@ -5532,6 +5603,13 @@ export default function NoteEditor({
       // GET answered, nothing drawn or typed meanwhile).
       if (!restored && !partFramesOff()) {
         return appendPartInFrames(view, nodes);
+      }
+      // An author composing in this view (an input method's phrase): the
+      // part goes in once it ends. Dispatched into it, the transaction guard
+      // dropped the part while this said it was in, and the part's save
+      // then counted 1 block of 117 and stopped saving (sp20 a12i4).
+      if (isImeCompositionActiveAround(view)) {
+        return afterImeCompositionAround(view).then(() => (view.isDestroyed ? false : appendDocumentPartBlocks(blocks, partIndex, keptLayout)));
       }
       const at = view.state.doc.content.size;
       const transaction = view.state.tr;
@@ -5649,14 +5727,14 @@ export default function NoteEditor({
     return schema ? storedFormOfBlocks(blocks, schema) : [...blocks];
   }, [editor]);
   const readHydrationApplied = useCallback(() => hydrationAppliedRef.current, []);
-  const documentRoomsSerializedRef = useRef<{ doc: ProseMirrorNode; document: Record<string, unknown> } | null>(null);
+  const documentRoomsSerializedRef = useRef(new LatestPerDocument<Record<string, unknown>>());
   const serializeDocumentForParts = useCallback((): Record<string, unknown> | null => {
     const target = editor;
     if (!isUsableEditor(target)) return null;
     const doc = (target as unknown as { state?: { doc?: ProseMirrorNode } }).state?.doc;
     if (!doc) return null;
-    const serialized = documentPartsSerializedRef.current;
-    if (serialized?.doc === doc) return serialized.document;
+    const serialized = documentPartsSerializedRef.current.get(doc);
+    if (serialized) return serialized;
     if ((window as Window & { __docsPartsSerializeRecords?: boolean }).__docsPartsSerializeRecords !== true) {
       // What the parts read of the view is its blocks (a split, a count, a
       // baseline whose attrs leave the layout records out): the rooms' own
@@ -5664,8 +5742,8 @@ export default function NoteEditor({
       // sheet of the view again each time the ledger moved one, as a long
       
       // `window.__docsPartsSerializeRecords = true`: with the records (old).
-      const kept = documentRoomsSerializedRef.current;
-      if (kept?.doc === doc) return kept.document;
+      const kept = documentRoomsSerializedRef.current.get(doc);
+      if (kept) return kept;
       // Nor the page distribution and its layout key (deferPagination): a
       // part keeps none of the loaded whole's (PRIVATE_LAYOUT_ATTRS, and the
       // body its stored ones, bodyContentForSave), and the key is a digest of
@@ -5674,7 +5752,7 @@ export default function NoteEditor({
       const light = normalizeDocumentForSave(runtimeDocumentJson(doc) as Record<string, unknown>, false, true);
       if (!light.ok) return null;
       const document = light.document as Record<string, unknown>;
-      documentRoomsSerializedRef.current = { doc, document };
+      documentRoomsSerializedRef.current.set(doc, document);
       return document;
     }
     const normalized = normalizeDocumentForSave(runtimeDocumentJson(doc) as Record<string, unknown>, true, false);
@@ -5690,14 +5768,14 @@ export default function NoteEditor({
     if (!isUsableEditor(target)) return null;
     const doc = (target as unknown as { state?: { doc?: ProseMirrorNode } }).state?.doc;
     if (!doc) return null;
-    const serialized = documentPartsSerializedRef.current;
-    if (serialized?.doc === doc) return serialized.document;
-    const kept = documentRoomsSerializedRef.current;
-    if (kept?.doc === doc) return kept.document;
+    const serialized = documentPartsSerializedRef.current.get(doc);
+    if (serialized) return serialized;
+    const kept = documentRoomsSerializedRef.current.get(doc);
+    if (kept) return kept;
     const normalized = normalizeDocumentForSave(runtimeDocumentJson(doc) as Record<string, unknown>, false, true);
     if (!normalized.ok) return null;
     const document = normalized.document as Record<string, unknown>;
-    documentRoomsSerializedRef.current = { doc, document };
+    documentRoomsSerializedRef.current.set(doc, document);
     return document;
   }, [editor, normalizeDocumentForSave]);
   // Every part of the view serialized by itself, as the rooms serialize the
@@ -5809,14 +5887,8 @@ export default function NoteEditor({
       applyAttrs: (attrs) => {
         const view = viewOf();
         if (!view) return;
-        const tr = view.state.tr;
-        for (const [key, value] of Object.entries(attrs)) {
-          if (!Object.hasOwn(view.state.doc.attrs, key) || pageDocumentJsonEquals(view.state.doc.attrs[key], value)) continue;
-          tr.setDocAttribute(key, value);
-        }
-        if (tr.docChanged) {
-          view.dispatch(trustReadOnlyDocumentMutation(tr.setMeta("addToHistory", false), "document-part-merge"));
-        }
+        const tr = documentAttrsReadingTransaction(view.state, attrs, pageDocumentJsonEquals);
+        if (tr) view.dispatch(tr);
       },
       bodySaved: (contentVersion) => autosave.noteVersionSavedElsewhere(contentVersion),
       settled: () => documentPartRoomsSettledRef.current(),
@@ -7847,6 +7919,13 @@ export default function NoteEditor({
           return;
         }
         if (!typed) {
+          // A first-pages preview's edits for this page go in first (their
+          // blocks as the preview read them), the held keys after them, for
+          // half a minute at most.
+          if (previewHandOverPending(handover.pageId) && Date.now() - started < 30_000) {
+            window.setTimeout(follow, 100);
+            return;
+          }
           if (viewTakesInputNow(view) && shellWriteAllowedRef.current && editorHydratedRef.current) {
             typed = true;
             const keyboardHere = document.activeElement === document.body || document.activeElement === null ||
@@ -12297,12 +12376,9 @@ export default function NoteEditor({
           // Merge Formatting: the pasted text takes the formatting of the
           // text at the insertion point (WUA 127).
           const destination = mode === "merge" ? mergeDestinationMarks(view.state) : [];
-          const insertFrom = view.state.selection.from;
-          const pasteTr = view.state.tr.replaceSelection(slice);
-          const insertTo = pasteTr.selection.from;
-          if (insertTo > insertFrom) {
-            for (const mark of destination) pasteTr.addMark(insertFrom, insertTo, mark);
-          }
+          // A selection across a section mark is deleted as Word deletes it
+          // first (sectionMarkDeletion).
+          const pasteTr = mergeFormattingPasteTransaction(view.state, slice, destination);
           view.dispatch(pasteTr.scrollIntoView());
           return true;
         }
@@ -12767,7 +12843,7 @@ export default function NoteEditor({
 
   // A save on the wire for a while says it is still working, and how long.
   const longSaveElapsed = useSaveElapsed(saveStatus === "saving" ? autosave.saveSentAt : null);
-  const documentPartsViewStopped = documentPartsPage && documentParts.state.blocked === "count-jump";
+  const documentPartsViewStopped = documentPartsViewStoppedFor(documentPartsPage, documentParts.state);
   // A face saying "Saving..." or "Save" for 90 s with nothing on its way:
   // said to the server once, by its inputs (SaveSurfaceStalled).
   const docsStall = docsSaveStallFace({

@@ -177,6 +177,37 @@
   left: -6px;
   cursor: nesw-resize;
 }
+/* an icon's side handles (PowerPoint's: a side stretches it), over the side's connection anchor while it is selected */
+.resize[data-corner="n"],
+.resize[data-corner="s"],
+.resize[data-corner="e"],
+.resize[data-corner="w"] {
+  z-index: 3;
+}
+.resize[data-corner="n"] {
+  right: auto;
+  bottom: auto;
+  left: calc(50% - 6px);
+  top: -6px;
+  cursor: ns-resize;
+}
+.resize[data-corner="s"] {
+  right: auto;
+  left: calc(50% - 6px);
+  cursor: ns-resize;
+}
+.resize[data-corner="e"] {
+  bottom: auto;
+  top: calc(50% - 6px);
+  cursor: ew-resize;
+}
+.resize[data-corner="w"] {
+  right: auto;
+  bottom: auto;
+  left: -6px;
+  top: calc(50% - 6px);
+  cursor: ew-resize;
+}
 
 /* a selected sticky note's four + (D): a click puts the next note on that side, same colour and size, 24 apart */
 .grow {

@@ -6,6 +6,7 @@
 import { apiGet } from "@/lib/api";
 import { COLLAB_INBOX_REFRESH_EVENT, readAlertsDnd } from "@/lib/workspace-alerts";
 import { afterFirstScreen } from "@/lib/mrnote-workspace/after-first-screen";
+import { hasSessionSignal } from "@/lib/session-signal";
 
 const KEY = "mrai.mrnote-workspace.reminders.announced";
 const EVERY_MS = 60_000;
@@ -65,7 +66,10 @@ let installed = false;
 export function installReminderAlerts(): () => void {
   if (installed || typeof window === "undefined") return () => undefined;
   installed = true;
-  const run = () => void announceDueReminders().catch(() => undefined);
+  // a visitor has no inbox (each look only answered 401); a session that comes later is looked for at the next tick
+  const run = () => {
+    if (hasSessionSignal()) void announceDueReminders().catch(() => undefined);
+  };
   // The first look waits for the first screen (CONTRACTS 11.2.2): a reminder due now shows a moment later, never
   // ahead of the page being opened.
   const cancelFirst = afterFirstScreen(run);

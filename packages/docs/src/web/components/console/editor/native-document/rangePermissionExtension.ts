@@ -158,8 +158,27 @@ export const RangePermission = Node.create({
   },
 });
 
-export const RangePermissionLane = Extension.create({
+export interface RangePermissionLaneOptions {
+  
+
+
+
+
+
+  onLocked: (() => void) | null;
+}
+
+/** Whether a refused transaction is the reader's own edit. */
+function readerEdit(tr: Transaction): boolean {
+  return !tr.getMeta("appendedTransaction") && tr.getMeta("addToHistory") !== false;
+}
+
+export const RangePermissionLane = Extension.create<RangePermissionLaneOptions>({
   name: "documentRangePermissionLane",
+
+  addOptions() {
+    return { onLocked: null };
+  },
 
   addCommands() {
     return {
@@ -185,6 +204,7 @@ export const RangePermissionLane = Extension.create({
 
   addProseMirrorPlugins() {
     const editor = this.editor;
+    const onLocked = this.options.onLocked;
     let drawn: { doc: ProseMirrorNode; highlight: boolean; set: DecorationSet } | null = null;
     return [
       new Plugin<RangePermissionPluginState>({
@@ -219,9 +239,11 @@ export const RangePermissionLane = Extension.create({
           if (onlyProtectionChange(tr)) {
             return !normalizeDocumentProtection(protection)?.credentials;
           }
-          return transactionEditsOnlyEditableRanges(tr, {
+          const allowed = transactionEditsOnlyEditableRanges(tr, {
             formattingLocked: normalizeDocumentProtection(protection)?.formatting === true,
           });
+          if (!allowed && onLocked && readerEdit(tr)) onLocked();
+          return allowed;
         },
         // The insertion point at a region's edge stands inside it: the place
         // before its opening bracket and the one after its closing bracket

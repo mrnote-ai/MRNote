@@ -39,7 +39,7 @@ import {
 import { cn } from "../../lib/utils";
 
 import styles from "./editor-loading-state.module.css";
-import { useLocalFilePreviewInScope } from "./local-file-preview-context";
+import { useImportPreviewAbove, useLocalFilePreviewInScope } from "./local-file-preview-context";
 
 // A file's own preview, over the card of a window whose page is still being
 // made from it (lib/document-import/local-file-preview). Loaded only then.
@@ -125,6 +125,11 @@ export interface EditorLoadingStateProps {
   readonly detailTestId?: string;
   /** A surrounding status surface can own the live announcement. */
   readonly announce?: boolean;
+  /**
+   * A picture of what is loading (an image URL: an AI deck's own cover), drawn in the card in place of the kind's
+   * build, with the same card, halo and rhythm -- the thing itself coming, not a generic page.
+   */
+  readonly poster?: string;
 }
 
 export type EditorLoadingDensity = "surface" | "compact" | "minimal";
@@ -821,6 +826,7 @@ export function EditorLoadingState({
   labelTestId,
   detailTestId,
   announce = true,
+  poster,
 }: EditorLoadingStateProps) {
   const Icon = KIND_ICONS[kind];
   const rootRef = useRef<HTMLDivElement>(null);
@@ -915,7 +921,11 @@ export function EditorLoadingState({
   // Only a card standing for the page itself (its editor's kind, not a
   // chart's or a panel's, and not a one-line row) shows the file's preview.
   const preview = useLocalFilePreviewInScope();
-  const showPreview = preview !== null && preview.kind === kind && density !== "minimal";
+  // Not when the window shows it above everything already (ImportPreviewHost:
+  // a second view of a Word import's first pages was a second editor).
+  const previewAbove = useImportPreviewAbove();
+  const showPreview = preview !== null && preview.kind === kind && density !== "minimal" &&
+    previewAbove?.entryId !== preview.id;
 
   return (
     <div
@@ -954,7 +964,11 @@ export function EditorLoadingState({
               </span>
             </div>
             <div className={styles.body}>
-              <KindBuild kind={kind} />
+              {poster ? (
+                <img className={styles.poster} src={poster} alt="" data-testid="editor-loading-poster" />
+              ) : (
+                <KindBuild kind={kind} />
+              )}
             </div>
           </div>
         </div>

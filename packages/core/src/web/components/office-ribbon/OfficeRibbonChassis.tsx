@@ -27,6 +27,7 @@
 
 import {
   useCallback,
+  useContext,
   useEffect,
   useLayoutEffect,
   useRef,
@@ -59,6 +60,8 @@ import { useCompactEditorChrome } from "../../lib/narrow-window";
 import { glideRibbonFold, type RibbonFoldGlide } from "../../lib/ribbon-fold-motion";
 import { OfficeRibbonKeyTips } from "./OfficeRibbonKeyTipLayer";
 import { useOfficeRibbonCommandGate } from "./officeRibbonCommandGate";
+import { OfficeRibbonFoldContext } from "./officeRibbonFoldContext";
+import { OFFICE_RIBBON_FIT_ATTRIBUTES } from "./officeRibbonFit";
 import "./OfficeRibbonControl.css";
 // The shared editor motion (keyframes and office-* utilities), which
 // note-editor.css also imports for the Docs skin.
@@ -1330,7 +1333,9 @@ export interface OfficeRibbonGroupLauncher {
   testId?: string;
 }
 
-/** One labelled command group inside the strip. */
+/** One labelled command group inside the strip. On a band that folds its
+ * groups (OfficeRibbonFoldContext), a labelled group takes part: folded, it
+ * is one large button that opens the group in a panel under it. */
 export function OfficeRibbonGroup({
   label,
   ribbon,
@@ -1341,6 +1346,9 @@ export function OfficeRibbonGroup({
   dataAttributes,
   ariaBusy,
   launcher,
+  noFold = false,
+  compactable = false,
+  yieldsFirst = false,
   children,
 }: {
   label?: string;
@@ -1352,28 +1360,60 @@ export function OfficeRibbonGroup({
   dataAttributes?: Record<`data-${string}`, string | undefined>;
   ariaBusy?: boolean;
   launcher?: OfficeRibbonGroupLauncher;
+  /** A group the band never folds (a window's Close, which Office keeps). */
+  noFold?: boolean;
+  /** The group has a compact form (its rules key on the band's
+   * `data-office-ribbon-compact`), drawn before any group of the band
+   * folds (officeRibbonFit). */
+  compactable?: boolean;
+  /** The group gives up its width before the groups ahead of it and takes
+   * it back after them, as Word's Styles gallery does before Font and
+   * Paragraph (officeRibbonFit `yieldsFirst`). */
+  yieldsFirst?: boolean;
   children: ReactNode;
 }) {
+  const fold = useContext(OfficeRibbonFoldContext);
+  const foldId =
+    fold && label && !noFold ? (testId ?? controlId ?? `${ribbon ?? ""}:${label}`) : undefined;
+  const folded = foldId !== undefined && fold!.collapsed.has(foldId);
+  const compact =
+    foldId !== undefined && compactable && !folded && (fold!.compacted?.has(foldId) ?? false);
   const launcherName = launcher
     ? launcher.disabled && launcher.disabledReason
       ? `${launcher.label} — ${launcher.disabledReason}`
       : launcher.label
     : undefined;
-  return (
+  const frame = (content: ReactNode, inPanel: boolean) => (
     <div
       className={`note-editor-office-toolbar__group${
         className ? ` ${className}` : ""
       }`}
       data-ribbon={ribbon}
       data-ribbon-label={label}
-      data-control-id={controlId}
-      data-testid={testId}
+      data-control-id={inPanel ? undefined : controlId}
+      data-testid={inPanel ? (testId ? `${testId}-flyout-group` : undefined) : testId}
       {...dataAttributes}
+      {...(foldId !== undefined && !inPanel
+        ? { [OFFICE_RIBBON_FIT_ATTRIBUTES.collapsible]: foldId }
+        : {})}
+      {...(folded && !inPanel ? { [OFFICE_RIBBON_FIT_ATTRIBUTES.collapsed]: "true" } : {})}
+      {...(foldId !== undefined && !inPanel && compactable
+        ? { [OFFICE_RIBBON_FIT_ATTRIBUTES.compactable]: "" }
+        : {})}
+      {...(compact && !inPanel ? { [OFFICE_RIBBON_FIT_ATTRIBUTES.compact]: "true" } : {})}
+      {...(foldId !== undefined && !inPanel && yieldsFirst && OFFICE_RIBBON_FIT_ATTRIBUTES.yieldsFirst
+        ? { [OFFICE_RIBBON_FIT_ATTRIBUTES.yieldsFirst]: "" }
+        : {})}
       aria-busy={ariaBusy || undefined}
       role="group"
       aria-label={label}
       style={style}
     >
+      {content}
+    </div>
+  );
+  const open = (
+    <>
       {children}
       {launcher ? (
         <button
@@ -1405,8 +1445,25 @@ export function OfficeRibbonGroup({
           </svg>
         </button>
       ) : null}
-    </div>
+    </>
   );
+  if (folded && fold && label) {
+    return frame(
+      fold.render({
+        id: foldId!,
+        label,
+        icon: fold.icons.get(foldId!) ?? null,
+        testId,
+        renderOpen: () => (
+          <OfficeRibbonFoldContext.Provider value={null}>
+            {frame(open, true)}
+          </OfficeRibbonFoldContext.Provider>
+        ),
+      }),
+      false,
+    );
+  }
+  return frame(open, false);
 }
 
 /** Horizontal run used by all Office-style ribbon groups. */

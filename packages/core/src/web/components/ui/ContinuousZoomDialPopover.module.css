@@ -27,6 +27,26 @@
   transform: rotate(180deg);
 }
 
+ 
+:global(.note-editor-ribbon-big) .crown {
+  flex: none;
+  gap: 0;
+}
+
+:global(.note-editor-ribbon-big) .crownValue {
+  flex: none;
+  overflow: visible;
+  text-overflow: clip;
+}
+
+:global(.note-editor-ribbon-big) .crownChevron {
+  display: none;
+}
+
+:global(.note-editor-ribbon-big) .crown::after {
+  right: 0;
+}
+
 /* Where the reading sits in the range, as the capsule's hairline. */
 .crown::after {
   position: absolute;

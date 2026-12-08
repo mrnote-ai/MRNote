@@ -21,8 +21,33 @@ export function installProseMirrorResilience(): void {
 const KEPT_VERSIONS = 32;
 
 interface AppliedVersion {
-  readonly before: ProseMirrorNode;
+  
+
+
+
+
+
+
+
+
+
+  readonly before: ProseMirrorNode | WeakRef<ProseMirrorNode>;
   readonly maps: readonly StepMap[];
+}
+
+/** `window.__docsRebaseVersionsWeakOff = true`: the versions are held
+ * strongly, as before. */
+function versionsHeldWeakly(): boolean {
+  if (typeof WeakRef !== "function") return false;
+  return typeof window === "undefined" || (window as Window & { __docsRebaseVersionsWeakOff?: boolean }).__docsRebaseVersionsWeakOff !== true;
+}
+
+function keptVersion(doc: ProseMirrorNode): ProseMirrorNode | WeakRef<ProseMirrorNode> {
+  return versionsHeldWeakly() ? new WeakRef(doc) : doc;
+}
+
+function versionDocument(version: AppliedVersion): ProseMirrorNode | undefined {
+  return typeof WeakRef === "function" && version.before instanceof WeakRef ? version.before.deref() : version.before as ProseMirrorNode;
 }
 
 const versionsKey = new PluginKey<readonly AppliedVersion[]>("staleTransactionRebase");
@@ -34,7 +59,7 @@ export function staleTransactionRebasePlugin(): Plugin<readonly AppliedVersion[]
     state: {
       init: () => [],
       apply: (tr, versions) => tr.docChanged
-        ? [...versions.slice(-(KEPT_VERSIONS - 1)), { before: tr.before, maps: tr.mapping.maps }]
+        ? [...versions.slice(-(KEPT_VERSIONS - 1)), { before: keptVersion(tr.before), maps: tr.mapping.maps }]
         : versions,
     },
   });
@@ -44,7 +69,7 @@ export function staleTransactionRebasePlugin(): Plugin<readonly AppliedVersion[]
 export function rebaseStaleTransaction(state: EditorState, tr: Transaction): Transaction | null {
   const versions = versionsKey.getState(state);
   if (!versions) return null;
-  const from = versions.findIndex((version) => version.before === tr.before);
+  const from = versions.findIndex((version) => versionDocument(version) === tr.before);
   if (from < 0) return null;
   const next = state.tr;
   const own = tr.steps.map((step) => step.getMap());
@@ -67,6 +92,11 @@ export function rebaseStaleTransaction(state: EditorState, tr: Transaction): Tra
   if (tr.scrolledIntoView) next.scrollIntoView();
   next.setTime(tr.time);
   return next;
+}
+
+/** Whether `state` holds any earlier document strongly (tests). */
+export function rebaseVersionsHoldDocuments(state: EditorState): boolean {
+  return (versionsKey.getState(state) ?? []).some((version) => !(typeof WeakRef === "function" && version.before instanceof WeakRef));
 }
 
 let reportedRebase = false;

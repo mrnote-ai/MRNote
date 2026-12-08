@@ -33,7 +33,7 @@ import { documentDisplayFontPluginKey } from "../native-document/documentDisplay
 import { projectionFontReach } from "../native-document/projectionFontNews";
 import { DOCS_ENGINE_BASE_SPACING_ATTR, DOCS_ENGINE_BASE_WORD_SPACING_ATTR, DOCS_ENGINE_LINE_ATTR } from "../../../../lib/text-engine/docs-lines";
 import { measureOfficeGlyphAdvances, measureOfficeGlyphBaselineOffsets, type measureOfficeGlyphBaselineOffset, type OfficeGlyphAdvanceOptions, type OfficeGlyphBaselineOptions } from "../../../office-ribbon/officeFontLineBox";
-import { INLINE_FORMULA_TYPESET_EVENT, LAYOUT_METRICS_FLUSH_EVENT, sourceFontPlanIsReady, writeDocumentLayoutStatus, DOCUMENT_AUTO_LINE_SPACING_PENDING, DOCUMENT_WORD_CJK_SPACING_PENDING, measureOutsideEditorObservation } from "../native-document/documentLayoutStatus";
+import { INLINE_FORMULA_TYPESET_EVENT, LAYOUT_METRICS_FLUSH_EVENT, layoutMetricsFlushDeadline, noteLayoutMetricsFlushPartial, sourceFontPlanIsReady, writeDocumentLayoutStatus, DOCUMENT_AUTO_LINE_SPACING_PENDING, DOCUMENT_WORD_CJK_SPACING_PENDING, measureOutsideEditorObservation } from "../native-document/documentLayoutStatus";
 import Document from "@tiptap/extension-document";
 import { PAGE_REGION_RECEIPT, normalizePaginationProjectionReceipt } from "../native-document/paged/paginationProjectionReceipt";
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
@@ -4574,7 +4574,7 @@ function wordCjkSpacingProjectionPlugin(waitForSourceFontPlan = false): Plugin<W
         owner: () => view.dom.closest(".wm-window") ?? view.dom,
       });
       let pendingMeasure: (() => void) | null = null;
-      const onMetricsFlush = () => {
+      const onMetricsFlush = (event?: Event) => {
         // Waiting on the Auto line spacing projection (which flushes in the
         // same event, ahead of or behind this listener): take the frame now
         // that it may have cleared, then measure in this same frame. So does
@@ -4585,6 +4585,17 @@ function wordCjkSpacingProjectionPlugin(waitForSourceFontPlan = false): Plugin<W
         if (!frame && (waitingForAutoLineSpacing ||
             !projectionCoversHorizon(view.dom, sheetsWithinMeasureHorizon(view.dom), WORD_CJK_HORIZON_KEY))) schedule();
         if (!frame || !pendingMeasure) return;
+        // A flush taken in steps whose deadline has passed (the listeners
+        // before this one took it): the projection is measured in the next
+        // flush, or in its own frame if that comes first, not in this task.
+        // `window.__docsCjkFlushDeadlineOff = true`: measured now, as before.
+        const deadline = (view.dom.ownerDocument.defaultView as (Window & { __docsCjkFlushDeadlineOff?: boolean }) | null)?.__docsCjkFlushDeadlineOff === true
+          ? null
+          : layoutMetricsFlushDeadline(event);
+        if (deadline !== null && performance.now() >= deadline) {
+          noteLayoutMetricsFlushPartial(event);
+          return;
+        }
         frame();
         frame = null;
         const measure = pendingMeasure;
@@ -5539,6 +5550,19 @@ function withRepairedSectionChain<T>(
     tr.setMeta(COLLABORATIVE_DOCUMENT_SECTION_MUTATION_META, plan.mutation);
   }
   return compute();
+}
+
+/**
+ * `window.__docsDifferentFirstPageCopiesDefault = true`: Different First Page
+ * copies the default header and footer onto a first page that has none, as
+ * before (rr72). Unset (the default): the first page is blank, as in Word.
+ */
+function differentFirstPageCopiesDefault(): boolean {
+  return (
+    typeof window !== "undefined" &&
+    (window as unknown as { __docsDifferentFirstPageCopiesDefault?: unknown })
+      .__docsDifferentFirstPageCopiesDefault === true
+  );
 }
 
 const DocumentPageSetup = Document.extend<{ waitForSourceFontPlan: boolean }>({
@@ -7607,13 +7631,25 @@ const DocumentPageSetup = Document.extend<{ waitForSourceFontPlan: boolean }>({
           if (enabled && nextGraph) {
             for (const kind of ["header", "footer"] as const) {
               const activeGraph: SectionStoryGraph = nextGraph;
-              const materialized: SectionStoryGraph | null =
-                resolveEffectiveSectionStoryRef(
+              const inheritedFirst = resolveEffectiveSectionStoryRef(
                 activeGraph,
                 sectionIndex,
                 kind,
                 "first",
-              )
+              );
+              // Word's Different First Page: a section that has (or inherits
+              // from an earlier section) no first-page story shows a blank
+              // first-page header and footer -- OOXML titlePg with no first
+              // headerReference is "a blank header", or the previous
+              // section's first page one (ECMA-376 17.10.6; Microsoft
+              // Support: checking it removes the first page's header). It
+              // used to copy the default story onto the first page (corpus
+              // R425-D03 / R433-D13: the saved file's first page repeated
+              // the header Word leaves blank). The slot stays empty; typing
+              // there materializes its story as before.
+              if (!inheritedFirst && !differentFirstPageCopiesDefault()) continue;
+              const materialized: SectionStoryGraph | null =
+                inheritedFirst
                 ? activeGraph
                 : materializeSectionStoryRef(
                     activeGraph,

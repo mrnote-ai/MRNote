@@ -18,7 +18,8 @@ import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useStat
 import { createPortal, flushSync } from "react-dom";
 import { useTranslations } from "next-intl";
 
-import { beginCanvasGesture } from "@/lib/canvas-gesture";
+import { beginCanvasGesture, canvasGestureActive, onCanvasGestureEnd } from "@/lib/canvas-gesture";
+import { canvasPerfLegacy } from "@/components/notebook/canvas-scroll-store";
 import { realtimeDown } from "@/lib/realtime-gate";
 import { canvasImageHost, canvasImageUrl, fetchBoardElements, writeBoardOps } from "@/lib/mrnote-workspace/whiteboard/client";
 import {
@@ -105,7 +106,7 @@ import { OfficeSmartArtSeedPreview } from "@/components/office-ribbon/OfficeSmar
 import { flattenSmartArt, smartArtNodesFromOutline, smartArtOutline } from "@/lib/mrnote-workspace/whiteboard/smartart-text";
 import { useMenuPresence } from "@/lib/use-menu-presence";
 import { canvasPointerTool } from "@/lib/canvas-pointer-tool";
-import { CANVAS_CHROME, CANVAS_INK_HOLES } from "@/lib/mrnote-workspace/whiteboard/chrome";
+import { CANVAS_CHROME, CANVAS_INK_HOLES, CANVAS_WINDOW, WINDOW_RESIZE_HANDLE_CLASS } from "@/lib/mrnote-workspace/whiteboard/chrome";
 import { freeSpot, isPlacementDrag, placementBox, type PlacementBox, type PlacementPoint } from "@/lib/mrnote-workspace/whiteboard/placement";
 import { lassoPicks, type LassoPoint } from "@/lib/mrnote-workspace/whiteboard/lasso";
 import { boardOwnsKey, deletionOps, focusKeepsBoardKeys, pressTakesBoardKeys } from "@/lib/mrnote-workspace/whiteboard/deletion";
@@ -130,14 +131,17 @@ import { deckMade, eachAtOnce, equationsToRead, readUpgradeEquations, smartArtsT
 import { EMU_PER_PX, type CanvasView } from "@/lib/mrnote-workspace/whiteboard/ppt/canvas-deck-host";
 import {
   deckSmartArtOf,
+  isSmartArtFrameElement,
   isSmartArtLabel,
   scaledMemberBox,
   smartArtFitFloor,
   smartArtFitKey,
+  smartArtFrameRepairOps,
   smartArtMembers,
   smartArtScaledOps,
   smartArtSlideBlocks,
 } from "@/lib/mrnote-workspace/whiteboard/ppt/smartart";
+import { resizeKeepsAspect } from "@/lib/office-resize-aspect";
 import { blockPictureData, iconAsShapesOps, iconColor, isIconBlock, isPictureBlock, pictureView } from "@/lib/mrnote-workspace/whiteboard/ppt/picture";
 import { blockConnectorData, connectorBox, connectorLineEnds, connectorLineEndsData, connectorView, isConnectorBlock, lineTypeOfShapeKind, shapeKindOfLine, isWire, wireOf, wireOnWindow, type ConnectorEnds } from "@/lib/mrnote-workspace/whiteboard/ppt/canvas-connectors";
 import { applyDeckSmartArtPatch, convertDeckSmartArt, convertToDeckSmartArt, deckSmartArtOutline, deleteDeckSmartArtShapes, insertDeckSmartArt, resizeDeckSmartArt, smartArtRibbonView } from "@/lib/mrnote-workspace/whiteboard/ppt/smartart-commands";
@@ -152,6 +156,7 @@ import { WINDOWS_RESTACK_EVENT, useWindowManagerActions, useWindowManagerSemanti
 import { overWindow, selectionStackTokens, stackMove, stacksWithWindows, type StackAction, type StackToken, type StackWindow } from "@/lib/mrnote-workspace/whiteboard/unified-z";
 import { BoardSelectionPane } from "./BoardSelectionPane";
 import { BoardRichText, boardRichTextEditor, boardRichTextSelection, subscribeBoardRichText } from "./BoardRichText";
+import { blockWritingBox, blockWritingBoxVersion, subscribeBlockWritingBox } from "@/lib/mrnote-workspace/whiteboard/ppt/writing-box";
 import { formatRuns, runCss, runsData, runsOf, type TextRun } from "@/lib/mrnote-workspace/whiteboard/text-runs";
 import { textFromRuns } from "@/lib/presentation-runs";
 import { notebookSDK, type PageType } from "@/lib/notebook-sdk";
@@ -207,7 +212,7 @@ function pictureSize(natural?: { w: number; h: number }): XYWH {
   const scale = Math.min(1, 480 / natural.w, 360 / natural.h);
   return [0, 0, Math.max(24, Math.round(natural.w * scale)), Math.max(24, Math.round(natural.h * scale))];
 }
-type ResizeCorner = "nw" | "ne" | "sw" | "se";
+type ResizeCorner = "nw" | "ne" | "sw" | "se" | "n" | "e" | "s" | "w";
 type GrowSide = "right" | "down" | "left" | "up";
 const GROW_SIDES: readonly GrowSide[] = ["right", "down", "left", "up"];
 /** How far inside a card a pin end is stuck (world units). */
@@ -219,6 +224,17 @@ const CONNECTABLE_KINDS: ReadonlySet<string> = new Set(["sticky", "shape", "text
 /** What a + copies beside itself (a card is an object's, a frame holds others: not copied by a +). */
 const QUICK_CONNECT_KINDS: ReadonlySet<string> = new Set(["sticky", "shape", "text", "smartart", "icon", "equation", "image", "block"]);
 const RESIZE_CORNERS: readonly ResizeCorner[] = ["nw", "ne", "sw", "se"];
+/** An icon's side handles (PowerPoint's: an icon is an SVG picture -- a side handle stretches it on its own axis). */
+const RESIZE_EDGES: readonly ResizeCorner[] = ["n", "e", "s", "w"];
+
+
+
+
+
+
+function keepsRatioAtCorners(element: BoardElement): boolean {
+  return element.kind === "icon" || isIconBlock(element);
+}
 const SHAPE_SIZE: XYWH = [0, 0, 160, 110];
 const MIN_SIZE = 24;
 /** A card's title bar (objectGraph.css: 30 px and its border). */
@@ -1672,12 +1688,14 @@ export default function WhiteboardLayer({ notebookId }: { notebookId: string }) 
     const onDown = (event: PointerEvent) => {
       if (event.button !== 0 || tool !== "select" || canvasPointerTool() === "pan") return;
       const target = event.target as Element | null;
-      // (the canvas's own bars, its home card, a window, a page card: theirs)
+      // (the canvas's own bars, its home card, a window with its resize edges, a page card: theirs -- a window's edges
+      
       // (and a line: the canvas's lines lie over the surface, their hit paths take their own presses)
-      if (target?.closest?.(`${CANVAS_CHROME}, .wm-canvas-home, [data-page-card], [data-wire-handle], [data-board-connector], .wm-connection, .wm-edge-layer, .wm-minimized-tray, [data-workspace-sidebar], button, a, input, select, textarea, [role='button']`)) return;
-      const hit = target?.closest?.("[data-board-id], .wm-window, [data-whiteboard-toolbar]");
-      // inside a frame's empty body a marquee starts too (its title bar moves it)
-      if (hit && !(hit.getAttribute("data-board-kind") === "frame" && !target?.closest?.("[data-testid='whiteboard-folder-head']"))) return;
+      if (target?.closest?.(`${CANVAS_CHROME}, ${CANVAS_WINDOW}, .wm-canvas-home, [data-page-card], [data-wire-handle], [data-board-connector], .wm-connection, .wm-edge-layer, .wm-minimized-tray, [data-workspace-sidebar], button, a, input, select, textarea, [role='button']`)) return;
+      const hit = target?.closest?.("[data-board-id], [data-whiteboard-toolbar]");
+      // inside a frame's empty body a marquee starts too -- its body itself, not what stands on it: its title bar moves
+      
+      if (hit && !(hit.getAttribute("data-board-kind") === "frame" && target === hit)) return;
       event.preventDefault();
       event.stopPropagation();
       const root = rootRef.current?.getBoundingClientRect();
@@ -1780,13 +1798,22 @@ export default function WhiteboardLayer({ notebookId }: { notebookId: string }) 
       const graphic = store.get(topOf(id));
       const inGraphic = graphic && graphic.id !== id && graphic.kind === "group" && Boolean(graphic.data.smartart);
       const graphicPicked = inGraphic && (selection.has(graphic.id) || [...selection].some((each) => store.get(each)?.group_id === graphic.id));
+      // the graphic's frame (its frame member, drawn by nothing) is the graphic's own, as PowerPoint's SmartArt frame:
+      // a press on it, between the shapes, is a press on the whole graphic -- never a pick of the frame alone, which a
+      
+      const framePress = Boolean(inGraphic && isSmartArtFrameElement(store, store.get(id)));
+      if (inGraphic && store.editable) {
+        // a frame taken away so before this: seated round the graphic's shapes again (what the board learned, quietly)
+        const repair = smartArtFrameRepairOps(store, graphic.id);
+        if (repair.length) store.performQuiet(repair);
+      }
       
       // a press that does not move picks the shape under it (PowerPoint's second click), to move, format or write in
-      const graphicWhole = inGraphic && graphicPicked && (selection.has(graphic.id) || picked.every((each) => each === graphic.id || selection.has(each)));
+      const graphicWhole = inGraphic && (framePress || (graphicPicked && (selection.has(graphic.id) || picked.every((each) => each === graphic.id || selection.has(each)))));
       let pickOnClick: string | null = null;
       if (graphicWhole) {
         ids = picked;
-        pickOnClick = id;
+        pickOnClick = framePress ? null : id;
         if (!selection.has(graphic.id)) setSelection(new Set(ids));
       } else if (inGraphic && graphicPicked && !(selection.size === 1 && selection.has(id))) {
         ids = [id];
@@ -1968,9 +1995,12 @@ export default function WhiteboardLayer({ notebookId }: { notebookId: string }) 
       const [x0, y0, w0, h0] = element.xywh;
       
       const graphicMembers = element.kind === "group" && element.data.smartart ? smartArtMembers(store, id) : [];
-      // any corner (D, owner's sticky audit): the opposite corner stays where it is
-      const west = corner === "nw" || corner === "sw";
-      const north = corner === "nw" || corner === "ne";
+      // any corner (D, owner's sticky audit): the opposite corner stays where it is; a side handle moves its side only
+      const west = corner === "nw" || corner === "sw" || corner === "w";
+      const north = corner === "nw" || corner === "ne" || corner === "n";
+      const edge = corner.length === 1;
+      const alongX = !edge || corner === "e" || corner === "w";
+      const alongY = !edge || corner === "n" || corner === "s";
       let x = x0;
       let y = y0;
       let w = w0;
@@ -1980,13 +2010,18 @@ export default function WhiteboardLayer({ notebookId }: { notebookId: string }) 
       const onMove = (move: PointerEvent) => {
         const dx = (move.clientX - startX) / scale;
         const dy = (move.clientY - startY) / scale;
-        w = Math.max(element.kind === "card" ? 160 : MIN_SIZE, w0 + (west ? -dx : dx));
+        w = alongX ? Math.max(element.kind === "card" ? 160 : MIN_SIZE, w0 + (west ? -dx : dx)) : w0;
         if (element.kind === "card") {
           // the object keeps its proportion: the width decides, the height is the card's own
           h = node.getBoundingClientRect().height / scale;
         } else {
-          h = Math.max(MIN_SIZE, h0 + (north ? -dy : dy));
-          if (move.shiftKey) h = (w * h0) / w0;
+          h = alongY ? Math.max(MIN_SIZE, h0 + (north ? -dy : dy)) : h0;
+          if (resizeKeepsAspect(corner, keepsRatioAtCorners(element), move.shiftKey) && w0 > 0 && h0 > 0) {
+            // proportional: the side the pointer took further decides, as PowerPoint's corner of a locked picture
+            const factor = Math.max(MIN_SIZE / Math.min(w0, h0), Math.max(w / w0, h / h0));
+            w = w0 * factor;
+            h = h0 * factor;
+          }
         }
         x = west ? x0 + w0 - w : x0;
         y = north && element.kind !== "card" ? y0 + h0 - h : y0;
@@ -2200,7 +2235,7 @@ export default function WhiteboardLayer({ notebookId }: { notebookId: string }) 
     const onContextMenu = (event: MouseEvent) => {
       const target = event.target as Element | null;
       if (!target?.closest?.("[data-testid='notebook-canvas-viewport']")) return;
-      if (target.closest(`${CANVAS_CHROME}, .wm-window, [data-board-id]`)) return;
+      if (target.closest(`${CANVAS_CHROME}, ${CANVAS_WINDOW}, [data-board-id]`)) return;
       const at = toWorld(event.clientX, event.clientY);
       const order_ = store.order();
       for (let index = order_.length - 1; index >= 0; index -= 1) {
@@ -2427,7 +2462,10 @@ export default function WhiteboardLayer({ notebookId }: { notebookId: string }) 
       if (pressed) frameId = requestAnimationFrame(tick);
     };
     const onDown = (event: PointerEvent) => {
-      if (!pageLinesShown() || !(event.target as Element | null)?.closest?.(".wm-window[data-page-id]")) return;
+      // (a page window's shell, or its resize edges beside it in the same host: a resize moves the lines too)
+      const target = event.target as Element | null;
+      const host = target?.closest?.(`.${WINDOW_RESIZE_HANDLE_CLASS}`)?.closest?.(".react-draggable") ?? null;
+      if (!pageLinesShown() || !(target?.closest?.(".wm-window[data-page-id]") || host?.querySelector(":scope > .wm-window[data-page-id]"))) return;
       pressed = true;
       if (!frameId) frameId = requestAnimationFrame(tick);
     };
@@ -2482,13 +2520,20 @@ export default function WhiteboardLayer({ notebookId }: { notebookId: string }) 
   
   // and a folder frame's title grow by 1 / zoom (2.2 at most), their boxes as they are; read off the drawn scale, set
   // on the layer's root as a variable (no render: the zoom changes by the wheel, the keys, the bar, a fit) ----------
+  
+  // was choppy): the variable is inherited, so each write restyled the whole board, and under 60 % the boost changes
+  // with every step of a pinch -- a restyle of every element of the board and a layout of its titles each frame. The
+  // titles keep the size they had while the zoom moves (drawn scaled with everything else) and take the new one
+  // when the gesture rests. `titleboost` in the per-device legacy list writes it every step again.
   useEffect(() => {
     let frameId = 0;
     let last = "";
+    const legacy = canvasPerfLegacy("titleboost");
     const measure = () => {
       frameId = 0;
       const node = rootRef.current;
       if (!node) return;
+      if (!legacy && canvasGestureActive()) return; // onCanvasGestureEnd measures again
       const { scale } = frame();
       const boost = scale > 0 && scale < 0.6 ? Math.min(2.2, 1 / scale) : 1;
       const key = boost.toFixed(2);
@@ -2512,9 +2557,11 @@ export default function WhiteboardLayer({ notebookId }: { notebookId: string }) 
     window.addEventListener("keyup", soon, options);
     window.addEventListener("resize", soon, options);
     const timer = window.setInterval(soon, 400);
+    const offGestureEnd = onCanvasGestureEnd(soon);
     return () => {
       if (frameId) cancelAnimationFrame(frameId);
       window.clearInterval(timer);
+      offGestureEnd();
       window.removeEventListener("wheel", soon, options);
       window.removeEventListener("pointerup", soon, options);
       window.removeEventListener("keyup", soon, options);
@@ -4393,6 +4440,20 @@ const BoardItem = memo(function BoardItem(props: BoardItemProps) {
     [drafts, graphic, promptWords],
   );
   const labelFit = useLabelFitScale(id, slideBlocks);
+  // the box a deck object's words are drawn in, for the editor that writes them in place (ppt/writing-box); read
+  // again when the drawing says it (a box made and written in at once is drawn in the same pass)
+  // (heard only by the one element being written in: a board's every item is not drawn again as blocks come and go)
+  const writesBlock = props.editing && element?.kind === "block";
+  const writingBoxVersion = useSyncExternalStore(
+    useCallback((listener: () => void) => (writesBlock ? subscribeBlockWritingBox(id, listener) : () => undefined), [id, writesBlock]),
+    () => (writesBlock ? blockWritingBoxVersion(id) : 0),
+    () => 0,
+  );
+  const writingBox = useMemo(
+    () => (writesBlock ? blockWritingBox(id) : null),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- the version is the store's change; the element's words and size change the box
+    [id, writesBlock, writingBoxVersion, element],
+  );
   if (!element) return null;
   // the revert view: an upgraded SmartArt is drawn by its group as it was, its laid-out members not at all
   if (stored && legacyViewOn() && hiddenInLegacyView(stored, (each) => store.get(each))) return null;
@@ -4406,7 +4467,10 @@ const BoardItem = memo(function BoardItem(props: BoardItemProps) {
         // (the size is the box's own -- the graphic's fitted one for a SmartArt label -- not the style's)
         const { fontSize: _size, ...look } = runCss(writingLook.style);
         void _size;
-        return writingLook.align === "center" && writingLook.middle ? look : { ...look, textAlign: writingLook.align };
+        // in the box its words are drawn in (their face, their line, the box's margins: ppt/writing-box), so they
+        
+        const box = writingBox ?? {};
+        return writingLook.align === "center" && writingLook.middle ? { ...look, ...box } : { ...look, ...box, textAlign: writingLook.align };
       })()
     : undefined;
   const fill = typeof element.data.fill === "string" ? element.data.fill : undefined;
@@ -4567,7 +4631,7 @@ const BoardItem = memo(function BoardItem(props: BoardItemProps) {
       {
 }
       {props.resizable && !props.cropping
-        ? (element.kind === "card" ? (["se"] as const) : RESIZE_CORNERS).map((corner) => (
+        ? (element.kind === "card" ? (["se"] as const) : keepsRatioAtCorners(element) ? [...RESIZE_CORNERS, ...RESIZE_EDGES] : RESIZE_CORNERS).map((corner) => (
             <div
               key={corner}
               className={styles.resize}

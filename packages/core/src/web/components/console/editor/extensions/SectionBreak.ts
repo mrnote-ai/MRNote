@@ -185,6 +185,43 @@ function swallowedCarrierBreakHolder(doc: ProseMirrorNode, breakPos: number): Fl
   return source && typeof source === "object" && source.sectionMarkSwallowsPageBreak === 1 ? previous : null;
 }
 
+/** Harness switch (`window.__docsSectionDeleteCarrierMarkOff = true`): the
+ * next break's carrier keeps drawing its blank line after an earlier section
+ * break is deleted (as before; A/B). */
+function sectionDeleteCarrierMarkOff(): boolean {
+  return typeof window !== "undefined" &&
+    (window as Window & { __docsSectionDeleteCarrierMarkOff?: boolean }).__docsSectionDeleteCarrierMarkOff === true;
+}
+
+/**
+ * The next break's empty carrier right after the section break at
+ * `breakPos`, drawn as a blank line only because a section break stands
+ * before it (``source.sectionMarkFolded``; corpus R554-D66: "Email" ends
+ * section 1, the empty p[6] holds section 2's mark). Once that break is
+ * deleted it is the next break's dedicated paragraph, which Word lays out
+ * taking no room (Word 16.86, R281-D18) and the reopened page folds into the
+ * break: the flag goes, and the page draws it as the mark only
+ * (sectionMarkParagraph.ts). The paragraph itself stays -- the writer keeps
+ * its w:p and w:sectPr, as Word's file has them (rr43: the same
+ * document.xml either way).
+ */
+function carrierAfterDeletedBreak(doc: ProseMirrorNode, breakPos: number): FlowBlock | null {
+  if (sectionDeleteCarrierMarkOff()) return null;
+  const blocks = flowBlocks(doc);
+  const index = blocks.findIndex((block) => block.pos === breakPos);
+  if (index < 0) return null;
+  const after = blocks[index + 1];
+  const next = blocks[index + 2];
+  const before = blocks[index - 1];
+  if (!after || !next || after.node.type.name !== "paragraph" || after.node.content.size !== 0) return null;
+  if (next.node.type.name !== "sectionBreak" || next.node.attrs.breakType !== "continuous") return null;
+  if (before?.node.type.name === "sectionBreak") return null;
+  if (after.parent !== blocks[index].parent && !(after.parent.type.name === "pageBlock" && blocks[index].parent.type.name === "pageBlock")) return null;
+  if (next.parent !== after.parent) return null;
+  const source = after.node.attrs.source as { sectionMarkFolded?: unknown } | null | undefined;
+  return source && typeof source === "object" && source.sectionMarkFolded === 1 ? after : null;
+}
+
 function deleteLiveSectionBreak(
   editor: Editor,
   direction: SectionBreakDeleteDirection,
@@ -233,6 +270,12 @@ function deleteLiveSectionBreak(
         .setNodeMarkup(holder.pos, undefined, { ...holder.node.attrs, source })
         .replaceWith(resolved.pos, resolved.pos + resolved.node.nodeSize, pageBreakType.create());
     } else {
+      const carrier = carrierAfterDeletedBreak(live.doc, resolved.pos);
+      if (carrier) {
+        const source = { ...(carrier.node.attrs.source as Record<string, unknown>) };
+        delete source.sectionMarkFolded;
+        transaction.setNodeMarkup(carrier.pos, undefined, { ...carrier.node.attrs, source });
+      }
       transaction.delete(resolved.pos, resolved.pos + resolved.node.nodeSize);
     }
     transaction

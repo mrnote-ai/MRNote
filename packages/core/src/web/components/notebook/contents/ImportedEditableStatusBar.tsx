@@ -996,6 +996,24 @@ const SCRIPT_PART_CATEGORIES: ReadonlySet<string> = new Set([
   "styles", "theme", "masters", "numbering", "settings", "headers", "pictures", "charts", "pivots", "comments", "content",
 ]);
 
+/** The stories whose tracked changes a save left in the file and said so
+ * (``document:revisions_kept_unread``'s ``story``; none: the body's). */
+const KEPT_REVISION_STORIES: ReadonlySet<string> = new Set(["body", "notes", "headers", "comments"]);
+
+/** The page attributes that are a part of the document, by the words the
+ * status bar already has for that part. */
+const DOCUMENT_AREA_LABELS: Readonly<Record<string, "importStatus.scriptPart.headers" | "importStatus.sourceOnlyKind.notes" | "importStatus.sourceOnlyKind.comments">> = {
+  ...Object.fromEntries(
+    [
+      "sectionStoryGraph", "sectionBands", "headerText", "headerRich", "footerText", "footerRich",
+      "firstPageHeader", "firstPageHeaderRich", "firstPageFooter", "firstPageFooterRich",
+      "evenPageHeader", "evenPageHeaderRich", "evenPageFooter", "evenPageFooterRich",
+    ].map((key) => [key, "importStatus.scriptPart.headers" as const]),
+  ),
+  footnotes: "importStatus.sourceOnlyKind.notes",
+  commentThreads: "importStatus.sourceOnlyKind.comments",
+};
+
 function declinedControlLabel(
   control: string,
   t: ReturnType<typeof useTranslations>,
@@ -1021,7 +1039,15 @@ function declinedControlLabel(
   }
   // A setting of the whole file (the write-back overhaul, stage 3).
   if (control.startsWith("deck:")) return t("importStatus.declinedControl.deckSetting");
-  if (control.startsWith("document:")) return t("importStatus.declinedControl.documentSetting");
+  if (control.startsWith("document:")) {
+    // A page attribute that holds a part of the document the reader sees
+    // (the save names the attribute it kept back, object_decline._attr_entries):
+    // named as that part, not as a setting of the whole document -- a header
+    // or footer edit kept back read as "a setting of the whole document"
+    
+    const area = DOCUMENT_AREA_LABELS[control.slice("document:".length)];
+    return t(area ?? "importStatus.declinedControl.documentSetting");
+  }
   const key = control.replace(/^(?:element|model):/, "");
   return t(
     `importStatus.declinedControl.${DECLINED_CONTROL_MESSAGES[key] ?? "formatting"}`,
@@ -1096,6 +1122,19 @@ function declinedChangeItems(
         : entry.reason === "not_yet";
     let text: string | null = null;
     let target: DeclinedChangeTarget | null = null;
+    if (control === "document:revisions_kept_unread") {
+      // Tracked changes Accept All / Reject All left in the file as they
+      // were: the body's insertions the page shows as plain text, or a
+      // story whose tracked changes the page does not read (footnotes,
+      // headers, comments), counted, to be settled in Word.
+      const story = typeof entry.story === "string" && KEPT_REVISION_STORIES.has(entry.story) ? entry.story : "body";
+      const count = Number.isSafeInteger(entry.count) && (entry.count as number) >= 1 ? (entry.count as number) : 1;
+      text = t(`importStatus.revisionsKeptUnread.${story as "body"}` as const, { count });
+      if (seen.has(text)) continue;
+      seen.add(text);
+      items.push({ text, target: null, notYet: true, detail: null });
+      continue;
+    }
     if (Number.isSafeInteger(block) && (block as number) >= 1) {
       // A document block the file kept as it was, counted from 1; or a new
       // one the file has no place for that stands where the save removed

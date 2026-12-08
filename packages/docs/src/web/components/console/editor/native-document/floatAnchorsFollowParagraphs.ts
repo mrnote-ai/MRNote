@@ -119,6 +119,36 @@ function hostIndex(blocks: readonly Block[], index: number): number | null {
   return null;
 }
 
+/**
+ * Where Insert Table puts its table when the caret stands in the empty body
+ * paragraph at `pos` and that paragraph must stay, or null when it need not:
+ * Word inserts the table before the paragraph and keeps the paragraph (a
+ * table is always followed by one), with the floating objects anchored to it
+ * and the section mark it carries (corpus R568-D01 WALK1: a table inserted at
+ * the empty line anchoring a text box took the line's place). The table goes
+ * before the run of the paragraph's own floating objects that stand before it
+ * (a drawing stands before its paragraph), so they stay with the paragraph.
+ */
+export function tablePosBeforeKeptEmptyLine(doc: ProseMirrorNode, pos: number): number | null {
+  const blocks = bodyBlocks(doc);
+  const at = blocks.findIndex((block) => block.pos === pos);
+  const line = blocks[at];
+  if (at < 0 || !line || !line.node.isTextblock || line.node.content.size !== 0) return null;
+  const endsSection = blocks[at + 1]?.node.type.name === "sectionBreak" && blocks[at + 1]!.parent === line.parent;
+  const anchors = blocks.some((block, index) => isAnchoredFloatBlock(block.node) && hostIndex(blocks, index) === at);
+  if (!endsSection && !anchors) return null;
+  let first = at;
+  while (
+    first > 0 &&
+    blocks[first - 1]!.parent === line.parent &&
+    isAnchoredFloatBlock(blocks[first - 1]!.node) &&
+    hostIndex(blocks, first - 1) === at
+  ) {
+    first -= 1;
+  }
+  return blocks[first]!.pos;
+}
+
 /** The text blocks a deletion of [from, to) takes whole (start through mark), by index. */
 function wholeParagraphs(blocks: readonly Block[], from: number, to: number): Set<number> {
   const whole = new Set<number>();

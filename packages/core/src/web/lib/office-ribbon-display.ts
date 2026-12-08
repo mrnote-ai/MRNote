@@ -4,6 +4,7 @@
  * Licensed under the GNU AGPL v3 with the additional terms in NOTICE.md.
  */
 import { createContext, useContext, useMemo, useSyncExternalStore } from "react";
+import { onSessionSignalChange } from "./session-signal";
 
 export type RibbonLayout = "classic" | "single";
 export type RibbonShow = "always" | "tabs" | "auto";
@@ -56,9 +57,11 @@ function subscribe(listener: () => void): () => void {
   };
   window.addEventListener(EVENT, listener);
   window.addEventListener("storage", onStorage);
+  const stopSession = onSessionSignalChange(askServerOnce);
   return () => {
     window.removeEventListener(EVENT, listener);
     window.removeEventListener("storage", onStorage);
+    stopSession();
   };
 }
 

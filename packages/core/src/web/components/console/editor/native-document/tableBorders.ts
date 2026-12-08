@@ -3,15 +3,16 @@
  * Copyright (C) 2026 MRNote. SPDX-License-Identifier: AGPL-3.0-only
  * Licensed under the GNU AGPL v3 with the additional terms in NOTICE.md.
  */
-import { BULK_FILL_CHUNK_META, mappedThroughBulkFill, rebuildsAfterFill } from "./bulkFillTransaction";
+import { BULK_FILL_CHUNK_META, bulkFillRebuildAsked, mappedThroughBulkFill, rebuildsAfterFill } from "./bulkFillTransaction";
 import { editsStayInsideTextblocks } from "./textblockOnlyEdits";
+import { mergedRanges, touchedRanges } from "./touchedTextblocks";
 import { HOLDS_TABLE } from "../../../../lib/editor/sheet-facts";
 import { ptToPx } from "../../../../lib/office-units";
 import { WORD_CELL_TEXT_PX_ATTR } from "../../../../lib/text-engine/docs-lines";
 import type { Editor } from "@tiptap/core";
 import { closeHistory } from "@tiptap/pm/history";
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
-import { NodeSelection, Plugin, PluginKey, type EditorState } from "@tiptap/pm/state";
+import { NodeSelection, Plugin, PluginKey, type EditorState, type Transaction } from "@tiptap/pm/state";
 import { CellSelection, TableMap, selectedRect } from "@tiptap/pm/tables";
 import { Decoration, DecorationSet } from "@tiptap/pm/view";
 
@@ -27,7 +28,12 @@ import {
   type DocumentTableStyleVisualLayer,
 } from "../../../../lib/document-table-design-authority";
 import { OFFICE_WORD_DEFAULT_TABLE_LOOK } from "../../../../lib/office-table-style-word";
-import { normalizeCssColor } from "../extensions/TextStyling";
+import {
+  fontFamilyWithCjkRenderFallback,
+  normalizeCssColor,
+  normalizeFontFamily,
+  withThaiScriptFallback,
+} from "../extensions/TextStyling";
 import {
   documentOfficeTableStyleIdForSlot,
   documentTableStyleVisualForId,
@@ -929,6 +935,116 @@ function tableOuterRuleExcessPx(
   return (lineExcess(top) + lineExcess(bottom)) / 2;
 }
 
+/**
+ * What a Word table's style gives a run of its table that states none of its
+ * own (`tableStyleRunDefaults`, the API's `_table_style_run_defaults`, reading
+ * 558; DQ-1428): the face (a font stack), the size in points and the colour,
+ * each only where the table style states it and Normal does not (ECMA-376
+ * 17.7.2: the table style stands below the paragraph style and above the
+ * document defaults). Drawn on the table's cells as CSS custom properties a
+ * run without its own face/size/colour mark inherits; never a mark, so a save
+ * writes nothing for it (D18: a style value made a mark is saved as direct
+ * formatting).
+ */
+export interface DocumentTableStyleRunDefaults {
+  readonly fontFamily?: string;
+  readonly fontSizePt?: number;
+  readonly color?: string;
+}
+
+export function normalizeDocumentTableStyleRunDefaults(
+  value: unknown,
+): DocumentTableStyleRunDefaults | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const raw = value as Record<string, unknown>;
+  const family = normalizeFontFamily(raw.fontFamily);
+  const size =
+    typeof raw.fontSizePt === "number" &&
+    Number.isFinite(raw.fontSizePt) &&
+    raw.fontSizePt >= 1 &&
+    raw.fontSizePt <= 1638
+      ? raw.fontSizePt
+      : null;
+  const color =
+    typeof raw.color === "string" && /^#[0-9a-f]{6}$/.test(raw.color)
+      ? raw.color
+      : null;
+  if (!family && size === null && !color) return null;
+  return {
+    ...(family ? { fontFamily: family } : {}),
+    ...(size !== null ? { fontSizePt: size } : {}),
+    ...(color ? { color } : {}),
+  };
+}
+
+interface TableRunDefaultsPaint {
+  readonly attrs: Record<string, string>;
+  readonly style: readonly string[];
+}
+
+const tableRunDefaultsPaints = new WeakMap<
+  ProseMirrorNode,
+  TableRunDefaultsPaint | null
+>();
+
+function tableStyleRunDefaultsOff(): boolean {
+  return (
+    typeof window !== "undefined" &&
+    (window as { __docsTableStyleRunDefaultsOff?: boolean })
+      .__docsTableStyleRunDefaultsOff === true
+  );
+}
+
+/** The cell attributes and custom properties a table's run defaults paint,
+ *  once per table node; null for a table without them. */
+function tableRunDefaultsPaint(
+  table: ProseMirrorNode,
+): TableRunDefaultsPaint | null {
+  if (tableStyleRunDefaultsOff()) return null;
+  if (tableRunDefaultsPaints.has(table))
+    return tableRunDefaultsPaints.get(table) ?? null;
+  const defaults = normalizeDocumentTableStyleRunDefaults(
+    table.attrs.tableStyleRunDefaults,
+  );
+  let paint: TableRunDefaultsPaint | null = null;
+  if (defaults) {
+    const attrs: Record<string, string> = {};
+    const style: string[] = [];
+    // The same display routing the document's own default face gets
+    // (documentSurfaceAttrs: CJK and Thai stand-ins after the named faces).
+    const family = defaults.fontFamily
+      ? withThaiScriptFallback(fontFamilyWithCjkRenderFallback(defaults.fontFamily))
+      : null;
+    if (family) {
+      attrs["data-table-run-font"] = "true";
+      style.push("--docs-table-run-font-family:" + family);
+    }
+    if (defaults.fontSizePt !== undefined) {
+      attrs["data-table-run-size"] = String(defaults.fontSizePt);
+      style.push("--docs-table-run-font-size:" + defaults.fontSizePt + "pt");
+    }
+    if (defaults.color) {
+      attrs["data-table-run-color"] = defaults.color;
+      style.push("--docs-table-run-color:" + defaults.color);
+    }
+    paint = style.length > 0 ? { attrs, style } : null;
+  }
+  tableRunDefaultsPaints.set(table, paint);
+  return paint;
+}
+
+/** With run defaults stated, the table style's whole-table colour and size
+ *  are theirs (judged against Normal on import); its conditional regions
+ *  (header row, banding, first column) still lay their own over them. */
+function withoutWholeTableRunLook(
+  visual: DocumentTableStyleVisualAuthority,
+): DocumentTableStyleVisualAuthority {
+  const whole = { ...visual.wholeTable };
+  delete (whole as { color?: string }).color;
+  delete (whole as { fontSizePt?: number }).fontSizePt;
+  return { ...visual, wholeTable: whole };
+}
+
 function cellDecorationAttributes(
   table: ProseMirrorNode,
   cell: TableCellGeometry,
@@ -988,11 +1104,14 @@ function cellDecorationAttributes(
     !styleLayer?.color &&
     styleLayer?.bold === undefined &&
     styleLayer?.fontSizePt === undefined &&
-    !hasStyleBorders
+    !hasStyleBorders &&
+    !tableRunDefaultsPaint(table)
   ) {
     return null;
   }
   const style: string[] = [];
+  const runDefaults = tableRunDefaultsPaint(table);
+  if (runDefaults) style.push(...runDefaults.style);
   if (styleLayer?.fill) {
     style.push("--document-table-style-bg:" + styleLayer.fill);
   }
@@ -1215,6 +1334,7 @@ function cellDecorationAttributes(
     ...(styleLayer?.fontSizePt !== undefined
       ? { "data-table-style-size": String(styleLayer.fontSizePt) }
       : {}),
+    ...(runDefaults?.attrs ?? {}),
     ...(nativeGrid ? { "data-native-grid-cell-padding": String(nativeGrid.usedWidthPx) } : {}),
     ...(wordRuleExcess > 0 ? { "data-word-rule-excess": String(wordRuleExcess) } : {}),
     ...(cellTextPx !== null ? { [WORD_CELL_TEXT_PX_ATTR]: String(Number(cellTextPx.toFixed(4))) } : {}),
@@ -1318,30 +1438,98 @@ function tableGridVisual(
   return own?.visual ?? BUILT_IN_TABLE_GRID_VISUAL;
 }
 
+
+
+
+
+
+
+
+function cellBorderSpecSharedOff(): boolean {
+  return typeof window !== "undefined" && (window as Window & { __docsCellBorderSpecSharedOff?: boolean }).__docsCellBorderSpecSharedOff === true;
+}
+
+const cellBorderSpecs = new Map<string, Record<string, unknown>>();
+
+function cellBorderSpec(nativeGridPadding: string | null, owned: readonly string[]): Record<string, unknown> {
+  const make = () => ({
+    nativeGridPadding,
+    ...(owned.length > 0 ? { [TABLE_CELL_DECORATION_STYLE_PROPERTIES]: [...owned] } : {}),
+  });
+  if (cellBorderSpecSharedOff()) return make();
+  const key = JSON.stringify([nativeGridPadding, owned]);
+  let spec = cellBorderSpecs.get(key);
+  if (!spec) {
+    // A document has a handful of paddings; a bound keeps a pathological one small.
+    if (cellBorderSpecs.size > 512) cellBorderSpecs.clear();
+    spec = make();
+    cellBorderSpecs.set(key, spec);
+  }
+  return spec;
+}
+
+/** A sheet's cut tables' row counts (`logicalTableRows`), by the sheet node:
+ * a sheet no change reached is the same object in the next document. */
+const sheetLogicalRows = new WeakMap<ProseMirrorNode, ReadonlyMap<string, number>>();
+
+
+
+
+
+
+
+function logicalTableRows(doc: ProseMirrorNode): Map<string, number> {
+  const logicalRows = new Map<string, number>();
+  doc.forEach((sheet) => {
+    if (!HOLDS_TABLE.sheet(sheet)) return;
+    let own = sheetLogicalRows.get(sheet);
+    if (!own) {
+      const rows = new Map<string, number>();
+      const visit = (node: ProseMirrorNode): boolean => {
+        if (node.isTextblock) return false;
+        if (node.type.name !== "table") return true;
+        const id = node.attrs?.[TABLE_FRAGMENT_ID_ATTR];
+        if (typeof id === "string" && id) {
+          for (let local = 0; local < node.childCount; local += 1) {
+            const source = logicalTableRow(node, local);
+            rows.set(id, Math.max(rows.get(id) ?? 0, source + 1));
+          }
+        }
+        return true;
+      };
+      if (visit(sheet)) sheet.descendants(visit);
+      own = rows;
+      sheetLogicalRows.set(sheet, own);
+    }
+    for (const [id, count] of own) logicalRows.set(id, Math.max(logicalRows.get(id) ?? 0, count));
+  });
+  return logicalRows;
+}
+
 function tableBorderDecorations(
   doc: ProseMirrorNode,
   gridlines: boolean,
   preview: DocumentTableStylePreview | null,
 ): DecorationSet {
   const decorations: Decoration[] = [];
+  HOLDS_TABLE.descendants(doc, tableBorderVisitor(doc, gridlines, preview, logicalTableRows(doc), decorations));
+  return decorations.length > 0
+    ? DecorationSet.create(doc, decorations)
+    : DecorationSet.empty;
+}
+
+/** A walk's visitor that decorates every table it meets (see
+ * `tableBorderDecorations`), pushing onto `decorations`. A walk of part of
+ * the document starts at an outermost table's edge. */
+function tableBorderVisitor(
+  doc: ProseMirrorNode,
+  gridlines: boolean,
+  preview: DocumentTableStylePreview | null,
+  logicalRows: ReadonlyMap<string, number>,
+  decorations: Decoration[],
+): (node: ProseMirrorNode, pos: number) => boolean {
   const memoOn = tableBorderMemoOn();
   const lookKey = `${docAttrsId(doc)}|${gridlines ? 1 : 0}|${officeDataVersion("word-table-styles")}`;
-  // A table the pages cut is one table: its style's row bands, first and
-  
-  // continuation restarted the bands, so a row's colour followed the page).
-  const logicalRows = new Map<string, number>();
-  HOLDS_TABLE.descendants(doc, (node) => {
-    if (node.isTextblock) return false;
-    if (node.type.name !== "table") return true;
-    const id = node.attrs?.[TABLE_FRAGMENT_ID_ATTR];
-    if (typeof id === "string" && id) {
-      for (let local = 0; local < node.childCount; local += 1) {
-        const source = logicalTableRow(node, local);
-        logicalRows.set(id, Math.max(logicalRows.get(id) ?? 0, source + 1));
-      }
-    }
-    return true;
-  });
   const styleCatalog = documentTableStyleCatalogFromDoc(doc);
   const visualCatalog = new Map(
     styleCatalog.map((entry) => [
@@ -1353,7 +1541,7 @@ function tableBorderDecorations(
   // Where the Word table being walked ends: a table before that stands in
   // one of its cells.
   let wordTableEnd = -1;
-  HOLDS_TABLE.descendants(doc, (node, pos) => {
+  return (node, pos) => {
     // A text block holds no table: do not walk its inline content.
     if (node.isTextblock) return false;
     if (node.type.name !== "table") return true;
@@ -1396,11 +1584,15 @@ function tableBorderDecorations(
         ? preview.state
         : (authority?.current ??
           (editorTable ? localOfficeTableDesignState(doc, node) : null));
-    const visual = state?.styleId
+    const styledVisual = state?.styleId
       ? documentTableStyleVisualForId(doc, state.styleId, visualCatalog)
       : editorTable && node.attrs.borderless !== true
         ? tableGridVisual(gridCatalog)
         : null;
+    const visual =
+      styledVisual && tableRunDefaultsPaint(node)
+        ? withoutWholeTableRunLook(styledVisual)
+        : styledVisual;
     const styleLayers = new Map<number, DocumentTableStyleVisualLayer>();
     if (visual) {
       const look = state?.look ?? OFFICE_WORD_DEFAULT_TABLE_LOOK;
@@ -1453,10 +1645,7 @@ function tableBorderDecorations(
           ? (attrs.style ?? "").split(";").map((declaration) => declaration.split(":")[0]!.trim())
             .filter((name) => name === "padding-left" || name === "padding-right")
           : [];
-        add(cell.pos, cell.pos + cell.node.nodeSize, attrs, {
-          nativeGridPadding: attrs["data-native-grid-cell-padding"] ?? null,
-          ...(owned.length > 0 ? { [TABLE_CELL_DECORATION_STYLE_PROPERTIES]: owned } : {}),
-        });
+        add(cell.pos, cell.pos + cell.node.nodeSize, attrs, cellBorderSpec(attrs["data-native-grid-cell-padding"] ?? null, owned));
       }
     }
     for (const [from, to, attrs] of atLeastRowRuleDecorations(
@@ -1466,10 +1655,66 @@ function tableBorderDecorations(
     // Go on into the cells: a table nested in one is a table of its own, with
     
     return true;
-  });
-  return decorations.length > 0
-    ? DecorationSet.create(doc, decorations)
-    : DecorationSet.empty;
+  };
+}
+
+
+
+
+
+
+
+function tableBorderRangeOn(): boolean {
+  return (
+    typeof window === "undefined" ||
+    (window as Window & { __docsTableBorderRangeOff?: boolean }).__docsTableBorderRangeOff !== true
+  );
+}
+
+/** `[from, to)` widened to the outermost tables its ends stand in. */
+function outermostTableSpan(doc: ProseMirrorNode, from: number, to: number): [number, number] {
+  const widen = (at: number, side: -1 | 1): number => {
+    const $at = doc.resolve(at);
+    for (let depth = 1; depth <= $at.depth; depth += 1) {
+      if ($at.node(depth).type.name === "table") return side < 0 ? $at.before(depth) : $at.after(depth);
+    }
+    return at;
+  };
+  return [widen(from, -1), widen(to, 1)];
+}
+
+function sameRowCounts(a: ReadonlyMap<string, number>, b: ReadonlyMap<string, number>): boolean {
+  if (a.size !== b.size) return false;
+  for (const [id, count] of a) if (b.get(id) !== count) return false;
+  return true;
+}
+
+/** `current` mapped through `transaction`, the tables its steps reached
+ * decorated again; null when the steps reached most of the document or a cut
+ * table's row count changed (its other fragments count their bands from it):
+ * then it is built whole. */
+function rescopedTableBorderDecorations(
+  current: DecorationSet,
+  transaction: Transaction,
+  gridlines: boolean,
+): DecorationSet | null {
+  const doc = transaction.doc;
+  const logicalRows = logicalTableRows(doc);
+  if (!sameRowCounts(logicalTableRows(transaction.before), logicalRows)) return null;
+  const size = doc.content.size;
+  const ranges = mergedRanges(touchedRanges(transaction).map(([from, to]) =>
+    outermostTableSpan(doc, Math.max(0, Math.min(from, size)), Math.max(0, Math.min(to, size)))));
+  const reached = ranges.reduce((sum, [from, to]) => sum + (to - from), 0);
+  if (reached * 2 > size) return null;
+  let set = current.map(transaction.mapping, doc);
+  const stale: Decoration[] = [];
+  const fresh: Decoration[] = [];
+  for (const [from, to] of ranges) {
+    for (const item of set.find(from, to)) if (item.from >= from && item.to <= to) stale.push(item);
+    doc.nodesBetween(from, to, tableBorderVisitor(doc, gridlines, null, logicalRows, fresh));
+  }
+  if (stale.length) set = set.remove(stale);
+  return fresh.length ? set.add(doc, fresh) : set;
 }
 
 /**
@@ -1591,6 +1836,12 @@ export function createDocumentTableBorderPlugin(): Plugin<TableBorderPluginState
         else if (previewRequest?.kind === "clear") preview = null;
         else if (transaction.docChanged || transaction.selectionSet)
           preview = null;
+        // Its set built in a task of its own once a later part is in (bulkFillTransaction).
+        if (bulkFillRebuildAsked(transaction, "tableBorders")) {
+          return rebuildsAfterFill(current.decorations)
+            ? { gridlines, preview, decorations: tableBorderDecorations(transaction.doc, gridlines, preview) }
+            : current;
+        }
         if (
           !transaction.docChanged &&
           gridlines === current.gridlines &&
@@ -1619,10 +1870,17 @@ export function createDocumentTableBorderPlugin(): Plugin<TableBorderPluginState
             transaction.getMeta(BULK_FILL_CHUNK_META) === true) {
           return { gridlines, preview, decorations: mappedThroughBulkFill(current.decorations.map(transaction.mapping, transaction.doc)) };
         }
+        // A structural change with the look unchanged: the tables it reached.
+        const rescoped =
+          transaction.docChanged && gridlines === current.gridlines && preview === null && current.preview === null &&
+          !transaction.getMeta(OFFICE_TABLE_STYLES_ARRIVED_META) && !rebuildsAfterFill(current.decorations) &&
+          transaction.before.attrs === transaction.doc.attrs && tableBorderRangeOn()
+            ? rescopedTableBorderDecorations(current.decorations, transaction, gridlines)
+            : null;
         return {
           gridlines,
           preview,
-          decorations: tableBorderDecorations(
+          decorations: rescoped ?? tableBorderDecorations(
             transaction.doc,
             gridlines,
             preview,

@@ -22,7 +22,10 @@ import { writeUndefinedAsNull } from "./y-json-values";
 import { ROOM_MARKS_ATTR, atomRoomMarks, isRoomMarksCarrier, withoutAtomMarks } from "./atom-room-marks";
 
 const PRIVATE_LAYOUT = new Set(["pageBlockSizes", "pageBlockLayoutKey", "pageRegionLayoutReceipt"]);
-const ROOTS = new Set(["default", COLLABORATIVE_DOCUMENT_ATTRS_MAP]);
+// A room written by a build that kept the altChunk repair claim in the document
+// (as a root map of its own, never read as the page) is read as its page; the
+// API reads it alike (document_page_causal_crdt.COORDINATION_ROOTS).
+const ROOTS = new Set(["default", COLLABORATIVE_DOCUMENT_ATTRS_MAP, "mrnote:document-altchunk-repair-v1"]);
 const nullSets = (entries: Record<string, string[]>) =>
   new Map(Object.entries(entries).map(([name, keys]) => [name, new Set(keys)]));
 

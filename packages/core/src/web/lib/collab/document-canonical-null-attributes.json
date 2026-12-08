@@ -358,6 +358,7 @@
       "tablePositioning",
       "tableRightToLeft",
       "tableShading",
+      "tableStyleRunDefaults",
       "tableStyleTheme",
       "trackTableFormatting"
     ],

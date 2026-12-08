@@ -4378,6 +4378,12 @@ export const floatingTextBoxNodeView: NodeViewRenderer = (props) =>
 /** Each frame wrapper's chrome, so the layout pass can lay it over the frame. */
 const chromes = new WeakMap<HTMLElement, TextBoxFrameChromeView>();
 
+/** `window.__docsFloatPassObservedOn = true`: the float layout pass writes
+ * with ProseMirror's DOM observer running, as before (A/B). */
+function floatPassObservedOn(view: EditorView): boolean {
+  return (view.dom.ownerDocument.defaultView as (Window & { __docsFloatPassObservedOn?: boolean }) | null)?.__docsFloatPassObservedOn === true;
+}
+
 /** Lays out the floating objects; returns what it found, null when the editor is not shown. */
 function layout(view: EditorView): LayoutObjects | null {
   const root = view.dom as HTMLElement;
@@ -5095,19 +5101,31 @@ export const FloatingTextBoxLayout = Extension.create({
               const passStarted = performance.now();
               let objects: LayoutObjects | null = null;
               try {
-                objects = layout(view);
-                if (reflowChains(view)) objects = layout(view);
-                // A line-level break between linked boxes; a reservation that
-                // changed hands its push-out to the chain pass once more.
-                if (layoutChainContinuations(view) && reflowChains(view)) {
-                  objects = layout(view);
-                  layoutChainContinuations(view);
-                }
-                if (objects) orderOverhangingPages(view, markFloatOverhangs(objects.all), overhangOrder);
-                if (objects) {
-                  bandHoles.intruders = bodyObjectsInBandAreas(view, objects.all, floatPaintOf);
-                  recutBands();
-                }
+                // The pass writes the objects' placement (their styles, float
+                // modes and shadow specs) into the editor's DOM: ProseMirror
+                // must not read those writes back as edits. Observed, every
+                // pass left a few hundred records for the next read-back
+                // (R493-D50: 218 passes, each a figure's style and float
+                // shadow, each picture's float mode and css, the shadow
+                
+                // `window.__docsFloatPassObservedOn = true`: observed, as before.
+                const pass = (): LayoutObjects | null => {
+                  let found = layout(view);
+                  if (reflowChains(view)) found = layout(view);
+                  // A line-level break between linked boxes; a reservation that
+                  // changed hands its push-out to the chain pass once more.
+                  if (layoutChainContinuations(view) && reflowChains(view)) {
+                    found = layout(view);
+                    layoutChainContinuations(view);
+                  }
+                  if (found) orderOverhangingPages(view, markFloatOverhangs(found.all), overhangOrder);
+                  if (found) {
+                    bandHoles.intruders = bodyObjectsInBandAreas(view, found.all, floatPaintOf);
+                    recutBands();
+                  }
+                  return found;
+                };
+                objects = floatPassObservedOn(view) ? pass() : measureOutsideEditorObservation(view, pass);
               } catch {
                 // A frame that cannot be measured keeps its last geometry;
                 // losing a position is never worth losing the editor.

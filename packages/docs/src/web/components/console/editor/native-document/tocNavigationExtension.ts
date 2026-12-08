@@ -380,20 +380,33 @@ function drawLinkTargets(view: EditorView): void {
   fillHollowPagesWhere(view, mayBeLinkTarget);
 }
 
+/**
+ * Go to the place in this document a link names (`#name`, `#bookmark:name`):
+ * scroll there, select it as Word does, flash it. Every way a place link is
+ * followed (Ctrl/Cmd+Click on text or a picture, Open Hyperlink) comes here
+ * (documentLinkFollow.ts). Whether the place was found.
+ */
+export function goToInternalLink(view: EditorView, href: string): boolean {
+  const anchor = document.createElement("a");
+  anchor.setAttribute("href", href);
+  drawLinkTargets(view);
+  const target = resolveInternalLinkTarget(view.dom as HTMLElement, anchor);
+  if (!target) return false;
+  scrollTocHeadingIntoView(target);
+  selectInternalLinkTarget(view, target);
+  const flash = target.closest<HTMLElement>("p,h1,h2,h3,h4,h5,h6,li,td,th") ?? target;
+  flash.classList.add("toc-jump-flash");
+  window.setTimeout(() => flash.classList.remove("toc-jump-flash"), 1200);
+  return true;
+}
+
 function followInternalLink(view: EditorView, event: MouseEvent): boolean {
   const anchor = internalLinkAnchor(event.target);
   if (!anchor || !view.dom.contains(anchor)) return false;
   event.preventDefault();
   const follow = event.metaKey || event.ctrlKey || event.button === 1 || !view.editable;
   if (!follow) return false;
-  drawLinkTargets(view);
-  const target = resolveInternalLinkTarget(view.dom as HTMLElement, anchor);
-  if (!target) return true;
-  scrollTocHeadingIntoView(target);
-  selectInternalLinkTarget(view, target);
-  const flash = target.closest<HTMLElement>("p,h1,h2,h3,h4,h5,h6,li,td,th") ?? target;
-  flash.classList.add("toc-jump-flash");
-  window.setTimeout(() => flash.classList.remove("toc-jump-flash"), 1200);
+  goToInternalLink(view, anchor.getAttribute("href") ?? "");
   return true;
 }
 

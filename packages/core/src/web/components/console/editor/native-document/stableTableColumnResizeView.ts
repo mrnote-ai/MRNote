@@ -74,6 +74,7 @@ import {
   wordTableDisplayMarginLeftPx,
 } from "./wordTableAutofitDisplay";
 import { readWordTableLayout, wordCellHorizontalMargins } from "./wordTableLayout";
+import { measureOutsideEditorObservation } from "./documentLayoutStatus";
 import { clipToVisibleEditor } from "./visibleEditorClip";
 
 /** Whether the table stands inside a table cell (a nested table). */
@@ -139,8 +140,27 @@ function noWrapEveryColumn(node: ProseMirrorNode, columns: number): boolean {
   return true;
 }
 
+
+
+
+
+
+
+
+function sameValueWrites(): boolean {
+  return typeof window !== "undefined" && (window as Window & { __docsTableSameValueWritesOn?: boolean }).__docsTableSameValueWritesOn === true;
+}
+function writeTableAttr(element: Element, name: string, value: string): void {
+  if (sameValueWrites() || element.getAttribute(name) !== value) element.setAttribute(name, value);
+}
+function writeTableStyle(element: HTMLElement, name: string, value: string, priority = ""): void {
+  if (sameValueWrites() || element.style.getPropertyValue(name) !== value || element.style.getPropertyPriority(name) !== priority) {
+    element.style.setProperty(name, value, priority);
+  }
+}
+
 function syncNativeGridDisplay(table: HTMLTableElement, colgroup: HTMLTableColElement, node: ProseMirrorNode, view?: EditorView | null): void {
-  if (node.attrs.tableRightToLeft === true || readWordTableLayout(node.attrs)?.bidiVisual) table.dataset.wordBidiVisual = "true";
+  if (node.attrs.tableRightToLeft === true || readWordTableLayout(node.attrs)?.bidiVisual) writeTableAttr(table, "data-word-bidi-visual", "true");
   else delete table.dataset.wordBidiVisual;
   const nativeWidths = nativeTableGridWidths(node);
   // A table inside a cell that states no native grid (an imported nested
@@ -164,15 +184,15 @@ function syncNativeGridDisplay(table: HTMLTableElement, colgroup: HTMLTableColEl
   const widths = (floored && floored.length === nativeWidths?.length ? [...floored] : null) ??
     nativeWidths ?? (isNestedTable(table) ? nestedTableColumnWidths(node) : null);
   const nativeBox = nativeWidths && view ? documentNativeTableGridBorderProfile(view.state, node) : null;
-  if (nativeBox) table.setAttribute(NATIVE_GRID_USED_WIDTH_ATTR, String(nativeBox.usedWidthPx));
+  if (nativeBox) writeTableAttr(table, NATIVE_GRID_USED_WIDTH_ATTR, String(nativeBox.usedWidthPx));
   else table.removeAttribute(NATIVE_GRID_USED_WIDTH_ATTR);
   if (nativeBox) {
     // w:gridCol describes shared grid-edge distances. A collapsed CSS outer
     // box also contains half of each outer border. Use the engine's measured
     // width explicitly: WebKit's table content-box differs from Chromium's.
-    table.dataset.nativeGridBorderBox = "true";
-    table.style.boxSizing = "border-box";
-    table.style.border = nativeBox.css;
+    writeTableAttr(table, "data-native-grid-border-box", "true");
+    writeTableStyle(table, "box-sizing", "border-box");
+    writeTableStyle(table, "border", nativeBox.css);
   } else if (table.dataset.nativeGridBorderBox === "true") {
     table.removeAttribute("data-native-grid-border-box");
     table.style.removeProperty("box-sizing");
@@ -191,19 +211,19 @@ function syncNativeGridDisplay(table: HTMLTableElement, colgroup: HTMLTableColEl
     return;
   }
   const total = widths.reduce((sum, value) => sum + value, 0);
-  table.dataset.nativeGridDisplay = "true";
+  writeTableAttr(table, "data-native-grid-display", "true");
   // Its narrowest contents need more than its share of the text column (or, of
   // no width of its own, more than the column): Word draws it as wide as they
   // need, up to the right margin from where it starts (wordShareTableGrowthFor).
   const grown = floored ? wordShareTableGrowthFor(view, node) : null;
   if (grown !== null) {
-    table.setAttribute(WORD_SHARE_GROWN_ATTR, "true");
-    table.style.width = `${grown + (nativeBox?.usedWidthPx ?? 0)}px`;
-    table.style.maxWidth = "none";
+    writeTableAttr(table, WORD_SHARE_GROWN_ATTR, "true");
+    writeTableStyle(table, "width", `${grown + (nativeBox?.usedWidthPx ?? 0)}px`);
+    writeTableStyle(table, "max-width", "none");
     for (let index = 0; index < widths.length; index += 1) {
       const column = colgroup.children[index] as HTMLTableColElement | undefined;
       if (column) {
-        column.style.width = `${widths[index] / total * 100}%`;
+        writeTableStyle(column, "width", `${widths[index] / total * 100}%`);
         column.style.removeProperty("min-width");
       }
     }
@@ -226,12 +246,12 @@ function syncNativeGridDisplay(table: HTMLTableElement, colgroup: HTMLTableColEl
     !noWrapEveryColumn(node, widths.length)
     ? wordLayout.preferredWidthTwips / 15 : null;
   if (statedPx !== null) {
-    table.style.width = `${nativeBox ? statedPx + nativeBox.usedWidthPx : statedPx}px`;
-    table.style.maxWidth = "none";
+    writeTableStyle(table, "width", `${nativeBox ? statedPx + nativeBox.usedWidthPx : statedPx}px`);
+    writeTableStyle(table, "max-width", "none");
     for (let index = 0; index < widths.length; index += 1) {
       const column = colgroup.children[index] as HTMLTableColElement | undefined;
       if (column) {
-        column.style.width = `${widths[index] / total * 100}%`;
+        writeTableStyle(column, "width", `${widths[index] / total * 100}%`);
         column.style.removeProperty("min-width");
       }
     }
@@ -254,12 +274,12 @@ function syncNativeGridDisplay(table: HTMLTableElement, colgroup: HTMLTableColEl
     // margin (corpus R36-D30: shrinking it wrapped every row's text onto
     // more lines and the 12-page table took 13 pages). So does a table whose
     // absolute preferred width is wider than the column (R116-D16).
-    table.style.width = `${nativeBox ? total + nativeBox.usedWidthPx : total}px`;
-    table.style.maxWidth = "none";
+    writeTableStyle(table, "width", `${nativeBox ? total + nativeBox.usedWidthPx : total}px`);
+    writeTableStyle(table, "max-width", "none");
     for (let index = 0; index < widths.length; index += 1) {
       const column = colgroup.children[index] as HTMLTableColElement | undefined;
       if (column) {
-        column.style.width = `${widths[index]}px`;
+        writeTableStyle(column, "width", `${widths[index]}px`);
         column.style.removeProperty("min-width");
       }
     }
@@ -294,9 +314,9 @@ function syncNativeGridDisplay(table: HTMLTableElement, colgroup: HTMLTableColEl
     const share = `${preferredPct / 50}%`;
     const indented = room !== "100%";
     const outset = textAlignedTableOutsetPx(node);
-    table.style.width = outset > 0 ? `calc(${share} + ${outset}px)` : share;
+    writeTableStyle(table, "width", outset > 0 ? `calc(${share} + ${outset}px)` : share);
     // The stylesheet's max-width: 100% would take the reach back.
-    if (outset > 0 || preferredPct > 5000 || indented) table.style.maxWidth = "none";
+    if (outset > 0 || preferredPct > 5000 || indented) writeTableStyle(table, "max-width", "none");
     else table.style.removeProperty("max-width");
   } else {
     // The grid (its rules' centres) is what fits the column; a native border
@@ -312,17 +332,17 @@ function syncNativeGridDisplay(table: HTMLTableElement, colgroup: HTMLTableColEl
     // lines and the page ran 72 px longer.
     const outset = textAlignedTableOutsetPx(node);
     const reach = (extraPx: number) => (extraPx > 0 ? `calc(${room} + ${extraPx}px)` : room);
-    table.style.width = nativeBox
+    writeTableStyle(table, "width", nativeBox
       ? `min(${total + nativeBox.usedWidthPx}px, ${reach(nativeBox.usedWidthPx + outset)})`
-      : `min(${total}px, ${reach(outset)})`;
+      : `min(${total}px, ${reach(outset)})`);
     // The stylesheet's max-width: 100% would clip that rule (or reach) again.
-    if (nativeBox || outset > 0) table.style.maxWidth = "none";
+    if (nativeBox || outset > 0) writeTableStyle(table, "max-width", "none");
     else table.style.removeProperty("max-width");
   }
   for (let index = 0; index < widths.length; index += 1) {
     const column = colgroup.children[index] as HTMLTableColElement | undefined;
     if (column) {
-      column.style.width = `${widths[index] / total * 100}%`;
+      writeTableStyle(column, "width", `${widths[index] / total * 100}%`);
       column.style.removeProperty("min-width");
     }
   }
@@ -948,12 +968,15 @@ export class StableTableColumnResizeView extends TableView {
     }
     // Whether the table is nested shows only once ProseMirror has put the
     // view into its cell, right after this constructor.
-    queueMicrotask(() => {
+    // (After ProseMirror's update, which wrote the view with its observer
+    // stopped: these writes are the table's own layout, not an edit to read
+    
+    queueMicrotask(() => measureOutsideEditorObservation(this.editorView, () => {
       this.settleWordTableOutdent();
       if (this.dom.parentElement && isNestedTable(this.table)) {
         syncNativeGridDisplay(this.table, this.colgroup, this.node, this.editorView);
       }
-    });
+    }));
     tableResizeViews.set(this.table, this);
     // Another member dragging a column border: its widths are drawn here
     // while the hand is down, as this desk draws its own drag.
@@ -1181,7 +1204,7 @@ export class StableTableColumnResizeView extends TableView {
     if (tableResizeViews.get(this.table) !== this) return;
     if (!this.table.isConnected) {
       if (frames < 120 && typeof requestAnimationFrame === "function") {
-        requestAnimationFrame(() => this.settleWordTableOutdent(frames + 1));
+        requestAnimationFrame(() => measureOutsideEditorObservation(this.editorView, () => this.settleWordTableOutdent(frames + 1)));
       }
       return;
     }
@@ -1204,7 +1227,7 @@ export class StableTableColumnResizeView extends TableView {
     const nextNames = new Set<string>();
     for (const [name, value] of Object.entries(attrs)) {
       if (name === "style" || value === null || value === undefined) continue;
-      this.table.setAttribute(name, String(value));
+      writeTableAttr(this.table, name, String(value));
       nextNames.add(name);
     }
     for (const name of this.renderedAttributeNames) {
@@ -1218,7 +1241,7 @@ export class StableTableColumnResizeView extends TableView {
       const name = style.item(index);
       // Column geometry is owned by TableView and the native display fit.
       if (name === "width" || name === "min-width" || name === "max-width") continue;
-      this.table.style.setProperty(name, style.getPropertyValue(name), style.getPropertyPriority(name));
+      writeTableStyle(this.table, name, style.getPropertyValue(name), style.getPropertyPriority(name));
       nextStyles.add(name);
     }
     for (const name of this.renderedStyleNames) {

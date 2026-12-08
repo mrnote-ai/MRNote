@@ -5,6 +5,7 @@
  * Licensed under the GNU AGPL v3 with the additional terms in NOTICE.md.
  */
 import { officePrintedUnderlineDots } from "@mrnote/core/web/lib/spreadsheet/office-printed-underline.ts";
+import { noteDocumentEditable } from "@mrnote/core/web/lib/document-editable.ts";
 import { sheetSaveStallFace, useSaveSurfaceStallReport } from "@mrnote/core/web/lib/save-stall-report.ts";
 import { onlyofficeInitialZoom } from "@mrnote/core/web/lib/embed/onlyoffice-frame.ts";
 import { stackPrimaryFamily } from "@mrnote/core/web/lib/office-fonts/hangul-em.ts";
@@ -87,10 +88,10 @@ import {
   withSpreadsheetEquationBoxBody,
 } from "../../../lib/spreadsheet/equation-box";
 import { DEFAULT_CELL_FONT_SIZE_PT, SpreadsheetCellIndexes, borderLineWidthPx, cellFontTallerThanDefault, cellTextScripted, cellTextTurned, cellTextWraps } from "../../../lib/spreadsheet/cell-indexes";
-import { advancesOf, OFFICE_COMPLEX_WRAP_TEXT, OFFICE_SMALL_EM_DIGIT_MAX_ZOOM, officeDigitPx, officeSmallEmDigitPx } from "@mrnote/core/web/lib/spreadsheet/office-hinted-wrap.ts";
+import { advancesOf, OFFICE_COMPLEX_WRAP_TEXT, OFFICE_SMALL_EM_DIGIT_MAX_ZOOM, officeComplexOtherAdvances, officeComplexPieceKnown, officeDigitPx, officeHintedWrapRoom, officeSmallEmDigitPx } from "@mrnote/core/web/lib/spreadsheet/office-hinted-wrap.ts";
 import { officeArabicWrapAdvances } from "@mrnote/core/web/lib/spreadsheet/office-arabic.ts";
 import { officeSymbolText } from "../../../lib/spreadsheet/office-symbol-fonts";
-import { OFFICE_PRINTED_GDI_MIDDLE_RISE_DOTS, OFFICE_PRINTED_GDI_TOP_DOTS, OFFICE_PRINTED_MERGED_MIDDLE_RISE_DOTS, OFFICE_PRINTED_TEXT_DROP_DOTS, officeBottomPitch, officeBottomRiseDots, officePrintedBoxDots, officePrintedGdiLineDots, officePrintedGothicDescentDots, officePrintedGothicTopDots, officePrintedDescentDots, officePrintedTopDots, officeMergedRowsRiseDots, officeMergedWrappedExtraDots, officePrintedBaselineShiftPx, officePrintedBaselineSnapPx, officeThickBottomRiseDots } from "../../../lib/spreadsheet/office-wrapped-bottom";
+import { OFFICE_PRINTED_GDI_MIDDLE_RISE_DOTS, OFFICE_PRINTED_GDI_TOP_DOTS, OFFICE_PRINTED_MERGED_MIDDLE_RISE_DOTS, OFFICE_PRINTED_TEXT_DROP_DOTS, officeBottomPitch, officeBottomRiseDots, officeWrappedMiddleGapPx, officePrintedBoxDots, officePrintedGdiLineDots, officePrintedGothicDescentDots, officePrintedGothicTopDots, officePrintedDescentDots, officePrintedTopDots, officeMergedRowsRiseDots, officeMergedWrappedExtraDots, officePrintedBaselineShiftPx, officePrintedBaselineSnapPx, officeThickBottomRiseDots } from "../../../lib/spreadsheet/office-wrapped-bottom";
 import { officeNormalWrapFirst, officeSpacedWraps, officeWrapSpacedAt } from "../../../lib/spreadsheet/office-complex-wrap";
 import { SpreadsheetRowRevisions } from "../../../lib/spreadsheet/row-revisions";
 import { revealGridWindowRows, spreadsheetGridVisibleRows } from "../../../lib/spreadsheet/grid-scroll";
@@ -191,7 +192,7 @@ import {
   type SpreadsheetFindTab,
 } from "./spreadsheet/SpreadsheetFindReplaceDialog";
 
-import { measureNativeLineAdvance, nativeAutoRowIsNumeric, nativeParagraphFontStyle, nativeParagraphLinePitch, nativeStrutBaselinePx, nativeTextParagraphWithoutLayout, NATIVE_KEEP_SPACE_MARK, NATIVE_PRINTED_ROOM_MARK } from "../../../lib/spreadsheet/native-text-layout";
+import { measureNativeComplexLineWidth, measureNativeLineAdvance, nativeAutoRowIsNumeric, nativeParagraphFontStyle, nativeParagraphLinePitch, nativeStrutBaselinePx, nativeTextParagraphWithoutLayout, NATIVE_KEEP_SPACE_MARK, NATIVE_PRINTED_ROOM_MARK } from "../../../lib/spreadsheet/native-text-layout";
 
 import { invertSheetOwnHistory, type SheetOwnHistoryState } from "../../../lib/spreadsheet/own-history";
 
@@ -833,6 +834,7 @@ import { calculationRuleKey, type CalculationRuleRequest } from "@mrnote/core/we
 import { calculationRuleRequests } from "../../../lib/spreadsheet/calculation-rule-requests";
 import { excelFontRecordOf, excelWindowsDrawnFaces, type ExcelFontRecordClass } from "@mrnote/core/web/lib/office-fonts/excel-windows-faces.ts";
 import { firstPaintFormulaResults, localArithmeticWorkbookResults } from "@mrnote/core/web/lib/spreadsheet/stored-formula-results.ts";
+import { TILED_BODY_FOLLOW_CHECK_MS, TiledBodyFollow, tiledBodyMovedUnderTiles, tiledBodyReadKeepsPlaces, tiledFollowOutstanding } from "../../../lib/spreadsheet/tiled-body-follow";
 import { findInTiles, POLL_SOON_MS as TILED_POLL_SOON_MS, storedBodyCellKeys, structuredTiledMarker, TiledSheets, forgetPreparedTiledSheets, preparedTiledSheets, tiledRangeStatistics, trustTiledResults, type StructuredTiledOpening, type TiledRangeStatistics } from "../../../lib/spreadsheet/tiled-sheets";
 
 /** Conditional-format kinds that read their whole range (min/max or range
@@ -1934,7 +1936,7 @@ import { columnLabel, spreadsheetRangeA1 } from "./spreadsheet/spreadsheetRangeA
 import { fetchDeferredChartObjects, pendingChartIds, pendingCharts, withDeferredChartsFilled } from "../../../lib/spreadsheet/deferred-charts";
 import { fetchDeferredSheetBodies, pendingSheetIds, rememberPlaceholderSheet, sheetsStillLoading, storedContentWithSheetsFilled, storedPlaceholderSheet } from "../../../lib/spreadsheet/deferred-sheets";
 import { isWorkbookStillLoadingError, loadingCommitRefusal, progressiveImportOf, progressiveImportOfBody, rowStillLoading, rowsStillToCome, wholeWorkbookArrived, type ProgressiveImport } from "../../../lib/spreadsheet/progressive-import";
-import { registerLiveEditor, type LiveContent, type LiveLineEdit as LiveLineEditInput, type LiveSpreadsheetEditor } from "@mrnote/core/web/lib/live-editor-registry.ts";
+import { openUpgradeStateOf, registerLiveEditor, type LiveContent, type LiveLineEdit as LiveLineEditInput, type LiveSpreadsheetEditor } from "@mrnote/core/web/lib/live-editor-registry.ts";
 import { emptySheet, hasPersistedContentVersion, normalizeObjects, normalizeSheets, type NormalizeSheetsOutcome, normalizeSpreadsheetAdvancedFilterState, restoreSetAsideValues, type SpreadsheetSetAsideValue } from "./spreadsheet/spreadsheetNormalizeSheets";
 import { sheetAfterCheckboxDelete } from "../../../lib/spreadsheet/checkbox-delete";
 import { filterCriteriaMovedFrom, filterCriteriaSignature, filtersToApply, storedFilterHiddenRows, withFilterResult } from "@mrnote/core/web/lib/spreadsheet/filter-result.ts";
@@ -4214,7 +4216,7 @@ function SpreadsheetWindow({
     sheetId: string; sheets: SheetModel[]; referenceStyle: ReferenceStyle;
     /** Another member's sorts the page read brings: the active cell and an
      * open entry go with their records. */
-    sorts?: readonly Extract<SheetServerMove, { kind: "sort" }>[];
+    sorts?: readonly Extract<SheetServerMove, { kind: "sort" | "shift" }>[];
   }) => void>(() => {});
   // Excel's data-entry return: after tabbing across a row, Enter goes to the
   // row below IN THE COLUMN THE TAB RUN STARTED FROM, so a table is typed row
@@ -7074,6 +7076,11 @@ function SpreadsheetWindow({
   const tiledLineMoveEditRef = useRef<FollowedServerMove[] | null>(null);
   /** What was typed before that page read arrived (the lines as they were). */
   const tiledLineMoveTypedBeforeRef = useRef<Map<string, SpreadsheetCell | undefined> | null>(null);
+  /** A body the room brought moved cells under the tiles read so far (a column
+   * deleted through the API): the window shows that body without them until
+   * it has followed the move (followRemoteBodyMove). */
+  const tiledRemoteBodyMovedRef = useRef(false);
+  const followRemoteBodyMoveRef = useRef<(tries?: number) => Promise<void>>(async () => {});
   const handleLoadedPage = useCallback(
     (loadedPage: PageItem, source?: AutosavedPageLoadSource) => {
       const preserveSessionView =
@@ -7150,10 +7157,31 @@ function SpreadsheetWindow({
           // is typed is kept aside and laid on afterwards.
           const keepTyped = loadedViewPageRef.current === loadedPage.id && live.length > 0;
           if (keepTyped && tiled.holdsEveryTile(live)) tiled.collect(live);
+          // A body the room brought that moved cells under the tiles read so
+          // far (a column deleted through the API, before any poll named the
+          // deletion): the tiles still name the places from before it, and
+          // laid on it they put a record's cells under another column's header
+          // -- Notes over the deleted Hours' numbers -- which a save could
+          
+          // nothing is compared with the tiles meanwhile (what was typed is
+          // already waiting, under the places it was typed at), and the
+          // window follows the move: the line edits are asked for first, so
+          // the cells waiting move with their lines and are refused where they
+          // were, and the tiles and the body are read again together.
+          // (Until followed, every body the room brings is taken so: the window
+          // holds none of the tiles' cells to lay it against.)
+          const movedUnderTiles = source === "remote" && keepTyped && !tiledLineMoveLoadRef.current &&
+            !importSwitchingRef.current && (tiledRemoteBodyMovedRef.current || tiledBodyMovedUnderTiles(live, incomingSheets));
+          tiledRemoteBodyMovedRef.current = movedUnderTiles;
           tiled.acceptBody(incomingSheets, storedBodyCellKeys(loadedContent));
-          tiled.reapply();
-          incomingSheets = tiled.apply(incomingSheets);
-          if (keepTyped) incomingSheets = tiled.keepUnsaved(incomingSheets, live);
+          if (movedUnderTiles) {
+            tiled.holdCollect(true);
+            setTimeout(() => void followRemoteBodyMoveRef.current(), 0);
+          } else {
+            tiled.reapply();
+            incomingSheets = tiled.apply(incomingSheets);
+            if (keepTyped) incomingSheets = tiled.keepUnsaved(incomingSheets, live);
+          }
         }
         markImportSwitch(`load-tiled:${source ?? "load"}`, loadStartedAt);
       }
@@ -7407,9 +7435,11 @@ function SpreadsheetWindow({
             : loadedActiveSheetIndex >= 0 ? loadedActiveSheetIndex : 0);
       // Another member's sort this page read brings (sheet-reload5): the
       // active cell, the selection and an open entry go with their records,
-      // as the typed cells do (heldCellsAfterLineEdit).
-      const ownSorts = (ownLineMove ?? []).filter((move): move is Extract<SheetServerMove, { kind: "sort" }> =>
-        !isFollowedLineEdit(move) && move.kind === "sort");
+      // as the typed cells do (heldCellsAfterLineEdit). A table's column
+      // deleted through the API (cells shifted along the table's rows): they
+      // go with their columns.
+      const ownSorts = (ownLineMove ?? []).filter((move): move is Extract<SheetServerMove, { kind: "sort" | "shift" }> =>
+        !isFollowedLineEdit(move) && (move.kind === "sort" || move.kind === "shift"));
       if (preserveSessionView && previousActiveId && retainedActiveIndex >= 0 && (remoteLineEdits.length > 0 || ownSorts.length > 0)) {
         followRemoteLineEditsRef.current(remoteLineEdits, {
           sheetId: previousActiveId,
@@ -8186,6 +8216,16 @@ function SpreadsheetWindow({
     return () => window.cancelAnimationFrame(frame);
   }, [surfaceLoaded]);
   useEffect(() => () => surfaceReadinessRef.current?.({ ready: false, pageCount: null }), []);
+  // Its grid loaded and drawn, whoever hosts it: the workbook takes input (lib/document-editable).
+  useEffect(() => {
+    if (!surfaceLoaded) return;
+    let frame = window.requestAnimationFrame(() => {
+      frame = window.requestAnimationFrame(() => {
+        if (rootRef.current?.isConnected) noteDocumentEditable();
+      });
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [surfaceLoaded]);
 
   // Let the window chrome guard against closing with an unsaved draft.
   const embeddedRevisionRef = useRef(embeddedWorkbook?.revision);
@@ -18337,6 +18377,73 @@ function SpreadsheetWindow({
     if (!font) return emptyColumnFonts.floorDescent;
     return font.standing ? 0 : officeCombinedRowParts([font])?.descent ?? 0;
   }, [emptyColumnFonts, sheet.rowStyles, lineStyleFont]);
+  // The row's baseline: the deepest descent of its bottom-aligned cells'
+  // faces, a value's or an empty cell's, in any column (lookwin p106-lw:
+  // Arial 10 beside a Calibri 20 "x", or an empty Calibri 11 cell, stands on
+  // theirs; a top-aligned one moves nothing; R214-X27). The API's writer is
+  // the same (office_row_descent).
+  const pageLayoutRowDescentOf = useCallback((row: number): number => {
+    const cache = rowDescentCache.current;
+    if (cache.cells !== sheet.cells) {
+      cache.cells = sheet.cells;
+      cache.byRow = undefined;
+      cache.descent = new Map();
+    }
+    const known = cache.descent.get(row);
+    if (known !== undefined) return known;
+    if (!cache.byRow) {
+      const byRow = new Map<number, number[]>();
+      for (const key in sheet.cells) {
+        const separator = key.indexOf(":");
+        const keyRow = Number(key.slice(0, separator));
+        const keyCol = Number(key.slice(separator + 1));
+        if (!Number.isInteger(keyRow) || !Number.isInteger(keyCol)) continue;
+        const list = byRow.get(keyRow);
+        if (list) list.push(keyCol);
+        else byRow.set(keyRow, [keyCol]);
+      }
+      cache.byRow = byRow;
+    }
+    let deepest = 0;
+    for (const other of cache.byRow.get(row) ?? []) {
+      const otherStyle = sheet.cells[`${row}:${other}`]?.style;
+      if (otherStyle?.verticalAlign === "top" || otherStyle?.verticalAlign === "middle" || otherStyle?.verticalJustify
+        || cellTextIsOriented(otherStyle)) continue;
+      const drawn = pageLayoutCellStyle(row, other) ?? {};
+      const face = typeof drawn.fontFamily === "string" ? stackPrimaryFamily(drawn.fontFamily) : "";
+      const px = typeof drawn.fontSize === "number" ? drawn.fontSize : Number.NaN;
+      if (!face || !(px > 0)) continue;
+      const parts = officeCombinedRowParts([{ family: face, sizePt: px * 0.75, bold: drawn.fontWeight === "bold" || Number(drawn.fontWeight) >= 600,
+        italic: drawn.fontStyle === "italic" }]);
+      if (parts && parts.descent > deepest) deepest = parts.descent;
+      // A rich line kept on one line stands the row's baseline at every
+      // run's face: one Cambria Math run's deep descent lifts the row's other
+      // bottom-aligned text to near its top (lookwin lw241 cm, R549-X04 B62;
+      // the API's office_row_descent alike).
+      const otherCell = sheet.cells[`${row}:${other}`];
+      const runs = otherCell && !cellTextWraps(otherStyle) ? normalizeCellRuns(otherCell.runs, otherCell.value ?? "") : undefined;
+      if (runs?.length) {
+        const runFaces = runs.map((run) => {
+          const css = fontRunStyle(run.style);
+          const runFace = typeof css.fontFamily === "string" && css.fontFamily ? stackPrimaryFamily(css.fontFamily) : face;
+          const runPx = typeof css.fontSize === "number" ? css.fontSize
+            : typeof css.fontSize === "string" && css.fontSize.endsWith("%") ? px * Number.parseFloat(css.fontSize) / 100 : px;
+          const weight = css.fontWeight ?? drawn.fontWeight;
+          return { family: runFace, sizePt: runPx * 0.75, bold: weight === "bold" || Number(weight) >= 600,
+            italic: (css.fontStyle ?? drawn.fontStyle) === "italic",
+            ...(run.style?.superscript ? { script: "super" as const } : run.style?.subscript ? { script: "sub" as const } : {}) };
+        });
+        const rich = officeCombinedRowParts(runFaces);
+        if (rich && rich.descent > deepest) deepest = rich.descent;
+      }
+    }
+    cache.descent.set(row, deepest);
+    return deepest;
+  }, [sheet.cells, pageLayoutCellStyle, fontRunStyle]);
+  // Printed, a row's number stands on its bottom-aligned cells' baseline
+  // (lookwin lw209/big; the API's writer alike).
+  const printedRowDescent = useCallback((row: number): number | undefined =>
+    Math.max(rowFloorDescent(row) ?? 0, pageLayoutRowDescentOf(row)), [rowFloorDescent, pageLayoutRowDescentOf]);
 
   // Windows Excel's wrap inputs beyond a cell's face (an imported Windows
   // grid): the workbook's Normal max digit width, which steps its wrap room
@@ -18491,6 +18598,20 @@ function SpreadsheetWindow({
     }
     return undefined;
   }, [sheet.nativeGrid?.rowMetrics, sheet.nativeGrid?.font, sheet.cells, sheet.defaultStyle, fileHidesRows, sheetZoomScale, sheet.freezeRows, sheetOpeningTopRow, pageLayoutCellStyle]);
+  // The rows of a Windows grid holding a Superscript / Subscript cell or run,
+  // as a key: one string while they stay the same, so an edit elsewhere keeps
+  // every cell's measurement (the literal-edit replay compares it by value).
+  const scriptedRowsKey = useMemo(() => {
+    if (nativeGrid?.dpi !== 96) return "";
+    const rows = new Set<number>();
+    for (const key of cellIndex.autoHeightKeys) {
+      if (!cellTextScripted(sheet.cells[key])) continue;
+      const row = Number(key.slice(0, key.indexOf(":")));
+      if (Number.isInteger(row)) rows.add(row);
+    }
+    return [...rows].sort((a, b) => a - b).join(",");
+  }, [nativeGrid?.dpi, cellIndex.autoHeightKeys, sheet.cells]);
+  const scriptedRows = useMemo(() => new Set(scriptedRowsKey ? scriptedRowsKey.split(",").map(Number) : []), [scriptedRowsKey]);
   // Whether a cell's own face (its family, bold, size) could stand a line
   // taller than the default row on a Windows grid, by that face alone over
   // the unformatted rows' empty faces: one answer a face, so a sheet whose
@@ -18549,7 +18670,21 @@ function SpreadsheetWindow({
         const bottom = (rowEmptyFonts(faceRow) ?? []).filter((font) => !font.standing);
         return Math.max(officeRowHeight(face), officeCombinedRowHeight([face, ...bottom]) ?? 0) > displayDefaultRowHeight;
       })();
-      const tall = largeFont || scripted || ownFaceTall;
+      // A cell holding nothing in a face of its own, in a row whose
+      // Superscript / Subscript text drops below its line, stands that row on
+      // its face's ascent over the script's descent, though its line alone is
+      // no taller than the default row (R549-X06: an empty Arial 16 cell in
+      // D18 beside "εmax-TLP" in Arial 12 with a subscript run, 28 px in
+      // Windows Excel, Arial 16's 21 over the subscript's 6, where either
+      // alone stands 27 or 26; the API's row faces count it).
+      const besideScript = !largeFont && !scripted && !ownFaceTall && nativeGrid?.dpi === 96 && !automaticNativeBase &&
+        scriptedRows.has(Number(key.slice(0, key.indexOf(":")))) && cell !== undefined &&
+        (cell.style?.bold === true || (typeof cell.style?.fontFamily === "string" && cell.style.fontFamily.trim() !== "")) && (() => {
+          const [faceRow, faceCol] = key.split(":").map(Number);
+          return faceRow !== undefined && faceCol !== undefined && Number.isInteger(faceRow) && Number.isInteger(faceCol) &&
+            !cellDisplayValue(cell, faceRow, faceCol, false) && Boolean(officeKnownStyleFace(cellDisplayTextCss(pageLayoutCellStyle(faceRow, faceCol, cell))));
+        })();
+      const tall = largeFont || scripted || ownFaceTall || besideScript;
       // Rotated text (Excel: the row grows to the rotated line's height) is
       // measured as one line and turned by its angle in the probe.
       // Vertical Text is measured as its column of upright letters.
@@ -18559,7 +18694,14 @@ function SpreadsheetWindow({
         const [row, col] = key.split(":").map(Number);
         if (!Number.isInteger(row) || !Number.isInteger(col) || row < 0 || col < 0 ||
             row >= sheet.rowCount || col >= sheet.columnCount) return;
-        if (sheet.rowHeights?.[String(row)] !== undefined) return;
+        // A row whose stored height Excel did not fix (no customHeight, still
+        // as imported) is automatic here too, as for unturned text below
+        // (X-036): its other cells are re-measured, so its turned ones must
+        // be (R552-X54: row 1 stores 98.4 pt for labels turned 180 in C:BL;
+        // the wrapped A1 alone was measured and printed the row 24 pt).
+        const storedTurned = sheet.nativeGrid?.rowMetrics?.rows[String(row)];
+        if (sheet.rowHeights?.[String(row)] !== undefined &&
+            !(storedTurned && !storedTurned.customHeight && sheet.rowHeights[String(row)] === storedTurned.pixels)) return;
         const span = spanAt(row, col, mergeSpans);
         if (span && (span.rowSpan > 1 || span.colSpan > 1)) return;
         const text = cellDisplayValue(cell, row, col, false);
@@ -18716,7 +18858,7 @@ function SpreadsheetWindow({
     })();
     return { entries, grows };
   }, [sheet, mergeSpans, intrinsicColWidth, cellDisplayValue, pageLayoutCellStyle, nativeGrid, displayCellPadding, hasNativeTextLayout, fontRunStyle, formulaEvaluator, rowEmptyFonts, indentStepPx,
-    cellNormalDigitPx, cellWrapsSpaced, fileHidesRows, viewHeldRows, wrapColumnPx, displayDefaultRowHeight, ownFaceMayStandTaller]);
+    cellNormalDigitPx, cellWrapsSpaced, fileHidesRows, viewHeldRows, wrapColumnPx, displayDefaultRowHeight, ownFaceMayStandTaller, scriptedRows]);
 
   const [{ autoRowCandidatesByCells, autoRowCellMeasurements }] = useState(createSpreadsheetWindowCaches);
   const autoRowCandidates = useMemo(() => {
@@ -18731,7 +18873,7 @@ function SpreadsheetWindow({
     const inheritanceDeps = [cellIndex.autoHeightKeys, sheet.rowCount, sheet.columnCount, sheet.rowHeights, sourceDefault, sheet.defaultRowHeight,
       mergeSpans, intrinsicColWidth, nativeGrid, displayCellPadding, fontRunStyle, workbookThemeFontFamily, workbookThemeHeadingFontFamily,
       workbookThemeColorId, workbookThemeAccentColors, tableStylePreview, workbookNativeTableStyles, nativeCellFont, workbookFontAssets.aliases, rowEmptyFonts,
-      officeNormalDigitPx, officeZoomedDigit, sheetSpacedWrap];
+      officeNormalDigitPx, officeZoomedDigit, sheetSpacedWrap, scriptedRowsKey];
     const projection = backgroundCalculation.projection;
     const literalEdit = !automaticNativeBase && backgroundCalculation.pending && projection &&
       conditionalFormats.length === 0 && dataTables.length === 0 && !activePivotOutputCells ? literalEditSources.get(sheet.cells) : undefined;
@@ -18798,7 +18940,7 @@ function SpreadsheetWindow({
     intrinsicColWidth, cellDisplayValue, pageLayoutCellStyle, nativeGrid, displayCellPadding, hasNativeTextLayout, fontRunStyle, formulaEvaluator,
     backgroundCalculation.pending, backgroundCalculation.projection, conditionalFormats, dataTables, activePivotOutputCells,
     workbookThemeFontFamily, workbookThemeHeadingFontFamily, workbookThemeColorId, workbookThemeAccentColors, tableStylePreview, workbookNativeTableStyles, nativeCellFont, workbookFontAssets.aliases,
-    rowContext, sheet, sheets, displayConditionalFormats, viewOptions, displayDefaultRowHeight, autoRowCellEntries, officeNormalDigitPx, officeZoomedDigit, sheetSpacedWrap]);
+    rowContext, sheet, sheets, displayConditionalFormats, viewOptions, displayDefaultRowHeight, autoRowCellEntries, officeNormalDigitPx, officeZoomedDigit, sheetSpacedWrap, scriptedRowsKey]);
   const measuredRowHeights = useSpreadsheetAutoRowHeights(rootRef, autoRowCandidates.measurements, displayDefaultRowHeight ?? effectiveDefaultRowHeight, `${pageId}:${sheet.id}`);
   // The automatic heights of the selected rows with the selection's cells in
   // a previewed font, by the measurement the press's rows go through. The
@@ -18970,6 +19112,10 @@ function SpreadsheetWindow({
     // with the formatted blanks, on a row the file holds no record of is no
     // cell of the file either (lineFormatRecordedRows; R534-X32).
     const recordedRow = customFit ? lineRecordedRow : undefined;
+    // Per row: the tallest line a one-line complex-text cell asks, and the
+    // tallest its cells the row tables measure ask.
+    const complexOneLine = new Map<string, number>();
+    const measuredFloor = new Map<string, number>();
     for (const key of Object.keys(sheet.cells)) {
       const separator = key.indexOf(":");
       const rowKey = key.slice(0, separator);
@@ -19065,17 +19211,58 @@ function SpreadsheetWindow({
       const shown = (cell.value ?? "") === "" ? "" : cellDisplayValue(cell, row, col, false);
       // A Calibri cell's Arabic wraps at Windows Calibri's own widths
       // (officeArabicWrapAdvances, lookwin p220-lw): Excel's lines too.
-      const arabicKnown = OFFICE_COMPLEX_WRAP_TEXT.test(shown) && faces.every((face) =>
-        face?.family !== undefined && officeArabicWrapAdvances(shown, face.family, face.bold === true, face.sizePt ?? 0) !== undefined);
+      // A rich cell's runs each in its own face, as the hinted wrap sets them
+      // (officeHintedWrapRunLines): R549-X07's "(= ID 10)" runs in "Calibri
+      // (Body)" hold no Arabic, and their notes' rows stood at the 144 pt
+      // stated where Excel fits them to 165.
+      const shownRuns = normalizeCellRuns(cell.runs, cell.value ?? "");
+      const runFace = (face: (typeof faces)[number]) => face?.family !== undefined && face.sizePt
+        ? { family: face.family, sizePt: face.sizePt, bold: face.bold, italic: face.italic, record: face.record } : undefined;
+      const arabicKnown = OFFICE_COMPLEX_WRAP_TEXT.test(shown) && (shownRuns?.length && shownRuns.map((run) => run.text).join("") === shown
+        ? shownRuns.every((run, index) => officeComplexPieceKnown(run.text, runFace(faces[index + 1])))
+        : faces.every((face) => face?.family !== undefined && officeArabicWrapAdvances(shown, face.family, face.bold === true, face.sizePt ?? 0,
+          face.sizePt ? officeComplexOtherAdvances({ family: face.family, sizePt: face.sizePt, bold: face.bold }) : undefined) !== undefined));
       if (shown && !arabicKnown && (cellTextWraps(cell.style) || (cellWrapTextSetting(cell) !== false && shown.includes("\n"))) &&
           (OFFICE_COMPLEX_WRAP_TEXT.test(shown) || faces.some((face) => {
             const advance = face?.family && face.sizePt ? advancesOf({ family: face.family, sizePt: face.sizePt, bold: face.bold }) : undefined;
             return !advance || [...shown].some((character) => character !== "\n" && advance(character) === undefined);
           }))) {
+        // Text standing on one line (no break, its drawn advance within the
+        // column's room) asks one line of its face, and a row whose measured
+        // cells ask as much is Excel's fit after all (the API's writer:
+        // unmeasured_need under measured_need, whatever left the cell
+        // unmeasured; R547-X35's Hebrew notes beside one-line comments in
+        // rows stated 30 pt print 14.5 in Excel, a page fewer; R549-X07's
+        // one-line IPA "/xæjːe/", letters the hinted table lacks, beside
+        // measured notes: rows 21 px in Excel, not their stated 17 pt).
+        // Only beside such a cell (below).
+        const ownSpan = spanAt(row, col, mergeSpans);
+        const advance = !shown.includes("\n") && (!ownSpan || ownSpan.colSpan <= 1)
+          ? measureNativeComplexLineWidth(shown, css, 96) : undefined;
+        // Complex-script letters wrap in Excel's own room of the column at
+        // the face's whole-pixel em, scaled to its size, as the auto-row
+        // measure and the draw wrap them (complexWrapWidth; the API's
+        // cell_text_lines): R547-X35's E71, a 117-character note with one
+        // Hebrew word in a 693 px column, fits the column less its padding
+        // in the browser but not Excel's 665 px room -- two lines, a 30 pt
+        // row, where one line drew its last word cut off and moved a row
+        // onto pages 2 and 3.
+        const lead = ownFace.face;
+        const leadPx = lead?.sizePt ? (lead.sizePt * 96) / 72 : 0;
+        const leadEm = Math.max(1, Math.floor(leadPx + 0.5));
+        const room = OFFICE_COMPLEX_WRAP_TEXT.test(shown) && lead?.family && leadPx > 0
+          ? officeHintedWrapRoom(wrapColumnPx(intrinsicColWidth(col)), leadEm, cellNormalDigitPx(row, col),
+            officeDigitPx({ family: lead.family, sizePt: lead.sizePt ?? 0, bold: lead.bold, italic: lead.italic })) * leadPx / leadEm
+          : intrinsicColWidth(col) - 5;
+        if (advance !== undefined && advance <= room) {
+          complexOneLine.set(rowKey, Math.max(complexOneLine.get(rowKey) ?? 0, ...faces.map((face) => officeRowHeight(face))));
+          continue;
+        }
         floors.delete(rowKey);
         dropped.add(rowKey);
         continue;
       }
+      measuredFloor.set(rowKey, Math.max(measuredFloor.get(rowKey) ?? 0, ...faces.map((face) => officeRowHeight(face))));
       // The end run's face shares the text's last line, which stands on the
       // row's baseline with its empty positions' Normal font: the tallest
       // ascent over the deepest descent of them all (officeCombinedRowHeight,
@@ -19085,6 +19272,16 @@ function SpreadsheetWindow({
         ? officeCombinedRowHeight([...(faces as OfficeRowFont[]), ...(nativeGrid?.rowFont ? [nativeGrid.rowFont] : [])])
         : undefined;
       floors.set(rowKey, Math.max(floor, ended ?? 0, ...faces.map((face) => officeRowHeight(face))));
+    }
+    // A row whose one-line complex text no measured cell of it stands as
+    // tall keeps the height the file states.
+    for (const [row, need] of complexOneLine) {
+      if (!floors.has(row)) continue;
+      if ((measuredFloor.get(row) ?? 0) >= need) floors.set(row, Math.max(floors.get(row) ?? 0, need));
+      else {
+        floors.delete(row);
+        dropped.add(row);
+      }
     }
     if (customFit) {
       // Each stands no lower than one line of its empty positions' faces,
@@ -19096,7 +19293,7 @@ function SpreadsheetWindow({
     }
     return { ...(floors.size ? { floors } : {}), kept: dropped };
   }, [printPresentation, sheet.nativeGrid?.rowMetrics, sheet.nativeGrid?.font, nativeGrid, sheet.rowHeights, sheet.cells, sheet.columnStyles, pageLayoutCellStyle, fontRunStyle,
-    cellDisplayValue, mergeSpans, fileHidesRows, viewHeldRows, textEngineEpoch, intrinsicColWidth, lineRecordedRow]);
+    cellDisplayValue, mergeSpans, fileHidesRows, viewHeldRows, textEngineEpoch, intrinsicColWidth, lineRecordedRow, wrapColumnPx, cellNormalDigitPx]);
   const statedRefitRows = statedRefit?.floors;
   // The rows of that kind whose fit is not Windows Excel's own measure (a face
   // the row tables lack, a wrap the hinted widths cannot say, a turned text):
@@ -26708,6 +26905,9 @@ function SpreadsheetWindow({
         // as an edit at the place it no longer has.
         if (moved) tiled.holdCollect(true);
         const replaced = lineMoveAutosaveRef.current;
+        // The sheets as held before the read: a body read alone (no line
+        // moved) that leaves every cell where it was keeps the Undo steps.
+        const sheetsBeforeRead = liveSheetsRef.current;
         tiledLineMoveLoadRef.current = true;
         // The page's read says it is loading, and a loading page shows its
         // loading state in place of the editor: the grid went away under the
@@ -26726,9 +26926,15 @@ function SpreadsheetWindow({
           setReloadKeepsEditor(false);
         });
         if (!loaded) throw new Error("not read");
-        // Every step in it names cells as they were.
-        undoHistoryRef.current = { past: [], future: [] };
-        syncHistoryAvailability();
+        // Every step in it names cells as they were -- unless no line moved
+        // and the read left every cell in its place (a column renamed or
+        // formatted through the API or a database view): then each step is
+        // taken back over the read as over a co-author's edit
+        // (tiledBodyReadKeepsPlaces).
+        if (!(moved?.length === 0 && tiledBodyReadKeepsPlaces(sheetsBeforeRead, liveSheetsRef.current))) {
+          undoHistoryRef.current = { past: [], future: [] };
+          syncHistoryAvailability();
+        }
         // Typed before the page read: taken to where its line is now. After
         // it: where it was typed.
         // (Set by the page read the await above ran: not the null set before it.)
@@ -27248,13 +27454,16 @@ function SpreadsheetWindow({
   // saved and what is typed meanwhile go with their lines, the selection and
   // an open entry follow, and what the edit deleted the lines of is handed
   // back in Document Recovery.
-  const followServerLineMoves = async () => {
+  // (`bodyOnly`: no lines moved, the page's body was saved elsewhere -- a
+  // table's column renamed through the API. Read the same way.)
+  const followServerLineMoves = async (bodyOnly = false) => {
     const tiled = tiledRef.current;
-    if (!tiled?.linesMoved || tiledLineEditRunningRef.current) return;
+    if (!tiled || (!bodyOnly && !tiled.linesMoved) || tiledLineEditRunningRef.current) return;
     tiledLineEditRunningRef.current = true;
     setTiledLineEditBusy(true);
-    // Typing goes on, held aside (as for an edit not shown first).
-    setTiledLineEditShown(2);
+    // Typing goes on, held aside (as for an edit not shown first). A body
+    // read alone says nothing: no lines are being changed.
+    setTiledLineEditShown(bodyOnly ? 1 : 2);
     let reloading = false;
     // The cell being typed into keeps the keys: the page read moves the
     // active cell with its line, and the editor it had focus in went with
@@ -27279,7 +27488,7 @@ function SpreadsheetWindow({
     try {
       await tiled.settle();
       const moves = tiled.takeLinesMoved();
-      if (!moves.length) return;
+      if (!moves.length && !bodyOnly) return;
       const edits = moves.map(sheetLineEditOfServerMove);
       // Everything typed until now, against the tiles it was typed over,
       // then taken out of the save: it names the lines as they were (a
@@ -27305,7 +27514,7 @@ function SpreadsheetWindow({
       }
       reloading = true;
       const read = await takeServerLineMove(
-        reload ?? (() => reloadPage("spreadsheet_lines_moved")), edits, moves[moves.length - 1]!.revision, others,
+        reload ?? (() => reloadPage("spreadsheet_lines_moved")), edits, moves[moves.length - 1]?.revision ?? null, others,
       );
       if (read) reloading = false;
     } catch {
@@ -27325,6 +27534,29 @@ function SpreadsheetWindow({
   };
   const followServerLineMovesRef = useRef(followServerLineMoves);
   followServerLineMovesRef.current = followServerLineMoves;
+  // A body the room brought moved cells under the tiles (handleLoadedPage):
+  // the server is asked which lines moved since the window's revision. Named,
+  // they are followed as a poll's are (the subscription below: the cells
+  // waiting move with them). None: the body moved no line (a table grown by a
+  // row typed below it), and the page is read again where it stands. Asked
+  // again while the answer does not come; the follow's page read ends it.
+  const followRemoteBodyMove = async (tries = 0): Promise<void> => {
+    const tiled = tiledRef.current;
+    if (!tiled || !tiledRemoteBodyMovedRef.current) return;
+    let moved: boolean;
+    try {
+      moved = await tiled.learnLinesMoved();
+    } catch {
+      if (tries < 20) setTimeout(() => void followRemoteBodyMoveRef.current(tries + 1), 1_500);
+      return;
+    }
+    if (!tiledRemoteBodyMovedRef.current || moved) return;
+    await followServerLineMovesRef.current(true);
+    // Not read (another edit of lines ran meanwhile, its page read takes the
+    // body): asked again a moment later while still not followed.
+    if (tiledRemoteBodyMovedRef.current && tries < 20) setTimeout(() => void followRemoteBodyMoveRef.current(tries + 1), 1_500);
+  };
+  followRemoteBodyMoveRef.current = followRemoteBodyMove;
   useEffect(() => {
     const tiled = tiledRef.current;
     if (!tiled) return;
@@ -27334,6 +27566,34 @@ function SpreadsheetWindow({
     check();
     return tiled.subscribe(check);
   }, [tiledWorkbook]);
+  // The body saved elsewhere while the window stands open on the workbook (a
+  // table's column renamed or formatted through the API: its definition, its
+  // header cells and the format are the body's, which the tiles' poll did not
+  // bring -- the window kept the old names until reopened, and its next body
+  // save was refused). The poll names the body's version: past the window's,
+  // with nothing of the window's unsaved, the page is read where it stands
+  // (lib/spreadsheet/tiled-body-follow; unsaved, its save shows the conflict).
+  const tiledBodyFollowRef = useRef(new TiledBodyFollow());
+  useEffect(() => {
+    const tiled = tiledRef.current;
+    if (!tiled || guestMode || embeddedWorkbook) return;
+    const timer = setInterval(() => {
+      const live = lineMoveAutosaveRef.current;
+      const windowVersion = live.page?.id === pageId && typeof live.page.content_version === "number" ? live.page.content_version : null;
+      const due = tiledBodyFollowRef.current.due({
+        serverVersion: tiled.serverBodyVersion, windowVersion,
+        clean: tiledLineEditCleanRef.current() && !live.isSaving && live.saveStatus !== "saving" && !live.hasConflict && !live.loading,
+        // (A workbook still arriving is read whole by its own switch, takeWholeWorkbook.)
+        busy: tiledLineEditRunningRef.current || Boolean(tiled.linesMoved) || tiledLineMoveLoadRef.current || tiledRemoteBodyMovedRef.current || document.hidden ||
+          Boolean(tiled.progressive) || importSwitchingRef.current,
+      }, Date.now());
+      // (No notePageMovedByServerEdit: the window holds nothing unsaved, so
+      // no kept copy is waiting to be measured against the newer page, and a
+      // note left unread would retire a copy made after this read.)
+      if (due === "follow") void followServerLineMovesRef.current(true);
+    }, TILED_BODY_FOLLOW_CHECK_MS);
+    return () => clearInterval(timer);
+  }, [tiledWorkbook, pageId, guestMode, embeddedWorkbook]);
   // Typing kept across a reload the window fell back to (reloadKeepingTyped):
   // entered once its sheet shows, moved by any line edit the server took
   // since it was kept, as a commit of its own.
@@ -36781,6 +37041,10 @@ function SpreadsheetWindow({
       defaultColumnWidth: displayDefaultColumnWidth,
       hiddenRows: pageLayoutHiddenRows,
       hiddenCols: new Set([...groupHiddenCols, ...manualHiddenCols]),
+      // Repeated titles ending on a thickBot row stand their 8-dot gap on
+      // the pages they repeat on, so the break lines fall where the printed
+      // pages break (the page layout view's own pager, R552-X26).
+      thickBottomRows: printThickBottomRows,
     });
     // pbp-pages: the printed regions and their pages come from the same
     // pager; a multi-area print area yields one region per area (Excel).
@@ -36800,7 +37064,7 @@ function SpreadsheetWindow({
     sheet.rowCount,
     sheet.columnCount,
     columnWidths, displayDefaultColumnWidth, displayDefaultRowHeight, pageLayoutRowHeights, pageLayoutHiddenRows, groupHiddenCols, manualHiddenCols,
-    pageLayoutRowMap.order, pageLayoutDrawingBounds,
+    pageLayoutRowMap.order, pageLayoutDrawingBounds, printThickBottomRows,
   ]);
 
   const chartMatrixForRange = useCallback((range: {
@@ -47053,13 +47317,44 @@ function SpreadsheetWindow({
         commentAuthor: { name: reviewCommentActorName, id: reviewCommentActorId || null },
       };
     },
+    
+    // step (lib/live-editor-registry openUpgradeStateOf).
+    openUpgradeState: () => openUpgradeStateOf({
+      steps: undoHistoryRef.current.past.length + undoHistoryRef.current.future.length,
+      following: autosave.loading || tiledLineEditRunningRef.current || tiledLineMoveLoadRef.current || tiledLineMoveEditRef.current !== null ||
+        tiledLineMoveTypedBeforeRef.current !== null ||
+        // The server has moved lines or saved the body past what the window holds, and the window has not followed
+        // yet: the upgrade commits the whole workbook, and from here it would put the old table definition and the
+        
+        // the table's row ids were lost). It waits for the follow.
+        tiledFollowOutstanding({
+          linesMoved: Boolean(tiledRef.current?.linesMoved),
+          serverVersion: tiledRef.current?.serverBodyVersion ?? null,
+          windowVersion: typeof autosave.page?.content_version === "number" ? autosave.page.content_version : null,
+          bodyMovedUnderTiles: tiledRemoteBodyMovedRef.current,
+        }),
+      saved: tiledLineEditCleanRef.current(),
+      editing: editingCell !== null,
+      // The upgrade reads this render's sheets (commandWorkbook) and commits the whole workbook: only while they are
+      
+      behind: liveSheetsRef.current !== sheets,
+    }),
     // One command's sheets as one step of this window's commit; a whole-line
     // edit travels to collaborators as the ribbon's does (replaceActiveSheet).
-    commitWorkbook: (nextSheets, lineEdit) => {
+    commitWorkbook: (nextSheets, lineEdit, options) => {
       if (!liveAutomationRef.current.writable() || sheetViewProjectionActiveRef.current) return "read_only";
       if (nextSheets.length !== sheets.length || nextSheets.some((candidate, at) => candidate.id !== sheets[at]?.id)) return "not_found";
       const next = nextSheets as unknown as SheetModel[];
-      if (commitSheets(next) !== next) return "read_only";
+      
+      // step of the person's: no Undo entry (as the formula bar's keystrokes take none) and no entry in the edit log
+      // (commitSheets' second argument, as a query refresh). Only before their first step and with nothing in motion.
+      if (options?.openUpgrade) {
+        if (liveAutomationRef.current.openUpgradeState?.() !== "ready") return "read_only";
+        suppressUndoHistoryRef.current = true;
+        let upgraded: SheetModel[];
+        try { upgraded = commitSheets(next, true); } finally { suppressUndoHistoryRef.current = false; }
+        if (upgraded !== next) return "read_only";
+      } else if (commitSheets(next) !== next) return "read_only";
       const lineEdits: readonly LiveLineEditInput[] = !lineEdit ? [] : "sheetId" in lineEdit ? [lineEdit as LiveLineEditInput] : (lineEdit as readonly LiveLineEditInput[]);
       for (const edit of lineEdits) {
         const edited = next.find((candidate) => candidate.id === edit.sheetId);
@@ -47280,7 +47575,8 @@ function SpreadsheetWindow({
       addSheet: (name) => liveAutomationRef.current.addSheet(name),
       selection: () => liveAutomationRef.current.selection?.() ?? null,
       commandWorkbook: () => liveAutomationRef.current.commandWorkbook?.() ?? null,
-      commitWorkbook: (sheets, lineEdit) => liveAutomationRef.current.commitWorkbook?.(sheets, lineEdit) ?? "read_only",
+      commitWorkbook: (sheets, lineEdit, options) => liveAutomationRef.current.commitWorkbook?.(sheets, lineEdit, options) ?? "read_only",
+      openUpgradeState: () => liveAutomationRef.current.openUpgradeState?.() ?? "wait",
       renameSheet: (sheetId, name) => liveAutomationRef.current.renameSheet?.(sheetId, name) ?? "read_only",
       deleteSheet: (sheetId) => liveAutomationRef.current.deleteSheet?.(sheetId) ?? "read_only",
       setSheetHidden: (sheetId, hidden) => liveAutomationRef.current.setSheetHidden?.(sheetId, hidden) ?? "read_only",
@@ -61138,44 +61434,7 @@ function SpreadsheetWindow({
     // Arial 10 beside a Calibri 20 "x", or an empty Calibri 11 cell, stands
     // on theirs; a top-aligned one moves nothing; R214-X27). The API's
     // writer is the same (office_row_descent).
-    const pageLayoutRowDescent = (): number => {
-      const cache = rowDescentCache.current;
-      if (cache.cells !== sheet.cells) {
-        cache.cells = sheet.cells;
-        cache.byRow = undefined;
-        cache.descent = new Map();
-      }
-      const known = cache.descent.get(row);
-      if (known !== undefined) return known;
-      if (!cache.byRow) {
-        const byRow = new Map<number, number[]>();
-        for (const key in sheet.cells) {
-          const separator = key.indexOf(":");
-          const keyRow = Number(key.slice(0, separator));
-          const keyCol = Number(key.slice(separator + 1));
-          if (!Number.isInteger(keyRow) || !Number.isInteger(keyCol)) continue;
-          const list = byRow.get(keyRow);
-          if (list) list.push(keyCol);
-          else byRow.set(keyRow, [keyCol]);
-        }
-        cache.byRow = byRow;
-      }
-      let deepest = 0;
-      for (const other of cache.byRow.get(row) ?? []) {
-        const otherStyle = sheet.cells[`${row}:${other}`]?.style;
-        if (otherStyle?.verticalAlign === "top" || otherStyle?.verticalAlign === "middle" || otherStyle?.verticalJustify
-          || cellTextIsOriented(otherStyle)) continue;
-        const drawn = pageLayoutCellStyle(row, other) ?? {};
-        const face = typeof drawn.fontFamily === "string" ? stackPrimaryFamily(drawn.fontFamily) : "";
-        const px = typeof drawn.fontSize === "number" ? drawn.fontSize : Number.NaN;
-        if (!face || !(px > 0)) continue;
-        const parts = officeCombinedRowParts([{ family: face, sizePt: px * 0.75, bold: drawn.fontWeight === "bold" || Number(drawn.fontWeight) >= 600,
-          italic: drawn.fontStyle === "italic" }]);
-        if (parts && parts.descent > deepest) deepest = parts.descent;
-      }
-      cache.descent.set(row, deepest);
-      return deepest;
-    };
+    const pageLayoutRowDescent = (): number => pageLayoutRowDescentOf(row);
     // A row the file marks thickBot prints its bottom-aligned text higher
     // (lookwin p134-lw; the API's office_thick_bottom_rise_dots).
     const thickMarks = (sheet as { rowThickEdges?: unknown }).rowThickEdges;
@@ -61336,7 +61595,7 @@ function SpreadsheetWindow({
       const wrappedPitch = wrappedLine && nativeGrid ? nativeParagraphLinePitch(pageParagraphParts(), pageStyle, nativeGrid.dpi) : undefined;
       if (wrappedLine && wrappedPitch !== undefined) {
         return wrappedLine.align === "top" ? wrappedLine.ascent
-          : wrappedLine.align === "middle" ? (wrappedLine.height - wrappedPitch * fontScale) / 2 + wrappedLine.ascent
+          : wrappedLine.align === "middle" ? officeWrappedMiddleGapPx(wrappedLine.height, wrappedPitch * fontScale, frame?.dotPx) + wrappedLine.ascent
           : wrappedLine.height - wrappedLine.rise;
       }
       if (!(pageParagraphAlone || ((numberLayout || shrinkLine) && !textDir && !accounting && !pageQuarterTurn && !pageAngledCss)) || !nativeGrid || nativeGrid.dpi !== 96 || wrap || !frame || !(frame.height > 0) || pageSpread || script || phoneticGuide) return undefined;
@@ -69282,6 +69541,10 @@ function SpreadsheetWindow({
                             size={24}
                           />
                         ),
+                        // 层次结构图 is five characters, as 数据透视图 is: on
+                        // the 58 px chart button it broke with 图 alone on a
+                        
+                        wide: true,
                         label: t("toolbar.chartV2.family.hierarchy"),
                         menuClassName: officeInsertGalleryStyles.flyout,
                         onClick: () => insertChartForSelection("treemap"),
@@ -72777,6 +73040,7 @@ function SpreadsheetWindow({
             browseBlankPages
             printMode={embeddedWorkbook?.presentation === "print"}
             thickBottomRows={printThickBottomRows}
+            printedRowDescent={printedRowDescent}
             printPageStart={embeddedWorkbook?.printPageStart}
             printJobPageNumbers={embeddedWorkbook?.printJobPageNumbers === true}
             printBatchText={embeddedWorkbook?.printBatchText}

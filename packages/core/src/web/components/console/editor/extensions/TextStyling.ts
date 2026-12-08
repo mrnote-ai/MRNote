@@ -8,7 +8,7 @@
 import { canonicalDocumentFontSizePx, documentFontSizePx } from "../native-document/documentFontSize";
 import { PX_PER_PT, ptToPx, pxToPt, pxToPtRounded } from "../../../../lib/office-units";
 import { cssAbsoluteLengthPt, cssAbsoluteLengthPx } from "../../../../lib/css-absolute-length";
-import { BULK_FILL_CHUNK_META, mappedThroughBulkFill, rebuildsAfterFill } from "../native-document/bulkFillTransaction";
+import { BULK_FILL_CHUNK_META, bulkFillRebuildAsked, mappedThroughBulkFill, rebuildsAfterFill } from "../native-document/bulkFillTransaction";
 import { mapDecorationsFast } from "../native-document/fastRangeMapping";
 import { cssNamedColorHex } from "../../../../lib/css-named-colors";
 import { Extension, getMarkRange, Mark } from "@tiptap/core";
@@ -68,6 +68,7 @@ import {
 } from "../native-document/symbolCharMark";
 export * from "./cssColor";
 import { normalizeColor } from "./cssColor";
+import { normalizeWordThemeFontToken } from "../../../../lib/word-theme-font-token";
 import { OFFICE_COMPLEX_SCALE_PREFIX, officeComplexScaleStack } from "../../../../lib/spreadsheet/office-complex-scales";
 import { normalizeEastAsianFontFamilies } from "../../../../lib/document-word-line-metrics";
 import { wordFontIsEastAsian, wordFontIsRecordedLatin } from "../native-document/wordFontMetrics";
@@ -926,7 +927,7 @@ function selectionHasTextStyleMark(
 function restoreImportedStyleRunLook(tr: Transaction, state: EditorState): void {
   const docAttrs = state.doc.attrs as Record<string, unknown>;
   if (!docAttrs.styleDefinitions || state.selection.empty) return;
-  const { fontFamily, fontSize, textColor, bold } = state.schema.marks;
+  const { fontFamily, fontSize, textColor, bold, italic, link, smallCaps, allCaps } = state.schema.marks;
   const blocks = new Set(["paragraph", "heading"]);
   const looks = new Map<string, ReturnType<typeof paragraphStyleRunLook>>();
   const adds: Array<{ from: number; to: number; mark: ProseMirrorMark }> = [];
@@ -952,10 +953,26 @@ function restoreImportedStyleRunLook(tr: Transaction, state: EditorState): void 
         if (fontSize && look.sizePt) {
           adds.push({ from: start, to: end, mark: fontSize.create({ size: `${Math.round(((look.sizePt * 4) / 3) * 10000) / 10000}px` }) });
         }
-        if (textColor && look.color) adds.push({ from: start, to: end, mark: textColor.create({ color: look.color }) });
+        // A link's words take the Hyperlink character style again, as Word
+        // gives them after the clear (FIXQUEUE W34) and the save writes them:
+        // its colour, not the paragraph's (corpus R547-D06: a Caption's grey
+        // drawn on a cleared DOI link that Word and the file show blue).
+        const linked = Boolean(link && child.marks.some((mark) => mark.type === link));
+        if (textColor && look.color && !linked) {
+          adds.push({ from: start, to: end, mark: textColor.create({ color: look.color }) });
+        }
         // An imported heading's runs say "bold as the style has it" (the
         // import's bold of value null), which is what cleared words are.
         if (bold && node.type.name === "heading") adds.push({ from: start, to: end, mark: bold.create({ value: null }) });
+        // Another paragraph's style states its bold and italic on the runs
+        // as the import does (corpus R547-D06: a bold Caption read back bold
+        // after the clear, drawn regular until the document was reopened).
+        else if (bold && look.bold === true) adds.push({ from: start, to: end, mark: bold.create() });
+        if (italic && look.italic === true) adds.push({ from: start, to: end, mark: italic.create() });
+        // And its Small Caps / All Caps (corpus R554-D65: a Heading 1 in small
+        // caps drew in plain capitals after the clear until reopened).
+        if (smallCaps && look.smallCaps === true) adds.push({ from: start, to: end, mark: smallCaps.create() });
+        if (allCaps && look.caps === true) adds.push({ from: start, to: end, mark: allCaps.create() });
         return false;
       });
       return false;
@@ -2056,6 +2073,9 @@ function kerningRenderingPlugin(): Plugin<DecorationSet> {
       apply: (tr, current, _oldState, newState) =>
         composing
           ? current.map(tr.mapping, tr.doc)
+          // Its set built in a task of its own once a later part is in (bulkFillTransaction).
+          : bulkFillRebuildAsked(tr, "kerning")
+            ? (rebuildsAfterFill(current) ? buildKerningRenderingDecorations(newState) : current)
           : tr.getMeta(BULK_FILL_CHUNK_META) === true && !tr.getMeta(kerningRenderingPluginKey)
             ? mappedThroughBulkFill(mapKerningDecorations(current, tr))
           : tr.getMeta(kerningRenderingPluginKey) || (tr.docChanged && rebuildsAfterFill(current))
@@ -2910,6 +2930,14 @@ const FontFamilyMark = Mark.create({
           return hint ? { "data-office-font-hint": hint } : {};
         },
       },
+      theme: {
+        default: undefined,
+        parseHTML: (element) => normalizeWordThemeFontToken(element.getAttribute("data-office-font-theme")) ?? undefined,
+        renderHTML: (attrs) => {
+          const theme = normalizeWordThemeFontToken(attrs.theme);
+          return theme ? { "data-office-font-theme": theme } : {};
+        },
+      },
       face: {
         default: undefined,
         parseHTML: (element) => element.hasAttribute("data-document-display-font") ? undefined : parseOfficeFontFace(element.getAttribute("data-office-font-face")) ?? undefined,
@@ -2982,6 +3010,14 @@ const FontCjkFamilyMark = Mark.create({
 
   addAttributes() {
     return {
+      theme: {
+        default: undefined,
+        parseHTML: (element) => normalizeWordThemeFontToken(element.getAttribute("data-office-cjk-font-theme")) ?? undefined,
+        renderHTML: (attrs) => {
+          const theme = normalizeWordThemeFontToken(attrs.theme);
+          return theme ? { "data-office-cjk-font-theme": theme } : {};
+        },
+      },
       face: {
         default: undefined,
         parseHTML: (element) => parseOfficeFontFace(element.getAttribute("data-office-cjk-font-face")) ?? undefined,
@@ -3047,6 +3083,14 @@ const FontComplexFamilyMark = Mark.create({
 
   addAttributes() {
     return {
+      theme: {
+        default: undefined,
+        parseHTML: (element) => normalizeWordThemeFontToken(element.getAttribute("data-office-cs-font-theme")) ?? undefined,
+        renderHTML: (attrs) => {
+          const theme = normalizeWordThemeFontToken(attrs.theme);
+          return theme ? { "data-office-cs-font-theme": theme } : {};
+        },
+      },
       face: {
         default: undefined,
         parseHTML: (element) => parseOfficeFontFace(element.getAttribute("data-office-cs-font-face")) ?? undefined,
@@ -4293,7 +4337,9 @@ const TextStyling = Extension.create({
           if (!normalized || (face != null && identity === null)) return false;
           clearChangedFontHintCharset(tr, state, "primary", normalized);
           const hinted = complexScriptHintRanges(state, normalized);
-          const set = commands.setMark(FONT_FAMILY_MARK, { family: normalized, face: identity ?? undefined });
+          // setMark merges attributes: a face picked by name drops the theme
+          // font reference the run had (Word's font box writes the name).
+          const set = commands.setMark(FONT_FAMILY_MARK, { family: normalized, face: identity ?? undefined, theme: undefined });
           clearComplexScriptHint(tr, hinted);
           return set;
         },
@@ -4310,7 +4356,7 @@ const TextStyling = Extension.create({
           const identity = normalizeOfficeFontFace(face);
           if (!normalized || (face != null && identity === null)) return false;
           clearChangedFontHintCharset(tr, state, "eastAsia", normalized);
-          return commands.setMark(FONT_CJK_FAMILY_MARK, { family: normalized, face: identity ?? undefined });
+          return commands.setMark(FONT_CJK_FAMILY_MARK, { family: normalized, face: identity ?? undefined, theme: undefined });
         },
       unsetCjkFont:
         () =>

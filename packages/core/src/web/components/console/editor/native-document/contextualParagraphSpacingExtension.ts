@@ -13,6 +13,7 @@ import { Decoration, DecorationSet } from "@tiptap/pm/view";
 import { floatFlowMode, normalizeFloatAnchor } from "../../../../lib/office-float-anchor";
 
 import { pictureFloatAnchor } from "./pictureFloat";
+import { sheetwiseDecorations } from "./paged/sheetDecorationSet";
 
 /** Transient DOM evidence that Word contextual spacing suppressed one edge. */
 export const CONTEXTUAL_SPACING_BEFORE_ATTR =
@@ -228,9 +229,28 @@ const CONTEXTUAL_TRANSPARENT_CONTAINERS = new Set([
   "taskItem",
 ]);
 
+
+
+
+
+
+
+function contextualSheetsOn(): boolean {
+  return typeof window === "undefined" || (window as Window & { __docsContextualSheetsOff?: boolean }).__docsContextualSheetsOff !== true;
+}
+
+const contextualSheetSets = new WeakMap<ProseMirrorNode, DecorationSet>();
+
 export function buildContextualParagraphSpacingDecorations(
   doc: ProseMirrorNode,
 ): DecorationSet {
+  return sheetwiseDecorations(doc, contextualSheetSets, contextualSpacingDecorations, contextualSheetsOn());
+}
+
+/** The decorations of `parent`'s content, positions relative to its start. */
+function contextualSpacingDecorations(
+  parent: ProseMirrorNode,
+): Decoration[] {
   const decorations: Decoration[] = [];
 
   // The blocks of one scope in reading order: list containers are read
@@ -315,10 +335,8 @@ export function buildContextualParagraphSpacingDecorations(
     });
   };
 
-  visit(doc, 0);
-  return decorations.length > 0
-    ? DecorationSet.create(doc, decorations)
-    : DecorationSet.empty;
+  visit(parent, 0);
+  return decorations;
 }
 
 const contextualParagraphSpacingKey = new PluginKey<DecorationSet>(

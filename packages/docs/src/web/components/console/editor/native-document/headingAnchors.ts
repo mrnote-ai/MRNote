@@ -20,7 +20,7 @@ import {
 } from "@mrnote/core/web/components/console/editor/native-document/tableOfContents.ts";
 import {
   imeSafeAppendTransaction,
-  isAnyImeCompositionActive,
+  isImeCompositionActiveAround,
 } from "@mrnote/core/web/components/console/editor/native-document/imeCompositionGuard.ts";
 import { INITIAL_PAGINATION_SETTLING_ATTR } from "@mrnote/core/web/components/console/editor/native-document/paged/pageRebalanceExtension.ts";
 import { PAGE_LEDGER_DEFERRED_ATTR } from "@mrnote/core/web/components/console/editor/native-document/documentLayoutStatus.ts";
@@ -31,6 +31,7 @@ import {
   type AnchorHolders,
 } from "./anchorIncumbency";
 import { fragmentCarries } from "@mrnote/core/web/components/console/editor/native-document/paged/fragmentRoles.ts";
+import { replacedTopLevelChildren } from "@mrnote/core/web/components/console/editor/native-document/blockIds.ts";
 
 /**
  * TipTap extension that maintains a stable, sanitized `anchor_id` attribute on
@@ -65,10 +66,29 @@ const IDLE_BACKFILL_MAX_BUSY_WAITS = 120;
  */
 export function headingAnchorsMayNeedBackfill(doc: ProseMirrorNode): boolean {
   const seen = new Set<string>();
-  let needed = false;
-  const styleLevelOf = tocStyleLevelsOf(doc.attrs);
-  doc.descendants((node) => {
-    if (needed) return false;
+  const needed = holderIdsInto(doc, tocStyleLevelsOf(doc.attrs), seen, true) === null;
+  if (!needed) headingIndexes.set(doc, seen);
+  return needed;
+}
+
+/** The anchor ids of a complete document's outline headings (each unique). */
+const headingIndexes = new WeakMap<ProseMirrorNode, Set<string>>();
+
+/**
+ * Adds the anchor id of every outline heading in `root` (the root itself
+ * included unless `rootIsDoc`) to `ids`; null at the first holder with no
+ * valid id or one already in `ids`.
+ */
+function holderIdsInto(
+  root: ProseMirrorNode,
+  styleLevelOf: ReturnType<typeof tocStyleLevelsOf>,
+  ids: Set<string>,
+  rootIsDoc: boolean,
+  remove = false,
+): Set<string> | null {
+  let failed = false;
+  const at = (node: ProseMirrorNode): boolean => {
+    if (failed) return false;
     if (!node.isTextblock) return true;
     if (
       (node.type.name === "heading" || node.type.name === "paragraph") &&
@@ -76,12 +96,44 @@ export function headingAnchorsMayNeedBackfill(doc: ProseMirrorNode): boolean {
       resolveTocSourceLevel(node.type.name, node.attrs, undefined, styleLevelOf) !== null
     ) {
       const id = sanitizeAnchorId(node.attrs?.[HEADING_ANCHOR_ID_ATTR]);
-      if (!id || seen.has(id)) needed = true;
-      else seen.add(id);
+      if (remove) {
+        if (id) ids.delete(id);
+      } else if (!id || ids.has(id)) failed = true;
+      else ids.add(id);
     }
     return false;
-  });
-  return needed;
+  };
+  if (rootIsDoc || at(root)) root.descendants(at);
+  return failed ? null : ids;
+}
+
+
+
+
+
+
+
+
+
+
+
+
+
+function headingAnchorIncrementalOff(): boolean {
+  return typeof window !== "undefined" &&
+    (window as Window & { __docsHeadingAnchorIncrementalOff?: boolean }).__docsHeadingAnchorIncrementalOff === true;
+}
+
+function incrementalHeadingIndex(oldDoc: ProseMirrorNode, newDoc: ProseMirrorNode): Set<string> | null {
+  const index = headingIndexes.get(oldDoc);
+  if (!index || oldDoc.attrs !== newDoc.attrs) return null;
+  const replaced = replacedTopLevelChildren(oldDoc, newDoc);
+  if (!replaced) return null;
+  const styleLevelOf = tocStyleLevelsOf(newDoc.attrs);
+  const ids = new Set(index);
+  for (const child of replaced.removed) holderIdsInto(child, styleLevelOf, ids, false, true);
+  for (const child of replaced.added) if (!holderIdsInto(child, styleLevelOf, ids, false)) return null;
+  return ids;
 }
 
 /**
@@ -105,7 +157,7 @@ function scheduleIdleHeadingAnchorBackfill(view: EditorView) {
   const busy = () =>
     !view.editable ||
     view.composing ||
-    isAnyImeCompositionActive() ||
+    isImeCompositionActiveAround(view) ||
     view.dom.getAttribute(INITIAL_PAGINATION_SETTLING_ATTR) === "true" ||
     view.dom.hasAttribute(PAGE_LEDGER_DEFERRED_ATTR);
   const run = () => {
@@ -370,8 +422,19 @@ export const HeadingAnchorIdExtension = Extension.create({
             // on a long document).
             if (completeDocuments.has(newState.doc)) return null;
             if (completeDocuments.has(oldState.doc) && !mayTouchHeadings(transactions)) {
+              // (No heading touched: the index stands for the new document.)
+              const index = headingIndexes.get(oldState.doc);
+              if (index && oldState.doc.attrs === newState.doc.attrs) headingIndexes.set(newState.doc, index);
               completeDocuments.add(newState.doc);
               return null;
+            }
+            if (completeDocuments.has(oldState.doc) && !headingAnchorIncrementalOff() && !anchorCompleteWalkOff()) {
+              const index = incrementalHeadingIndex(oldState.doc, newState.doc);
+              if (index) {
+                headingIndexes.set(newState.doc, index);
+                completeDocuments.add(newState.doc);
+                return null;
+              }
             }
             const tr = newState.tr;
             // A heading copied and pasted brings the original's id along: the

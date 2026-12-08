@@ -124,10 +124,60 @@ function blockColorMoves(source: Rec, follow: NativeThemeFollow): Map<string, st
   }));
 }
 
-/** The moves from ``previous`` to an Office ``next``; null when either says too little. */
+/**
+ * The scheme an MRAI catalog theme writes (`_pptx_theme_patches_primary`):
+ * Light 1 its ground, Dark 1 its title colour, Dark 2 its body colour, the
+ * accents its six; the file's other slots (Light 2, the hyperlinks) kept.
+ * Any other theme: what it states.
+ */
+function schemeOf(theme: DeckTheme | undefined): Rec | undefined {
+  const value = theme as unknown as Rec | undefined;
+  const stated = statedBy(theme).slots;
+  if (record(value?.identity)?.selectionKind !== "catalog") return stated;
+  const slots: Rec = { ...(stated ?? {}) };
+  const set = (slot: string, color: unknown) => {
+    const value_ = hex(color);
+    if (value_) slots[slot] = value_;
+  };
+  set("lt1", value?.background);
+  set("dk1", value?.titleColor);
+  set("dk2", value?.bodyTextColor);
+  (Array.isArray(value?.accentColors) ? value.accentColors : []).slice(0, 6).forEach((color, index) => set(`accent${index + 1}`, color));
+  return slots;
+}
+
+/** The colour map a catalog theme's own master states: the default one. */
+const CATALOG_COLOR_MAP: PresentationOfficeColorMap = { bg1: "lt1", tx1: "dk1", bg2: "lt2", tx2: "dk2" };
+
+
+
+
+
+
+
+
+
+
+function catalogThemeFollow(previous: DeckTheme | undefined, next: DeckTheme | undefined): NativeThemeFollow | null {
+  const before = schemeOf(previous), after = schemeOf(next);
+  if (!before || !after) return nativeThemeFontFollow(previous, next);
+  const slots = new Map<string, { from: string; to: string }>();
+  for (const slot of SLOTS) {
+    const from = hex(before[slot]), to = hex(after[slot]);
+    if (from && to) slots.set(slot, { from, to });
+  }
+  const fonts = nativeThemeFontFollow(previous, next)?.fonts ?? null;
+  if ([...slots.values()].every(({ from, to }) => from === to)) return fonts ? { colors: new Map(), slots: new Map(), fonts } : null;
+  return { colors: colorMoves([...slots.values()]), slots, fonts, colorMap: CATALOG_COLOR_MAP };
+}
+
+/** The moves from ``previous`` to an Office (or MRAI catalog) ``next``; null when either says too little. */
 export function nativeThemeFollow(previous: DeckTheme | undefined, next: DeckTheme | undefined): NativeThemeFollow | null {
-  if (record((next as unknown as Rec | undefined)?.identity)?.selectionKind !== "office") return null;
-  const before = statedBy(previous), after = statedBy(next);
+  const kind = record((next as unknown as Rec | undefined)?.identity)?.selectionKind;
+  if (kind === "catalog") return catalogThemeFollow(previous, next);
+  if (kind !== "office") return null;
+  // The scheme the deck has now: a catalog theme picked before wrote its own.
+  const before = { ...statedBy(previous), slots: schemeOf(previous) }, after = statedBy(next);
   if (!before.slots || !after.slots) return null;
   const slots = new Map<string, { from: string; to: string }>();
   for (const slot of SLOTS) {
@@ -209,6 +259,59 @@ export function nativeThemeFontFollow(previous: DeckTheme | undefined, next: Dec
   return { colors: new Map(), slots: new Map(), fonts: { heading: face, body: face } };
 }
 
+/**
+ * Slide Master > Fonts on a deck opened from a file: the words of that master's
+ * slides that follow the theme's heading or body font (`themeFontRole`) are drawn
+ * in the master's face at once, as PowerPoint repaints them and as the save writes
+ * the family into the master's theme part (`_pptx_master_font_family_theme_patches`).
+ * ``family`` null returns the master to the deck theme's font: a Fonts pick's faces,
+ * the scheme the file states, else the theme family's face. Null when no face is
+ * known.
+ */
+export function nativeMasterFontFollow(theme: DeckTheme | undefined, family: string | null | undefined): NativeThemeFollow | null {
+  const follow = (heading: string, body: string): NativeThemeFollow => ({
+    colors: new Map(),
+    slots: new Map(),
+    fonts: { heading, body },
+  });
+  if (family) {
+    const face = THEME_FONT_FAMILY_LATIN_FACE[family];
+    return face ? follow(face, face) : null;
+  }
+  const value = theme as unknown as Rec | undefined;
+  const picked = officeThemeFontGalleryEntry(value?.fontSchemeId);
+  if (picked) return follow(picked.headingLatin, picked.bodyLatin);
+  const scheme = record(value?.fontScheme);
+  if (scheme && typeof scheme.majorLatin === "string" && typeof scheme.minorLatin === "string") {
+    return follow(scheme.majorLatin, scheme.minorLatin);
+  }
+  const face = typeof value?.fontFamily === "string" ? THEME_FONT_FAMILY_LATIN_FACE[value.fontFamily] : undefined;
+  return face ? follow(face, face) : null;
+}
+
+
+
+
+
+
+
+
+
+
+
+
+
+export function nativeSlideFontsUnderMaster(
+  follow: NativeThemeFollow,
+  master: { theme?: unknown } | null | undefined,
+): NativeThemeFollow {
+  if (!follow.fonts) return follow;
+  const family = record(master?.theme)?.fontFamily;
+  const face = typeof family === "string" ? THEME_FONT_FAMILY_LATIN_FACE[family] : undefined;
+  if (!face || (follow.fonts.heading === face && follow.fonts.body === face)) return follow;
+  return { ...follow, fonts: { heading: face, body: face } };
+}
+
 
 
 
@@ -231,6 +334,40 @@ export function nativeSlideThemeFollow(follow: NativeThemeFollow, slide: unknown
   const titleColor = colorOf(["title"]) ?? follow.titleColor;
   const bodyColor = colorOf(["body", "content"]) ?? follow.bodyColor;
   return titleColor === follow.titleColor && bodyColor === follow.bodyColor ? follow : { ...follow, titleColor, bodyColor };
+}
+
+
+
+
+
+
+
+
+
+
+
+
+export function nativeSlideSchemeUnderMaster(
+  follow: NativeThemeFollow,
+  master: { colorSlots?: unknown } | null | undefined,
+  previous: DeckTheme | undefined,
+): NativeThemeFollow {
+  const own = record(master?.colorSlots);
+  if (!own || follow.slots.size === 0) return follow;
+  const read = record(record(record((previous as unknown as Rec | undefined)?.identity)?.source)?.colorSlots);
+  const current = schemeOf(previous);
+  // The deck still holds the scheme it was read with: each master its own.
+  const untouched = !!read && !!current && SLOTS.every((slot) => hex(read[slot]) === hex(current[slot]));
+  if (!untouched) return follow;
+  const slots = new Map<string, { from: string; to: string }>();
+  let differs = false;
+  for (const [slot, move] of follow.slots) {
+    const from = hex(own[slot]) ?? move.from;
+    if (from !== move.from) differs = true;
+    slots.set(slot, { from, to: move.to });
+  }
+  if (!differs) return follow;
+  return { ...follow, slots, colors: colorMoves([...slots.values()]) };
 }
 
 /** ``block``'s words under the new theme; the same block when nothing moves. */
@@ -277,7 +414,37 @@ export function nativeBlockFollowingTheme<B>(block: B, follow: NativeThemeFollow
         ? follow.fonts[role]
         : undefined;
     if (font && font !== stated.fontFamily) out = { ...(out ?? stated), fontFamily: font };
+    const paint = inheritingPaintMoved(stated.textPaint) ?? (color ? null : ownPaintMoved(stated.textPaint, statedHere));
+    if (paint) out = { ...(out ?? stated), textPaint: paint };
     return out;
+  };
+  // WordArt drawn over the words' own theme colour (Text Effects / Outline
+  // left the letters' colour alone: the run keeps its `a:schemeClr`, the
+  // paint its drawn value): the new theme repaints it as it repaints the
+  
+  
+  // the file followed the theme). A paint that states its fill (gradient,
+  // pattern, Office's statement) is the paint's own.
+  const ownPaintMoved = (value: unknown, statedHere: boolean): Rec | null => {
+    const paint = record(value);
+    // Only by a name the reading gives (row 517): a colour no name states
+    // may be one the user picked.
+    if (!bindings || !paint || paint.stated !== undefined || paint.fillGradient || paint.fillPattern || paint.fillOpacity !== undefined) return null;
+    const from = hex(paint.fill);
+    const to = from ? moved(from, statedHere) : undefined;
+    return from && to && to !== from ? { ...paint, fill: to } : null;
+  };
+  // WordArt stated without a fill (Text Effects or Outline on words that
+  // inherit their colour, `stated.inheritedFill` the colour they drew): the
+  // run states no colour in the file, so the new theme repaints it as it
+  // repaints the words' inherited colour.
+  const inheritingPaintMoved = (value: unknown): Rec | null => {
+    const paint = record(value);
+    const said = record(paint?.stated);
+    const from = said && said.fill === undefined ? hex(said.inheritedFill) : undefined;
+    if (!paint || !said || !from || hex(paint.fill) !== from) return null;
+    const to = moved(from);
+    return to && to !== from ? { ...paint, fill: to, stated: { ...said, inheritedFill: to } } : null;
   };
   const inRuns = (runs: unknown): unknown[] | null => {
     if (!Array.isArray(runs)) return null;
@@ -293,6 +460,8 @@ export function nativeBlockFollowingTheme<B>(block: B, follow: NativeThemeFollow
   let out: Rec | null = null;
   const own = styled(value.style);
   if (own) out = { ...value, style: own };
+  const boxPaint = inheritingPaintMoved(value.textPaint) ?? ownPaintMoved(value.textPaint, true);
+  if (boxPaint) out = { ...(out ?? value), textPaint: boxPaint };
   const runs = inRuns(value.runs);
   if (runs) out = { ...(out ?? value), runs };
   if (Array.isArray(value.paragraphs)) {

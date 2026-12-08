@@ -26,6 +26,27 @@ export function useLocalFilePreviewInScope(): LocalFilePreviewEntry | null {
   return useContext(LocalFilePreviewContext);
 }
 
+
+
+
+
+
+
+
+
+export interface ImportPreviewAbove {
+  /** The preview shown above (its entry id). */
+  readonly entryId: string;
+  /** The page's own editor takes input: the first pages may go. */
+  pageTakesInput(): void;
+}
+
+export const ImportPreviewAboveContext = createContext<ImportPreviewAbove | null>(null);
+
+export function useImportPreviewAbove(): ImportPreviewAbove | null {
+  return useContext(ImportPreviewAboveContext);
+}
+
 const serverSnapshot = () => null;
 
 /** The preview `id` names, kept current. */

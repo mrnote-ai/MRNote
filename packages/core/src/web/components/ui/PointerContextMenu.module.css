@@ -60,6 +60,22 @@
   white-space: nowrap;
 }
 
+/* a label with its one-line description under it (PointerContextMenuAction.description) */
+.text {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.description {
+  color: var(--ocm-muted, var(--console-text-secondary, #5f6f6b));
+  font-size: var(--ocm-shortcut-font-size, 12px);
+  line-height: var(--ocm-line-height, 18px);
+  max-width: var(--ocm-description-max-width, 280px);
+  white-space: normal;
+}
+
 .shortcut {
   color: var(--ocm-muted, inherit);
   flex: 0 0 auto;

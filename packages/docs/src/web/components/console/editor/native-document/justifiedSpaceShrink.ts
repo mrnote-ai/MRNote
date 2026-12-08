@@ -45,7 +45,7 @@ import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
 import { Plugin, PluginKey, type Transaction } from "@tiptap/pm/state";
 import { Decoration, DecorationSet, type EditorView } from "@tiptap/pm/view";
 
-import { DOCUMENT_JUSTIFIED_SHRINK_PENDING, LAYOUT_METRICS_FLUSH_EVENT, writeDocumentLayoutStatus } from "@mrnote/core/web/components/console/editor/native-document/documentLayoutStatus.ts";
+import { DOCUMENT_JUSTIFIED_SHRINK_PENDING, LAYOUT_METRICS_FLUSH_EVENT, layoutMetricsFlushDeadline, noteLayoutMetricsFlushPartial, writeDocumentLayoutStatus } from "@mrnote/core/web/components/console/editor/native-document/documentLayoutStatus.ts";
 import { projectionFontReach, sheetRangesOf, textblocksIn } from "@mrnote/core/web/components/console/editor/native-document/projectionFontNews.ts";
 import { normalizeWordCompatibilityMode } from "@mrnote/core/web/components/console/editor/native-document/documentOverflowPunctuation.ts";
 import { measurementRange } from "@mrnote/core/web/components/console/editor/native-document/paged/measurementRange.ts";
@@ -58,6 +58,7 @@ import { msSinceTyping, TYPING_IDLE_MS } from "@mrnote/core/web/lib/typing-sessi
 import { INITIAL_PAGINATION_SETTLING_ATTR } from "@mrnote/core/web/components/console/editor/native-document/paged/pageRebalanceExtension.ts";
 import { DOCUMENT_AUTO_LINE_SPACING_PENDING, PAGE_LEDGER_BACKGROUND_ATTR } from "@mrnote/core/web/components/console/editor/native-document/documentLayoutStatus.ts";
 import { fastRangeMappingOn, mapDecorationsFast, mapRangesFast } from "@mrnote/core/web/components/console/editor/native-document/fastRangeMapping.ts";
+import { loadedFontsKey } from "@mrnote/core/web/components/console/editor/native-document/loadedFontsKey.ts";
 
 export {
   WORD_JUSTIFY_SPACE_SHARE,
@@ -105,6 +106,97 @@ interface Pull {
   to: number;
   px: number;
   hang?: number;
+}
+
+/**
+ * A pull read again at the value it stood at, give or take what a reading
+ * jitters by, keeps that value. Each pull is the overflow read off the line's
+ * boxes (+0.05 px of room), and the boxes of a paragraph laid out again (moved
+ * by the ledger, its faces settled, its sheet drawn after content-visibility
+ * skipped it) come back a few thousandths of a pixel apart: the same line
+ * read 0.4170 then 0.4180 px wrote its span again (style and marker), and
+ * every such write made its sheet measured again whole by the ledger
+ * (ledgerMeasureCache). Within PULL_STEADY_PX of the pull it had (same range,
+ * same kind) the one it had stands: both keep the word with room to spare.
+ * `window.__docsJustifiedPullSteadyOff = true` writes each reading as read.
+ */
+export const PULL_STEADY_PX = 0.02;
+
+export function steadyPulls<T extends { from: number; to: number; px: number; hang?: number }>(
+  read: readonly T[],
+  before: readonly T[] | undefined,
+  tolerance = PULL_STEADY_PX,
+): T[] {
+  if (!before?.length || !read.length) return read.slice();
+  if (typeof window !== "undefined" && (window as Window & { __docsJustifiedPullSteadyOff?: boolean }).__docsJustifiedPullSteadyOff === true) return read.slice();
+  return read.map((pull) => {
+    const was = before.find((other) => other.from === pull.from && other.to === pull.to && Boolean(other.hang) === Boolean(pull.hang));
+    if (!was) return pull;
+    const close = pull.hang
+      ? Math.abs((was.hang ?? 0) - pull.hang) <= tolerance && was.px === pull.px
+      : Math.abs(was.px - pull.px) <= tolerance;
+    return close ? { ...pull, px: was.px, hang: was.hang } : pull;
+  });
+}
+
+function unreadKeeps(win: Window): boolean {
+  return (win as Window & { __docsJustifiedUnreadKeepsOff?: boolean }).__docsJustifiedUnreadKeepsOff !== true;
+}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+const readMemo = new WeakMap<ProseMirrorNode, { key: string; drawn: string; read: readonly Pull[] }>();
+const docAttrsSerials = new WeakMap<object, number>();
+let lastDocAttrsSerial = 0;
+
+
+
+
+
+
+
+
+
+function flushDeadlineOn(win: Window): boolean {
+  return (win as Window & { __docsJustifiedFlushDeadlineOff?: boolean }).__docsJustifiedFlushDeadlineOff !== true;
+}
+
+function readMemoOn(win: Window): boolean {
+  return (win as Window & { __docsJustifiedReadMemoOff?: boolean }).__docsJustifiedReadMemoOff !== true;
+}
+
+/** Null when no reading may stand (faces loading, no box). */
+function readMemoKey(view: EditorView, element: unknown): string | null {
+  if (!(element instanceof Element) || !element.isConnected) return null;
+  const fonts = loadedFontsKey(element.ownerDocument);
+  if (fonts === null) return null;
+  const attrs: object = view.state.doc.attrs;
+  let serial = docAttrsSerials.get(attrs);
+  if (serial === undefined) docAttrsSerials.set(attrs, (serial = (lastDocAttrsSerial += 1)));
+  const box = element.getBoundingClientRect();
+  if (!(box.width > 0)) return null;
+  return `${fonts}|${serial}|${box.width.toFixed(2)}|${box.height.toFixed(2)}`;
+}
+
+function drawnPulls(pulls: readonly Pull[], pos: number): string {
+  return JSON.stringify(pulls.map((pull) => [pull.from - pos, pull.to - pos, pull.px.toFixed(3), pull.hang?.toFixed(3) ?? null]));
+}
+
+/** Whether the paragraph at `pos` has no box to read its lines from. */
+function paragraphUnread(view: EditorView, pos: number): boolean {
+  const element = view.nodeDOM(pos);
+  return element instanceof Element && element.isConnected && element.getClientRects().length === 0;
 }
 
 /** Whether a paragraph stands in a table cell. */
@@ -522,6 +614,11 @@ export const JustifiedSpaceShrink = Extension.create({
           view.dom.addEventListener(MEASURE_HORIZON_EVENT, onHorizon);
           let rounds = 0;
           let flushing = false;
+          /** The deadline of the flush under way (flushDeadlineOn), and whether it cut a pass. */
+          let flushDeadline: number | null = null;
+          let flushCut = false;
+          /** A pass cut at a flush's deadline: the next flush goes on with it. */
+          let resume: (() => void) | null = null;
           /** Each paragraph's pulls as read since its faces last changed. */
           let pullReadings = new WeakMap<ProseMirrorNode, Map<string, number>>();
           let wanted = false;
@@ -623,6 +720,7 @@ export const JustifiedSpaceShrink = Extension.create({
             let index = 0;
             const step = () => {
               frame = null;
+              resume = null;
               if (!view.dom.isConnected) return;
               if (view.state.doc !== startDoc) {
                 if (ranges === "all") full = true;
@@ -657,7 +755,32 @@ export const JustifiedSpaceShrink = Extension.create({
                   for (const pull of known) pulls.push({ ...pull, from: pull.from + pos, to: pull.to + pos });
                   continue;
                 }
-                let measuredNow = measureBlock(view, node, pos, existing);
+                // What it read last (relative to its start): a reading within a jitter
+                // of it is that reading (steadyPulls). The pulls standing now are
+                // gone when an edit took them off to read the paragraph without them.
+                const lastRead = measuredPulls.get(node)?.map((pull) => ({ ...pull, from: pull.from + pos, to: pull.to + pos }));
+                // A paragraph with no box (its sheet out of the render tree, a dormant
+                // sheet) reads no line: read, it lost every pull and took them back
+                // once drawn, each time a write on its sheet that the ledger measured
+                
+                // put back in 240 s). It keeps what it had, and is read when its sheet
+                // comes within the measure horizon. `window.__docsJustifiedUnreadKeepsOff
+                // = true` reads it as before.
+                if (unreadKeeps(win) && paragraphUnread(view, pos)) {
+                  const keep = existing.length ? existing : lastRead ?? [];
+                  pulls.push(...keep);
+                  deferred.add(node);
+                  continue;
+                }
+                const memoKey = readMemoOn(win) ? readMemoKey(view, view.nodeDOM(pos)) : null;
+                const drawn = memoKey === null ? "" : drawnPulls(existing, pos);
+                const memo = memoKey === null ? undefined : readMemo.get(node);
+                if (memo && memo.key === memoKey && memo.drawn === drawn) {
+                  for (const pull of memo.read) pulls.push({ ...pull, from: pull.from + pos, to: pull.to + pos });
+                  if (ranges === "all") readThisPass.add(node);
+                  continue;
+                }
+                let measuredNow = steadyPulls(measureBlock(view, node, pos, existing), existing.length ? existing : lastRead);
                 // A pull that does not hold is read again under its own narrowed
                 // spaces, which ask for another, which does not hold either: the
                 // two came back in turn for ever (corpus R283-D05: 0.445 and 0.062
@@ -681,16 +804,28 @@ export const JustifiedSpaceShrink = Extension.create({
                   if (pulled(existing) >= pulled(measuredNow)) measuredNow = existing;
                 }
                 rememberPulls(node, pos, measuredNow);
+                if (memoKey !== null) {
+                  readMemo.set(node, { key: memoKey, drawn, read: measuredNow.map((pull) => ({ ...pull, from: pull.from - pos, to: pull.to - pos })) });
+                }
                 pulls.push(...measuredNow);
                 if (ranges === "all") readThisPass.add(node);
                 if (!flushing && performance.now() - sliceStarted > SLICE_MS) {
                   index += 1;
                   break;
                 }
+                if (flushing && flushDeadline !== null && performance.now() >= flushDeadline) {
+                  index += 1;
+                  break;
+                }
               }
               if (index < blocks.length) {
-                if (flushing) step();
-                else frame = requestQuietFrame(win, step);
+                const cut = flushing && flushDeadline !== null && performance.now() >= flushDeadline;
+                if (flushing && !cut) step();
+                else {
+                  if (cut) flushCut = true;
+                  if (flushDeadlineOn(win)) resume = step;
+                  frame = requestQuietFrame(win, step);
+                }
                 return;
               }
               if (ranges === "all") readThisPass = new WeakSet();
@@ -729,21 +864,41 @@ export const JustifiedSpaceShrink = Extension.create({
           // The ledger asks for the line metrics before it measures a page: a
           // page read before its paragraphs' pulls reads a line too many, and
           // the next pass moves the page's cut back.
-          const onMetricsFlush = () => {
+          const onMetricsFlush = (event?: Event) => {
             if (!view.dom.hasAttribute(DOCUMENT_JUSTIFIED_SHRINK_PENDING)) return;
             if (frame !== null) {
               frame();
               frame = null;
             }
+            const deadline = flushDeadlineOn(win) ? layoutMetricsFlushDeadline(event) : null;
             flushing = true;
+            flushDeadline = deadline;
+            flushCut = false;
             try {
-              for (let turn = 0; turn < FLUSH_TURNS; turn += 1) {
+              // The pass a deadline cut goes on where it stopped.
+              const going = resume;
+              resume = null;
+              if (going) going();
+              for (let turn = 0; turn < FLUSH_TURNS && !flushCut; turn += 1) {
+                if (going && turn === 0 && !wanted && again.length === 0 && !hasWork()) break;
+                if (deadline !== null && performance.now() >= deadline && (going || turn > 0)) {
+                  flushCut = hasWork() || again.length > 0 || resume !== null;
+                  break;
+                }
                 wanted = false;
                 run();
                 if (!wanted && again.length === 0) break;
               }
             } finally {
               flushing = false;
+              flushDeadline = null;
+            }
+            if (flushCut) {
+              // The rest in the ledger's next turn: the flush says so, and
+              // the lines stay pending until it is read.
+              noteLayoutMetricsFlushPartial(event);
+              if (frame === null) frame = requestQuietFrame(win, resume ?? run);
+              return;
             }
             markPending(false);
           };

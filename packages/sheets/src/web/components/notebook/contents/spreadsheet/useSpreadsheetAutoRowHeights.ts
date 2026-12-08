@@ -707,6 +707,14 @@ export function useSpreadsheetAutoRowHeights(
     const run = async () => {
       const current = ++generation;
       if (timer) clearTimeout(timer);
+      // Busy until the whole sheet is measured: a print waits for the page to
+      // go quiet with nothing busy on it, and the rows shown so far (below)
+      // are not yet the rows the sheet stands at. Measured by the hinted
+      // widths, a chunk changes nothing on the page, and the partial heights
+      // went out to the printer once a gap between them passed the print's
+      // quiet wait (R552-X51: row 244, 2,513 wrapped characters among 538
+      // rows of them, which Excel fits to 305 pt, printed one 17.5 pt line).
+      probe.setAttribute("aria-busy", "true");
       // Late web-font completion reruns this disposable projection.
       // Reading fonts.ready lays the page out (a tenth of every entry's
       // cost on a large sheet); it is awaited only while a font is loading.
@@ -794,13 +802,16 @@ export function useSpreadsheetAutoRowHeights(
         if (cursor < stableMeasurements.length) {
           publishPartial();
           timer = setTimeout(chunk, 0);
-        } else setResult((previous) => {
-          // Equal heights keep their identity: rows key their paint on it.
-          const same = previous !== null && previous.scope === scope &&
-            Object.keys(previous.heights).length === Object.keys(heights).length &&
-            Object.entries(heights).every(([row, height]) => previous.heights[row] === height);
-          return { source: key, scope, heights: same ? previous.heights : heights };
-        });
+        } else {
+          probe.removeAttribute("aria-busy");
+          setResult((previous) => {
+            // Equal heights keep their identity: rows key their paint on it.
+            const same = previous !== null && previous.scope === scope &&
+              Object.keys(previous.heights).length === Object.keys(heights).length &&
+              Object.entries(heights).every(([row, height]) => previous.heights[row] === height);
+            return { source: key, scope, heights: same ? previous.heights : heights };
+          });
+        }
       };
       chunk();
     };

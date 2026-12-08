@@ -14,6 +14,9 @@
 import { tableStyleLookHasThemeRefs, tableStyleLookUnderTheme } from "./presentation-table-style-theme-refs";
 import {
   nativeBlockFollowingTheme,
+  nativeMasterFontFollow,
+  nativeSlideFontsUnderMaster,
+  nativeSlideSchemeUnderMaster,
   nativeSlideThemeFollow,
   nativeThemeFollow,
   nativeThemeFontFollow,
@@ -51,6 +54,7 @@ import {
   type PresentationNotesSize,
 } from "@mrnote/core/web/lib/presentation-header-footer.ts";
 import type { SlideMaster } from "@mrnote/core/web/lib/presentation-master.ts";
+import { normalizeOfficeTextPaint, type OfficeTextPaint } from "@mrnote/core/web/lib/office-text-paint.ts";
 import { slideDimension } from "@mrnote/core/web/lib/presentation-object-buttons.ts";
 import {
   projectNativeSlideSizeDeck,
@@ -65,9 +69,9 @@ import {
   type SlideSizeGeometryBlock,
 } from "@mrnote/core/web/lib/presentation-slide-size.ts";
 import { presentationTextUsesPoints } from "@mrnote/core/web/lib/presentation-text-buttons.ts";
-import { resolvePresentationTextStyle } from "./presentation-text-style-resolve";
+import { resolvePresentationTextStyle } from "@mrnote/core/web/lib/presentation-text-style-resolve.ts";
 import { SHAPE_LABEL_DEFAULT_FONT_PX } from "./presentation/text-layout-css";
-import { mergeMasterTheme } from "@mrnote/core/web/lib/presentation-master.ts";
+import { mergeMasterTheme, resolveSlideMaster } from "@mrnote/core/web/lib/presentation-master.ts";
 import { presentationTableStyleSchemeColors } from "./presentation/table-style-scheme";
 import {
   normalizeBgGradient,
@@ -308,10 +312,79 @@ function blockThemeSlotsAgreeWith(
   );
 }
 
+
+
+
+
+
+
+
+export function slidesFollowingMasterFonts<S extends PresentationButtonSlide>(
+  slides: readonly S[],
+  mastersBefore: readonly SlideMaster[] | null | undefined,
+  mastersAfter: readonly SlideMaster[] | null | undefined,
+  theme: DeckTheme | undefined,
+): readonly S[] {
+  if (!presentationDeckHasNativePptxSource(slides)) return slides;
+  const familyOf = (master: SlideMaster | undefined) => {
+    const family = (master?.theme as { fontFamily?: unknown } | undefined)?.fontFamily;
+    return typeof family === "string" && family ? family : null;
+  };
+  let changed = false;
+  const next = slides.map((slide) => {
+    const after = familyOf(resolveSlideMaster(slide, mastersAfter));
+    if (after === familyOf(resolveSlideMaster(slide, mastersBefore))) return slide;
+    const follow = nativeMasterFontFollow(theme, after);
+    if (!follow) return slide;
+    let moved = false;
+    const blocks = (slide.blocks ?? []).map((block) => {
+      const followed = nativeBlockFollowingTheme(block, follow);
+      if (followed !== block) moved = true;
+      return followed;
+    });
+    if (!moved) return slide;
+    changed = true;
+    return { ...slide, blocks };
+  });
+  return changed ? next : slides;
+}
+
+
+
+
+
+
+
+
+function inheritedTextPaintUnderTheme(
+  block: PresentationBlock,
+  slide: PresentationButtonSlide,
+  masters: readonly SlideMaster[] | null | undefined,
+  theme: DeckTheme | undefined,
+): PresentationBlock {
+  if (block.type !== "text" && block.type !== "shape") return block;
+  // A block read from a file follows the theme as its reading says
+  // (`nativeBlockFollowingTheme` moves such a paint with the words' colour).
+  if (typeof (block as { source?: { shapeId?: unknown } }).source?.shapeId === "string") return block;
+  const paint = (block as { textPaint?: OfficeTextPaint }).textPaint;
+  const stated = paint?.stated;
+  if (!paint || !stated || stated.fill || stated.inheritedFill === undefined) return block;
+  if (paint.fill.toLowerCase() !== stated.inheritedFill.toLowerCase()) return block;
+  const own = (block as { style?: { color?: unknown } }).style?.color;
+  const ink = typeof own === "string" ? own : resolvePresentationTextStyle(slide, block, masters, theme).color;
+  if (typeof ink !== "string" || !/^#[0-9a-f]{6}$/i.test(ink)) return block;
+  const fill = ink.toLowerCase();
+  if (fill === stated.inheritedFill.toLowerCase()) return block;
+  const next = normalizeOfficeTextPaint({ ...paint, fill, stated: { ...stated, inheritedFill: fill } });
+  return next ? ({ ...block, textPaint: next } as PresentationBlock) : block;
+}
+
 export function slidesRestyledForTheme<S extends PresentationButtonSlide>(
   slides: readonly S[],
   nextTheme: DeckTheme | undefined,
   previousTheme?: DeckTheme | undefined,
+  /** The deck's masters after the change: a master's own font keeps its slides' theme-following words. */
+  masters?: readonly SlideMaster[] | null,
 ): S[] {
   const accents = resolveThemeAccentColors(mergeMasterTheme(nextTheme ?? undefined, undefined));
   // Dark 1 / Light 1 and the master's colour map: the words and lines of a
@@ -382,7 +455,16 @@ export function slidesRestyledForTheme<S extends PresentationButtonSlide>(
     : null;
   const nextSlides = reflowed.map((slide) => {
     let changed = false;
-    const slideFollow = nativeFollow ? nativeSlideThemeFollow(nativeFollow, slide) : null;
+    const slideFollow = nativeFollow
+      ? nativeSlideFontsUnderMaster(
+          nativeSlideSchemeUnderMaster(
+            nativeSlideThemeFollow(nativeFollow, slide),
+            resolveSlideMaster(slide, masters),
+            previousTheme,
+          ),
+          resolveSlideMaster(slide, masters),
+        )
+      : null;
     const blocks = (slide.blocks ?? []).map((input) => {
       const block = slideFollow ? nativeBlockFollowingTheme(input, slideFollow) : input;
       if (block !== input) changed = true;
@@ -395,7 +477,12 @@ export function slidesRestyledForTheme<S extends PresentationButtonSlide>(
       // "smartArtFormat" on every text of a SmartArt, for a theme alone).
       if ((block as { nativeGroupDisposition?: unknown }).nativeGroupDisposition === "preserve-only") return block;
       if (block.type === "shape" || block.type === "text" || block.type === "image") {
-        const recoloured = presentationBlockUnderTheme(underThemeStyle(block), themeColors, previousColorsForMap);
+        const recoloured = inheritedTextPaintUnderTheme(
+          presentationBlockUnderTheme(underThemeStyle(block), themeColors, previousColorsForMap),
+          slide,
+          masters,
+          nextTheme,
+        );
         if (recoloured !== block) changed = true;
         return recoloured;
       }

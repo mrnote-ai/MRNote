@@ -10,6 +10,7 @@ import { Extension } from "@tiptap/core";
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
 import { Plugin, PluginKey } from "@tiptap/pm/state";
 import { Decoration, DecorationSet } from "@tiptap/pm/view";
+import { sheetwiseDecorations } from "@mrnote/core/web/components/console/editor/native-document/paged/sheetDecorationSet.ts";
 
 /**
  * Word's style separator: a paragraph whose mark is hidden by `w:specVanish`
@@ -32,7 +33,14 @@ function isSeparator(node: ProseMirrorNode): boolean {
   return node.isTextblock && (source?.adapter ?? "docx") === "docx" && source?.styleSeparator === 1;
 }
 
+const separatorSheetSets = new WeakMap<ProseMirrorNode, DecorationSet>();
+
 export function buildStyleSeparatorDecorations(doc: ProseMirrorNode): DecorationSet {
+  return sheetwiseDecorations(doc, separatorSheetSets, styleSeparatorDecorations);
+}
+
+/** The decorations of `root`'s content, positions relative to its start. */
+function styleSeparatorDecorations(root: ProseMirrorNode): Decoration[] {
   const decorations: Decoration[] = [];
   const visit = (parent: ProseMirrorNode, start: number) => {
     let previousSeparator = false;
@@ -52,14 +60,14 @@ export function buildStyleSeparatorDecorations(doc: ProseMirrorNode): Decoration
     });
   };
   let any = false;
-  doc.descendants((node) => {
+  root.descendants((node) => {
     if (any) return false;
     if (isSeparator(node)) any = true;
     return !node.isTextblock;
   });
-  if (!any) return DecorationSet.empty;
-  visit(doc, 0);
-  return decorations.length ? DecorationSet.create(doc, decorations) : DecorationSet.empty;
+  if (!any) return decorations;
+  visit(root, 0);
+  return decorations;
 }
 
 const DocumentStyleSeparator = Extension.create({

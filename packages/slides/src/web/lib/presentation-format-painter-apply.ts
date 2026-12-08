@@ -29,7 +29,7 @@ import {
   type FormatPaintPlan,
 } from "@mrnote/core/web/lib/presentation-format-painter.ts";
 import { applyRunFormat, normalizeRuns, runsFromText, textFromRuns, type RunStyle } from "@mrnote/core/web/lib/presentation-point-runs.ts";
-import { pictureBorderIsOpaque } from "./presentation-picture-effects";
+import { pictureBorderIsOpaque } from "@mrnote/core/web/lib/presentation-picture-effects.ts";
 import { presentationBlockWithFontColor, presentationBlockWithoutFlatTextFills } from "@mrnote/core/web/lib/presentation-run-text-paint.ts";
 import { shapeBlockWithPatch } from "@mrnote/core/web/lib/presentation-shape-buttons.ts";
 import {

@@ -196,6 +196,90 @@ function rtlTocRowsOff(): boolean {
   return typeof window !== "undefined" && (window as Window & { __docsRtlTocRowsOff?: boolean }).__docsRtlTocRowsOff === true;
 }
 
+/** Word lays out in device units of 0.12 pt (its PDFs: 11 pt at 11.04, a
+ * leader dot's advance a whole number of them). */
+const WORD_DEVICE_UNIT_PT = 0.12;
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+export function wordLeaderGapPt(numberEdgePt: number, rtl: boolean, glyphPt: number, sizePt: number): number {
+  if (!(glyphPt > 0) || !(sizePt > 0) || !Number.isFinite(numberEdgePt)) return 0;
+  const deviceSize = Math.max(WORD_DEVICE_UNIT_PT, Math.round(sizePt / WORD_DEVICE_UNIT_PT) * WORD_DEVICE_UNIT_PT);
+  const cell = Math.max(1, Math.round((glyphPt * (deviceSize / sizePt)) / WORD_DEVICE_UNIT_PT)) * WORD_DEVICE_UNIT_PT;
+  const epsilon = 1e-6;
+  const gap = rtl
+    ? Math.ceil(numberEdgePt / cell - epsilon) * cell - numberEdgePt
+    : numberEdgePt - ((Math.floor(numberEdgePt / cell + epsilon) - 1) * cell + glyphPt);
+  return gap > 0 && gap < cell + glyphPt ? gap : 0;
+}
+
+/**
+ * The width Word gives a page number: each character's advance at Word's
+ * device size, cut down to whole device units (toc-leader-grid: Times New
+ * Roman 10 pt "17" is 9.84 pt in Word's layout, 9.96 in the face; with the
+ * face's width the leader started a cell late in 2 of 54 rows).
+ */
+export function wordNumberWidthPt(advancesPt: readonly number[], sizePt: number): number {
+  if (!(sizePt > 0)) return 0;
+  const deviceSize = Math.max(WORD_DEVICE_UNIT_PT, Math.round(sizePt / WORD_DEVICE_UNIT_PT) * WORD_DEVICE_UNIT_PT);
+  return advancesPt.reduce(
+    (sum, advance) => sum + Math.floor((advance * (deviceSize / sizePt)) / WORD_DEVICE_UNIT_PT + 1e-6) * WORD_DEVICE_UNIT_PT,
+    0,
+  );
+}
+
+/** One measuring canvas a document: a canvas measures in its own
+ * document's faces (a print copy's are not the editor's). */
+const glyphCanvasByDocument = new WeakMap<Document, CanvasRenderingContext2D | null>();
+
+/** The advances of `text`'s characters in the face of `style`, CSS px (null
+ * where they cannot be measured). */
+function glyphAdvancesPx(owner: Document, style: CSSStyleDeclaration, text: string): number[] | null {
+  if (!glyphCanvasByDocument.has(owner)) {
+    let created: CanvasRenderingContext2D | null = null;
+    try {
+      created = owner.createElement("canvas").getContext("2d");
+    } catch {
+      created = null;
+    }
+    glyphCanvasByDocument.set(owner, created);
+  }
+  const context = glyphCanvasByDocument.get(owner) ?? null;
+  if (!context || !text) return null;
+  // Measured at 1000 px and scaled: a face's advance at the drawn size may
+  // come back rounded, and Word's cell rounds the exact one (Arial 14 pt's
+  // dot is 32.505 device units: 33, where a hundredth less made it 32).
+  const size = Number.parseFloat(style.fontSize);
+  if (!(size > 0)) return null;
+  context.font = `${style.fontStyle} ${style.fontWeight} 1000px ${style.fontFamily}`;
+  const advances = Array.from(text).map((character) => (context.measureText(character).width * size) / 1000);
+  return advances.every((advance) => advance > 0) ? advances : null;
+}
+
+/** The advance of a leader's character in its face, CSS px (null where it
+ * cannot be measured). */
+function leaderGlyphPx(leader: HTMLElement, style: CSSStyleDeclaration): number | null {
+  const kind = leader.getAttribute("data-leader");
+  const glyph = kind === "middleDot" ? "\u00b7" : kind === "hyphen" ? "-" : kind === null || kind === "dot" ? "." : null;
+  return glyph === null ? null : (glyphAdvancesPx(leader.ownerDocument, style, glyph)?.[0] ?? null);
+}
+
 export function layoutTocLeaders(list: HTMLElement | null, options: { fromCollapsed?: boolean } = {}): void {
   if (!list) return;
   const rows = Array.from(list.querySelectorAll<HTMLElement>('.note-editor-toc__link[data-toc-tail="leader"]'));
@@ -244,6 +328,45 @@ export function layoutTocLeaders(list: HTMLElement | null, options: { fromCollap
     const page = row.querySelector<HTMLElement>(".note-editor-toc__page-number");
     const pageWidth = page ? page.getBoundingClientRect().width : 0;
     const em = Number.parseFloat(style.fontSize) * scale;
+    // The gap Word leaves between the leader's last dot and the number
+    // (wordLeaderGapPt), from the page's left edge; the leader keeps its
+    // width, so the number stays at the tab stop.
+    const sheet = row.closest("article[data-page-sheet]");
+    const leader = leaders[index]!;
+    const leaderStyle = getComputedStyle(leader);
+    const glyphPx = sheet ? leaderGlyphPx(leader, leaderStyle) : null;
+    const sheetLeft = sheet ? sheet.getBoundingClientRect().left : 0;
+    // The number's edge where Word puts it: at the tab stop, its width
+    // Word's (wordNumberWidthPt), else the drawn one.
+    const pageStyle = glyphPx !== null && page ? getComputedStyle(page) : null;
+    const pageAdvances = pageStyle ? glyphAdvancesPx(row.ownerDocument, pageStyle, page!.textContent ?? "") : null;
+    const toPt = (cssPx: number) => (cssPx * 72) / 96;
+    const numberWidthPt = pageAdvances
+      ? wordNumberWidthPt(pageAdvances.map(toPt), toPt(Number.parseFloat(pageStyle!.fontSize)))
+      : toPt(pageWidth / scale);
+    // The leader's box ends at the number as drawn: its padding is the room
+    // from there to Word's last dot, Word's gap plus what Word's number is
+    // wider than the drawn one.
+    // Word's number stands one device unit right of the tab stop, in either
+    // direction (toc-leader-grid: "5" from 72.62 at a 72.5 pt tab right to
+    // left, to 522.96 at 522.8 left to right; without it the first dot of a
+    // right-to-left row came a cell early in 1 of 54 rows).
+    const gapPx = (tab: number, rtl: boolean) =>
+      glyphPx === null
+        ? 0
+        : Math.max(
+            0,
+            ((wordLeaderGapPt(
+              toPt((tab - sheetLeft) / scale) + WORD_DEVICE_UNIT_PT + (rtl ? numberWidthPt : -numberWidthPt),
+              rtl,
+              toPt(glyphPx),
+              toPt(Number.parseFloat(leaderStyle.fontSize)),
+            ) +
+              numberWidthPt) *
+              96) /
+              72 -
+              pageWidth / scale,
+          );
     // A right-to-left row's words end on the left of their last line, and its
     // tab stop stands in from the left margin (nativeRowCss). The words' left
     // end is the leftmost of the boxes on that line: words of two directions
@@ -263,20 +386,55 @@ export function layoutTocLeaders(list: HTMLElement | null, options: { fromCollap
       }
       let rtlWidth = wordsLeft - rtlStop - pageWidth;
       if (rtlWidth < em * TOC_MIN_LEADER_EM) rtlWidth = contentRight - rtlStop - pageWidth;
-      return Math.max(0, rtlWidth / scale);
+      const width = Math.max(0, rtlWidth / scale);
+      return { width, gap: Math.min(width, gapPx(rtlStop, true)), rtl: true };
     }
     const tabStop = contentRight - TOC_RIGHT_TAB_INSET_PX * scale;
     let width = tabStop - (lastLine ? lastLine.right : contentLeft) - pageWidth;
     if (width < em * TOC_MIN_LEADER_EM) width = tabStop - contentLeft - pageWidth;
-    return Math.max(0, width / scale);
+    const ownWidthPx = Math.max(0, width / scale);
+    return { width: ownWidthPx, gap: Math.min(ownWidthPx, gapPx(tabStop, false)), rtl: false };
   });
-  widths.forEach((width, index) => {
+  widths.forEach((measured, index) => {
     const leader = leaders[index];
-    if (leader && width === null && options.fromCollapsed) leader.style.width = copied[index] ?? "";
-    if (!leader || width === null) return;
-    const value = `${width}px`;
+    if (leader && measured === null && options.fromCollapsed) leader.style.width = copied[index] ?? "";
+    if (!leader || measured === null) return;
+    const value = `${measured.width}px`;
     if (leader.style.width !== value) leader.style.width = value;
+    // The leader's run of dots (TocLeader) stands at the number's side of
+    // its box, the gap Word leaves before them away from it: the leader's
+    // width and the number's place do not change.
+    const gap = measured.gap > 0 ? `${measured.gap}px` : "";
+    if (leader.style.getPropertyValue("--toc-leader-gap") !== gap) {
+      if (gap) leader.style.setProperty("--toc-leader-gap", gap);
+      else leader.style.removeProperty("--toc-leader-gap");
+    }
+    const from = measured.rtl ? "left" : null;
+    if (leader.getAttribute("data-leader-from") !== from) {
+      if (from) leader.setAttribute("data-leader-from", from);
+      else leader.removeAttribute("data-leader-from");
+    }
   });
+}
+
+
+
+
+
+
+
+
+export function TocLeader({ leader, className }: { leader: string; className?: string }) {
+  return (
+    <span
+      className={className ? `${className} note-editor-toc__leader` : "note-editor-toc__leader"}
+      data-leader={leader}
+      data-leader-run=""
+      aria-hidden
+    >
+      <span className="note-editor-toc__leader-run">{(TOC_LEADER_CHARACTER[leader] ?? "").repeat(TOC_LEADER_RUN)}</span>
+    </span>
+  );
 }
 
 /**
@@ -524,13 +682,7 @@ function TocEntryContentImpl({
         // across a line.
         <span className="note-editor-toc__tail">
           {settings.rightAlignPageNumbers ? (
-            <span
-              className="note-editor-toc__leader"
-              data-leader={settings.tabLeader}
-              aria-hidden
-            >
-              {(TOC_LEADER_CHARACTER[settings.tabLeader] ?? "").repeat(TOC_LEADER_RUN)}
-            </span>
+            <TocLeader leader={settings.tabLeader} />
           ) : (
             <span className="note-editor-toc__separator" aria-hidden>
               {" "}

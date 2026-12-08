@@ -20,7 +20,7 @@
  */
 
 import { pageDocumentJsonEquals } from "@mrnote/core/web/lib/page-save-acknowledgement.ts";
-import { PRESENTATION_DECK_RECEIPTS_KEY } from "@mrnote/core/web/lib/presentation-deck-receipts.ts";
+import { PRESENTATION_DECK_RECEIPTS_KEY, presentationDeckContentsEqual } from "@mrnote/core/web/lib/presentation-deck-receipts.ts";
 import { SLIDE_BG_FIELDS } from "@mrnote/core/web/lib/presentation-slide-bg.ts";
 
 export const PRESENTATION_SETTLE_SCHEMA_VERSION = "pptx-page-settle-v1";
@@ -30,10 +30,18 @@ type Rec = Record<string, unknown>;
 const record = (value: unknown): Rec | undefined =>
   value && typeof value === "object" && !Array.isArray(value) ? (value as Rec) : undefined;
 
-type SettledKind = "masterDecorations" | "layoutDecorations" | "bandPlaceholders" | "themePainted" | "themeBackground";
+type SettledKind =
+  "masterDecorations" | "layoutDecorations" | "bandPlaceholders" | "themePainted" | "themeBackground" | "readBack"
+  | "orderAsWritten";
 const SETTLED_KINDS: SettledKind[] = [
-  "masterDecorations", "layoutDecorations", "bandPlaceholders", "themePainted", "themeBackground",
+  "masterDecorations", "layoutDecorations", "bandPlaceholders", "themePainted", "themeBackground", "readBack",
+  "orderAsWritten",
 ];
+/** A block's place among the slide's, as the written file numbers it. */
+const ORDER_KEYS = ["zIndex", "sourceOrder"] as const;
+
+/** What the written package's reading states of an object the editor added without it (``readBack``). */
+const READ_BACK_KEYS = ["name", "runs", "style"] as const;
 
 export interface PresentationSettledReceipt {
   contentVersion: number;
@@ -43,18 +51,32 @@ export interface PresentationSettledReceipt {
    * theme just picked, as the written file reads them (``themePainted``);
    * and the slide itself (``themeBackground``: its own id) when its background
    * follows that theme -- a picture in a duotone of theme colours, drawn in
-   * the new theme's, as the written file reads it. */
+   * the new theme's, as the written file reads it; and the blocks the save
+   * sent without a name, runs or box style that the page, now the written
+   * package's reading, states (``readBack``: the writer named the object and
+   * wrote its words' runs) -- only those keys, only where the draft has none;
+   * and the slide's own blocks whose numbers (``zIndex``, ``sourceOrder``) are
+   * now the written file's (``orderAsWritten``). */
   slides: ({ slideId: string } & Partial<Record<SettledKind, string[]>>)[];
   themeOrigin?: "package";
+  /** The layouts (their ids) whose footer band placeholders now read as the
+   * written file reads them: Header & Footer > Apply to All writes the
+   * footer's words into every layout's footer too (PowerPoint truth, P29), so
+   * Slide Master view shows them without reopening. */
+  layoutBands?: string[];
 }
 
 /** The receipt as the server states it, or null when it is not one. */
 export function readPresentationSettledReceipt(value: unknown): PresentationSettledReceipt | null {
   const receipt = record(value);
   if (!receipt || receipt.schemaVersion !== PRESENTATION_SETTLE_SCHEMA_VERSION) return null;
-  const { contentVersion, slides, themeOrigin } = receipt;
+  const { contentVersion, slides, themeOrigin, layoutBands } = receipt;
   if (typeof contentVersion !== "number" || !Number.isSafeInteger(contentVersion) || contentVersion < 1) return null;
   if (!Array.isArray(slides) || (themeOrigin !== undefined && themeOrigin !== "package")) return null;
+  if (layoutBands !== undefined && (
+    !Array.isArray(layoutBands) || !layoutBands.length || layoutBands.some((id) => typeof id !== "string" || !id) ||
+    new Set(layoutBands).size !== layoutBands.length
+  )) return null;
   const read: PresentationSettledReceipt["slides"] = [];
   const seen = new Set<string>();
   for (const raw of slides) {
@@ -74,8 +96,11 @@ export function readPresentationSettledReceipt(value: unknown): PresentationSett
     seen.add(slide.slideId);
     read.push(entry);
   }
-  if (!read.length && themeOrigin === undefined) return null;
-  return { contentVersion, slides: read, ...(themeOrigin ? { themeOrigin } : {}) };
+  if (!read.length && themeOrigin === undefined && layoutBands === undefined) return null;
+  return {
+    contentVersion, slides: read, ...(themeOrigin ? { themeOrigin } : {}),
+    ...(layoutBands ? { layoutBands: [...(layoutBands as string[])] } : {}),
+  };
 }
 
 /** A master's (layout's) own graphic drawn on a slide (not one of its placeholders). */
@@ -142,6 +167,48 @@ export function readPresentationSettledSave(
         );
         continue;
       }
+      if (kind === "readBack") {
+        // The keys the stored block states that the draft's block does not:
+        // a key the editor set (a name, even an empty one; runs; a style) is
+        // its own and stays. Without them the next save sent the object as
+        // it was added -- read as renamed to nothing and its formatting
+        
+        // save: the slide declined whole).
+        const listed = new Set(ids);
+        if (ids.some((id) => !storedBlocks.has(id))) return null;
+        blocks = blocks.map((block) => {
+          const value = record(block);
+          const id = value?.id;
+          if (!value || typeof id !== "string" || !listed.has(id)) return block;
+          listed.delete(id);
+          const stored = record(storedBlocks.get(id));
+          if (!stored) return block;
+          const filled: Rec = { ...value };
+          for (const key of READ_BACK_KEYS) {
+            if (!(key in value) && stored[key] !== undefined) filled[key] = structuredClone(stored[key]);
+          }
+          return filled;
+        });
+        if (listed.size) return null;
+        continue;
+      }
+      if (kind === "orderAsWritten") {
+        // The slide's own objects numbered as the written file reads them, once
+        
+        // only their numbers, from the stored blocks.
+        const listed = new Set(ids);
+        if (ids.some((id) => !storedBlocks.has(id))) return null;
+        blocks = blocks.map((block) => {
+          const value = record(block);
+          const id = value?.id;
+          if (!value || typeof id !== "string" || !listed.has(id)) return block;
+          const stored = record(storedBlocks.get(id))!;
+          const next: Rec = { ...value };
+          for (const key of ORDER_KEYS) if (typeof stored[key] === "number") next[key] = stored[key];
+          return next;
+        });
+        continue;
+      }
       if (kind === "themePainted") {
         // These blocks as the server stored them, each where it stands.
         const listed = new Set(ids);
@@ -194,10 +261,60 @@ export function readPresentationSettledSave(
       !pageDocumentJsonEquals({ ...identity, origin: "package" }, savedIdentity)) return null;
     next.theme = { ...theme, identity: { ...identity, origin: "package" } };
   }
+  if (receipt.layoutBands) {
+    // Each named layout's blocks as the server stored them (its band
+    // placeholders as the written file reads them, its other blocks its own).
+    const layoutsOf = (content: Rec) => new Map(
+      (Array.isArray(content.masters) ? content.masters : []).flatMap((master) => {
+        const layouts = record(master)?.layouts;
+        return Array.isArray(layouts) ? layouts.map((layout) => [record(layout)?.id, record(layout)] as const) : [];
+      }),
+    );
+    const storedLayouts = layoutsOf(savedContent);
+    const wanted = new Set(receipt.layoutBands);
+    if (!Array.isArray(draft.masters)) return null;
+    let found = 0;
+    next.masters = (draft.masters as unknown[]).map((master) => {
+      const value = record(master);
+      if (!value || !Array.isArray(value.layouts)) return master;
+      return {
+        ...value,
+        layouts: (value.layouts as unknown[]).map((layout) => {
+          const own = record(layout), id = own?.id;
+          if (!own || typeof id !== "string" || !wanted.has(id)) return layout;
+          const stored = storedLayouts.get(id);
+          if (!stored || !Array.isArray(stored.blocks)) return layout;
+          found += 1;
+          return { ...own, blocks: structuredClone(stored.blocks) };
+        }),
+      };
+    });
+    if (found !== wanted.size) return null;
+  }
   // The graphics may name a stored picture or drawing by its table entry.
   for (const key of ["media", PRESENTATION_DECK_RECEIPTS_KEY]) {
     const table = record(savedContent[key]);
     if (table) next[key] = { ...(record(draft[key]) ?? {}), ...table };
   }
   return next;
+}
+
+/**
+ * The deck to adopt after a save's acknowledgement: ``live`` (the deck as the
+ * editor holds it now) with the settled fields the receipt names
+ * (`readPresentationSettledSave`) -- only while it is still exactly ``sent``,
+ * the draft that save sent. A deck edited since (words typed while the save
+ * was in flight) adopts nothing: the next save settles it again, and no local
+ * edit is ever overwritten. Null when there is nothing to adopt.
+ */
+export function readPresentationSettledAdoption(
+  sent: Rec,
+  live: Rec,
+  saved: unknown,
+  savedVersion: number,
+  receiptValue: unknown,
+): Rec | null {
+  if (!presentationDeckContentsEqual(sent, live)) return null;
+  const settled = readPresentationSettledSave(live, saved, savedVersion, receiptValue);
+  return settled && !presentationDeckContentsEqual(settled, live) ? settled : null;
 }

@@ -28,7 +28,7 @@ import { drawnLinesWidth, engineLinesKeptOn, forgetDrawnLines, noteDrawnLines, r
 import { Extension } from "@tiptap/core";
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
 import { Plugin, PluginKey, type EditorState, type Transaction } from "@tiptap/pm/state";
-import { bandTabLayoutKey } from "./paged/bandTabLayout";
+import { bandTabLayoutKey, tabBreakRecheckOff } from "./paged/bandTabLayout";
 import { Decoration, DecorationSet, type EditorView } from "@tiptap/pm/view";
 
 import {
@@ -42,6 +42,7 @@ import {
   docsParagraphBesideFloat,
   type DocsFloatCache,
   docsDrawnWidths,
+  type DocsPieceRects,
   docsStretchDrawnWidth,
   docsEngineLineStarts,
   docsLastLineOverhangs,
@@ -470,10 +471,14 @@ function editAtPageSeam(view: EditorView): boolean {
 function withNaturalWidths<T>(
   view: EditorView, element: HTMLElement, paragraph: DocsParagraph,
   plan: (drawn: number[], measure: ((from: number, to: number) => number | null) | undefined) => T,
+  rects?: DocsPieceRects,
 ): T {
-  const read = () => plan(docsDrawnWidths(paragraph), rangeWidthsOff(view) ? undefined : (from, to) => docsStretchDrawnWidth(paragraph, from, to));
+  const read = (kept?: DocsPieceRects) =>
+    plan(docsDrawnWidths(paragraph, kept), rangeWidthsOff(view) ? undefined : (from, to) => docsStretchDrawnWidth(paragraph, from, to));
   const align = paragraph.align;
-  if (align !== "justify" && align !== "distribute" && !align.startsWith("-")) return read();
+  // Not left-aligned for the reading: the boxes the browser's lines were read
+  // from are the natural ones.
+  if (align !== "justify" && align !== "distribute" && !align.startsWith("-")) return read(rects);
   const observer = (view as EditorView & { domObserver?: { stop(): void; start(): void } }).domObserver;
   const before = element.style.getPropertyValue("text-align");
   const beforePriority = element.style.getPropertyPriority("text-align");
@@ -561,6 +566,19 @@ function cssPx(value: string): number {
   return Number.isFinite(parsed) ? parsed : 0;
 }
 
+/**
+ * Kept lines with a tab break of ours are read again: they were cut from the
+ * tab widths drawn then, and the tab layout sizes a tab anew after them
+ * (bandTabLayout), which no key of the cache holds. Taken back unread, a
+ * break the widths no longer called for stood on (corpus R507-D22's import:
+ * a contents line whose number now fitted after its title stayed two lines,
+ * the engine reading one). Such lines are few: a tab that opens a line.
+ * `window.__docsTabBreakRecheckOff`: taken back, as before.
+ */
+function readsTabBreakAgain(spans: readonly { tabBreak?: true }[]): boolean {
+  return spans.some((span) => span.tabBreak === true) && !tabBreakRecheckOff();
+}
+
 /** What a block's lines depend on besides itself (engineLineCache). */
 function lineKeyOf(view: EditorView, element: HTMLElement, pos: number): EngineLineKey {
   const parent = view.state.doc.resolve(pos).parent;
@@ -632,7 +650,7 @@ function readBlockLines(
     // layout drew late (a text box placed after its first pass) was not there
     // when its corrections were kept, and the browser wraps beside one.
     const seededKept = key ? seededLinesFor(node, key.width) : null;
-    const kept = seededKept && (!seededKept.spans.length || !docsParagraphBesideFloat(element, floats)) ? seededKept : null;
+    const kept = seededKept && (!seededKept.spans.length || !docsParagraphBesideFloat(element, floats)) && !readsTabBreakAgain(seededKept.spans) ? seededKept : null;
     if (kept) {
       if (cache?.stats) cache.stats.seeded = (cache.stats.seeded ?? 0) + 1;
       drew.declined = kept.declined;
@@ -642,7 +660,7 @@ function readBlockLines(
   }
   if (cache && key) {
     const kept = cache.lines.lookup<Span>(node, key, pos, cache.news);
-    if (kept) {
+    if (kept && !readsTabBreakAgain(kept)) {
       if (cache.stats) cache.stats.reused += 1;
       return { spans: kept, agrees: true };
     }
@@ -653,7 +671,8 @@ function readBlockLines(
   // cut (R461-D71, six code listings of ~3,500 runs over ten pages each:
   // ~70 s of a print's layout). `window.__docsEngineTailLinesOff`: read.
   if (cache && key && !engineTailLinesOff(view) && !element.closest("li")) {
-    const fragment = cache.lines.fragmentOf<Span>(node, key, pos, cache.news);
+    const found = cache.lines.fragmentOf<Span>(node, key, pos, cache.news);
+    const fragment = found && !readsTabBreakAgain(found.spans) ? found : null;
     const style = fragment ? element.ownerDocument.defaultView?.getComputedStyle(element) : null;
     if (fragment && style) {
       const chrome = {
@@ -673,7 +692,8 @@ function readBlockLines(
   // ledger moved a cut), where its lines are those the whole already had.
   // `window.__docsEngineHeadLinesOff`: read.
   if (cache && key && !engineHeadLinesOff(view) && !element.closest("li")) {
-    const fragment = cache.lines.headOf<Span>(node, key, pos, cache.news);
+    const found = cache.lines.headOf<Span>(node, key, pos, cache.news);
+    const fragment = found && !readsTabBreakAgain(found.spans) ? found : null;
     const style = fragment ? element.ownerDocument.defaultView?.getComputedStyle(element) : null;
     if (fragment && style) {
       const chrome = {
@@ -764,11 +784,15 @@ function readBlockLines(
   // keep the same spans.
   const hyphenSpans = [...(paragraph.hyphenation ? engineHyphenSpans(view, paragraph, raw, pos) : []), ...engineJoinerSpans(view, paragraph, raw)];
   const hyphenFresh = paragraph.hyphenation !== undefined && element.getAttribute(DOCS_ENGINE_HYPHENATION_ATTR) !== "true";
-  if (!hyphenFresh && !current && !tabOpened && docsBrowserAgreesQuickly(element, paragraph, engine)) {
+  // The pieces' boxes, each read once for the readings below (the DOM is not
+  // written between them; a justified paragraph's natural widths are read
+  // left-aligned, anew).
+  const rects: DocsPieceRects = new Map();
+  if (!hyphenFresh && !current && !tabOpened && docsBrowserAgreesQuickly(element, paragraph, engine, rects)) {
     keep(hyphenSpans);
     return { spans: hyphenSpans, agrees: true };
   }
-  const browser = docsBrowserLineStarts(paragraph);
+  const browser = docsBrowserLineStarts(paragraph, rects);
   const agrees = sameStarts(engine, browser);
   // Lines a float narrows are the browser's to wrap (the engine fills whole
   // lines); corrections already there stay out of it too.
@@ -788,7 +812,7 @@ function readBlockLines(
   // whatever the line's items (before R342-D30).
   const roundingOff = (view.dom.ownerDocument.defaultView as (Window & { __docsCorrectionRoundingOff?: boolean }) | null)?.__docsCorrectionRoundingOff === true;
   const plan = withNaturalWidths(view, element, paragraph, (drawn, measure) =>
-    planDocsLineCorrections(paragraph, raw, drawn, force, { roundingSlack: !roundingOff, ...(measure ? { measure } : {}) }));
+    planDocsLineCorrections(paragraph, raw, drawn, force, { roundingSlack: !roundingOff, ...(measure ? { measure } : {}) }), rects);
   const spans: Span[] = [];
   for (const line of plan) {
     // One span per text node stretch of the line.

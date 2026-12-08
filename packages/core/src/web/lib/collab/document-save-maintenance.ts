@@ -91,8 +91,48 @@ export function isDocumentSaveMaintenance(original: unknown, requested: unknown,
 
 
 
-export function isDerivedIdentityFillOnly(original: unknown, requested: unknown): boolean {
+
+
+
+
+
+
+
+
+
+
+export function isDerivedIdentityFillOnly(original: unknown, requested: unknown, schema?: Schema): boolean {
   let filled = false;
+  const defaultOf = (kind: "nodes" | "marks", type: unknown, attr: string): { has: boolean; value?: unknown } => {
+    const spec = typeof type === "string" ? schema?.[kind][type]?.spec : undefined;
+    const definition = spec?.attrs?.[attr];
+    return definition && Object.hasOwn(definition, "default") ? { has: true, value: definition.default } : { has: false };
+  };
+  // The same value, or one filled in at its default where the original
+  // states none (null and absent are one).
+  const sameValue = (kind: "nodes" | "marks", type: unknown, attr: string, left: unknown, right: unknown): boolean => {
+    if (equal(left ?? null, right ?? null)) return true;
+    if (left !== undefined && left !== null) return false;
+    const fallback = defaultOf(kind, type, attr);
+    return fallback.has && equal(fallback.value ?? null, right ?? null);
+  };
+  const sameMark = (before: unknown, after: unknown): boolean => {
+    if (equal(before, after)) return true;
+    if (!record(before) || !record(after) || before.type !== after.type) return false;
+    for (const key of new Set([...Object.keys(before), ...Object.keys(after)])) {
+      if (key !== "attrs") { if (!equal(before[key], after[key])) return false; continue; }
+      const left = before.attrs ?? {}, right = after.attrs ?? {};
+      if (!record(left) || !record(right)) return false;
+      for (const attr of new Set([...Object.keys(left), ...Object.keys(right)])) {
+        if (!sameValue("marks", after.type, attr, left[attr], right[attr])) return false;
+      }
+    }
+    return true;
+  };
+  const byType = (marks: unknown[]) => [...marks].sort((left, right) => {
+    const a = record(left) ? String(left.type) : "", b = record(right) ? String(right.type) : "";
+    return a < b ? -1 : a > b ? 1 : 0;
+  });
   const visit = (before: unknown, after: unknown): boolean => {
     if (equal(before, after)) return true;
     if (Array.isArray(before) || Array.isArray(after)) {
@@ -105,6 +145,12 @@ export function isDerivedIdentityFillOnly(original: unknown, requested: unknown)
         if (!visitAttrs(before, after, after.type === "doc")) return false;
       } else if (key === "content") {
         if (!visit(before.content ?? [], after.content ?? [])) return false;
+      } else if (key === "marks") {
+        const left = Array.isArray(before.marks) ? before.marks : before.marks === undefined ? [] : null;
+        const right = Array.isArray(after.marks) ? after.marks : after.marks === undefined ? [] : null;
+        if (!left || !right || left.length !== right.length) return false;
+        const sortedLeft = byType(left), sortedRight = byType(right);
+        if (!sortedLeft.every((mark, index) => sameMark(mark, sortedRight[index]))) return false;
       } else if (!equal(before[key], after[key])) return false;
     }
     return true;
@@ -113,16 +159,14 @@ export function isDerivedIdentityFillOnly(original: unknown, requested: unknown)
     const left = before.attrs ?? {}, right = after.attrs ?? {};
     if (!record(left) || !record(right)) return false;
     for (const attr of new Set([...Object.keys(left), ...Object.keys(right)])) {
-      if (equal(left[attr] ?? null, right[attr] ?? null)) continue;
       if (!isDoc && attr === "anchor_id" && (left[attr] === undefined || left[attr] === null) &&
           typeof right[attr] === "string" && (right[attr] as string).length > 0) {
         filled = true;
         continue;
       }
-      return false;
+      if (!sameValue("nodes", after.type, attr, left[attr], right[attr])) return false;
     }
     return true;
   };
   return visit(original, requested) && filled;
 }
-

@@ -17,7 +17,7 @@
  * strips it replaces.
  */
 
-import { type CSSProperties, useRef } from "react";
+import { type CSSProperties, useCallback, useMemo, useRef, useState } from "react";
 
 import {
   OfficeRibbonStrip,
@@ -25,11 +25,24 @@ import {
 } from "./OfficeRibbonChassis";
 import type { OfficeHomeRibbonDensity } from "./OfficeHomeRibbon";
 import { useEmptyRibbonGroupMarks } from "./OfficeInsertRibbon";
+import {
+  officeRibbonGroupIconMarkup,
+  renderOfficeRibbonFoldedGroup,
+} from "./OfficeRibbonGroupFold";
+import { useOfficeRibbonFit } from "./officeRibbonFit";
+import {
+  OfficeRibbonFoldContext,
+  type OfficeRibbonFold,
+} from "./officeRibbonFoldContext";
 
 import homeStyles from "./OfficeHomeRibbon.module.css";
 import insertStyles from "./OfficeInsertRibbon.module.css";
 
 export type OfficeRibbonSurface = "home" | "insert";
+
+/** A group no wider open than about a large button and a half never folds:
+ * folding it frees nothing (officeRibbonFit `minimumOpenWidth`). */
+const MINIMUM_FOLDING_GROUP_WIDTH = 96;
 
 function classes(...values: Array<string | false | null | undefined>): string {
   return values.filter(Boolean).join(" ");
@@ -40,8 +53,14 @@ export function OfficeRibbonSurfaceStrip({
   density = "office",
   bandHeight = 100,
   className,
+  foldGroups = false,
+  children,
   ...props
 }: OfficeRibbonStripProps & {
+  /** Fold the tab's groups, the furthest along first, into one button each
+   * when they do not fit the band (officeRibbonFit), as Office scales its
+   * ribbon, instead of running them past its edge. */
+  foldGroups?: boolean;
   surface: OfficeRibbonSurface;
   /** Home anatomy only (OfficeHomeRibbonStrip `density`). */
   density?: OfficeHomeRibbonDensity;
@@ -54,6 +73,32 @@ export function OfficeRibbonSurfaceStrip({
   // cost nothing on a Home band, which has no rule for them.
   const surfaceRef = useRef<HTMLDivElement | null>(null);
   useEmptyRibbonGroupMarks(surfaceRef);
+  const singleLine = false;
+  const folds = foldGroups && !singleLine;
+  // Each group's icon, read as it folds: the band reads nothing of its
+  // groups at a render, only at a fit.
+  const [icons] = useState(() => new Map<string, string>());
+  const onCollapse = useCallback(
+    (group: HTMLElement, id: string) => {
+      const markup = officeRibbonGroupIconMarkup(group);
+      if (markup) icons.set(id, markup);
+    },
+    [icons],
+  );
+  const fitOptions = useMemo(
+    () => ({ minimumOpenWidth: MINIMUM_FOLDING_GROUP_WIDTH, onCollapse }),
+    [onCollapse],
+  );
+  const { attachMarker, collapsed, compacted } = useOfficeRibbonFit(
+    props.activeTab,
+    undefined,
+    fitOptions,
+  );
+  const fold = useMemo<OfficeRibbonFold | null>(
+    () =>
+      folds ? { collapsed, compacted, icons, render: renderOfficeRibbonFoldedGroup } : null,
+    [collapsed, compacted, folds, icons],
+  );
   return (
     <div
       ref={surfaceRef}
@@ -71,7 +116,19 @@ export function OfficeRibbonSurfaceStrip({
           : ({ "--office-insert-band-height": `${bandHeight}px` } as CSSProperties)
       }
     >
-      <OfficeRibbonStrip {...props} />
+      <OfficeRibbonStrip {...props}>
+        {folds ? (
+          <span
+            ref={attachMarker}
+            hidden
+            aria-hidden="true"
+            data-office-ribbon-fit-marker=""
+          />
+        ) : null}
+        <OfficeRibbonFoldContext.Provider value={fold}>
+          {children}
+        </OfficeRibbonFoldContext.Provider>
+      </OfficeRibbonStrip>
     </div>
   );
 }

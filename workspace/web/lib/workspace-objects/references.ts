@@ -156,7 +156,11 @@ export function locateTargetForAddress(address: ObjectAddress): PageLocateTarget
     case "pdf.region":
       return { ...target, pdfPage: anchor.page };
     default:
-      return target;
+      // A place no editor locates yet (a table's row, a chart, a name, lines of code): the file opens,
+      // which is what was asked for. Announcing a miss here told someone who pressed a task in
+      
+      // answer's source, about a row the task list itself had named.
+      return { ...target, announceMiss: false };
   }
 }
 

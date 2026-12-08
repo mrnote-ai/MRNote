@@ -460,6 +460,17 @@ export async function writePdfPendingEditRows(input: Readonly<{
       // own window with its file version, and was never read as saved
       // before that: while that window may be at it, it is left to it.)
       attempt = "later";
+    } else if (row.status === "pending" && row.ageSeconds !== null && !rowIsNobodysElse(row)) {
+      // A row seconds old is its own window's to write: the same page open
+      // in another tab saves its edit as a row the moment the line is left
+      // and writes the file version a moment later. Staged here as well, it
+      // was written a second time, on the version before that tab's -- 409,
+      // the save "could not be confirmed", and this window stuck retrying
+      // it: no line opened, the other tab's words never shown until a
+      
+      // has had its time, as the server's own writer leaves it
+      // (MATERIALIZE_AFTER_SECONDS); one it writes is then the journal's.
+      attempt = "later";
     } else if (input.isHandled(row.editId)) {
       // Taken up by this window itself while the rows before it were tried.
       continue;

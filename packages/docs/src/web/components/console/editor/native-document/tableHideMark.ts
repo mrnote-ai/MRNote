@@ -6,6 +6,7 @@
  * Licensed under the GNU AGPL v3 with the additional terms in NOTICE.md.
  */
 import { HOLDS_TABLE } from "@mrnote/core/web/lib/editor/sheet-facts.ts";
+import { sheetwiseDecorations } from "@mrnote/core/web/components/console/editor/native-document/paged/sheetDecorationSet.ts";
 import { Extension } from "@tiptap/core";
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
 import { Plugin, PluginKey } from "@tiptap/pm/state";
@@ -73,10 +74,23 @@ function emptyTailOffset(cell: ProseMirrorNode): number | null {
   return cell.content.size - last.nodeSize;
 }
 
+let hideMarkSheetSets = new WeakMap<ProseMirrorNode, DecorationSet>();
+let hideMarkSheetTails: boolean | null = null;
+
 export function buildTableHideMarkDecorations(doc: ProseMirrorNode): DecorationSet {
-  const decorations: Decoration[] = [];
   const tails = !hideMarkTailOff();
-  HOLDS_TABLE.descendants(doc, (node, pos) => {
+  // (A sheet's set read under the other switch setting is read again.)
+  if (hideMarkSheetTails !== tails) {
+    hideMarkSheetTails = tails;
+    hideMarkSheetSets = new WeakMap();
+  }
+  return sheetwiseDecorations(doc, hideMarkSheetSets, (parent) => tableHideMarkDecorations(parent, tails));
+}
+
+/** The decorations of `parent`'s tables, positions relative to its content. */
+function tableHideMarkDecorations(parent: ProseMirrorNode, tails: boolean): Decoration[] {
+  const decorations: Decoration[] = [];
+  HOLDS_TABLE.descendants(parent, (node, pos) => {
     if (node.isTextblock || node.isAtom) return false;
     if (node.type.name !== "table") return true;
     const slots = hideMarkSlots(node);
@@ -112,7 +126,7 @@ export function buildTableHideMarkDecorations(doc: ProseMirrorNode): DecorationS
     // Nested tables carry their own receipts.
     return true;
   });
-  return decorations.length ? DecorationSet.create(doc, decorations) : DecorationSet.empty;
+  return decorations;
 }
 
 const DocumentTableHideMark = Extension.create({

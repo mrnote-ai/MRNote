@@ -16,6 +16,7 @@
 
 import { apiGet, apiPost, isApiRequestError } from "@mrnote/core/web/lib/api.ts";
 import { SPREADSHEET_CONTENT_TYPE } from "@mrnote/core/web/lib/native-page-content-types.ts";
+import { adjustFormulaForCellShift } from "@mrnote/core/web/lib/spreadsheet/formula-engine.ts";
 import { relocateSortedCell, type SortableCell } from "./sort";
 import {
   mapCellKeyThroughLineEdit,
@@ -230,13 +231,26 @@ export function heldCellsAfterLineEdit<C extends StructuralCell>(
       if (elsewhere) {
         // Another sheet's lines: a formula naming that sheet follows them; a
         // sort there moves no reference (Excel's sort rewrites none).
+        // A shift there (a table's column deleted): a formula naming that
+        // sheet follows the cells it moved, as one on it does.
         const name = sheets.nameOf(line.sheetId);
-        if (!("kind" in line) && name && moved !== undefined) moved = remapOtherSheetCellThroughLineEdit(moved, line, name);
+        if (name && moved !== undefined) {
+          if (!("kind" in line)) moved = remapOtherSheetCellThroughLineEdit(moved, line, name);
+          else if (line.kind === "shift") moved = remapCellThroughCellShift(moved, line, name, true);
+        }
         continue;
       }
       if ("kind" in line) {
         // A version restored: what was typed over the cells it replaced is
         // handed back. A sort: the cell goes with its record.
+        // Cells shifted along some rows (a table's column deleted): the cell
+        // goes with its column; one in the deleted column is handed back.
+        if (line.kind === "shift") {
+          at = keyThroughCellShift(line, at);
+          if (at === null) break;
+          if (moved !== undefined) moved = remapCellThroughCellShift(moved, line, sheetName, false);
+          continue;
+        }
         const sorted: { key: string; rows: number } | null = line.kind === "sort" ? rowOfSortedRecord(line, at) : null;
         if (sorted === null) {
           at = null;
@@ -294,7 +308,24 @@ export interface ServerRestore {
   sheet: "";
 }
 
-export type ServerMove = ServerLineMove | ServerRowSort | ServerRestore;
+/** Another member's shift of the cells of rows `r1..r2` along them, the
+ * rest of the sheet staying (a table's column deleted through the databases
+ * API, Excel's Delete Table Columns, or that put back): `delta` < 0, columns
+ * `at..at-delta-1` deleted from those rows and the cells of `at-delta..c2`
+ * moved left; > 0, `delta` columns inserted at `at` and the cells of
+ * `at..c2-delta` moved right (`note_cell_shift`). */
+export interface ServerCellShift {
+  revision: number;
+  kind: "shift";
+  sheet: string;
+  r1: number;
+  r2: number;
+  at: number;
+  c2: number;
+  delta: number;
+}
+
+export type ServerMove = ServerLineMove | ServerRowSort | ServerRestore | ServerCellShift;
 
 export const isServerLineMove = (move: ServerMove): move is ServerLineMove => !("kind" in move);
 
@@ -319,6 +350,11 @@ export function serverLineMovesOf(value: unknown): ServerMove[] {
     const revision = move.revision as number;
     if (move.kind === "restore") {
       out.push({ revision, kind: "restore", sheet: "" });
+    } else if (move.kind === "shift") {
+      const [r1, r2, at, c2, delta] = [move.r1, move.r2, move.at, move.c2, move.delta];
+      if (typeof move.sheet !== "string" || !move.sheet || ![r1, r2, at, c2].every((n) => Number.isSafeInteger(n) && (n as number) >= 0) ||
+        !Number.isSafeInteger(delta) || delta === 0 || (r2 as number) < (r1 as number) || (c2 as number) < (at as number)) continue;
+      out.push({ revision, kind: "shift", sheet: move.sheet, r1: r1 as number, r2: r2 as number, at: at as number, c2: c2 as number, delta: delta as number });
     } else if (move.kind === "sort") {
       if (typeof move.sheet !== "string" || !move.sheet || ![move.r1, move.c1, move.c2].every((n) => Number.isSafeInteger(n) && (n as number) >= 0)) continue;
       const r1 = move.r1 as number;
@@ -346,7 +382,8 @@ export async function serverLineMovesSince(pageId: string, revision: number): Pr
 /** A server sort or restore as the window follows it (`SheetServerMove`). */
 export type SheetServerMove =
   | { kind: "sort"; id: string; sheetId: string; r1: number; c1: number; c2: number; rows: number; order: readonly number[] | null }
-  | { kind: "restore"; id: string; sheetId: "" };
+  | { kind: "restore"; id: string; sheetId: "" }
+  | { kind: "shift"; id: string; sheetId: string; r1: number; r2: number; at: number; c2: number; delta: number };
 
 /** What the window follows of the server's moves: lines, sorts, restores. */
 export type FollowedServerMove = (SheetLineEdit & { id: string; sheetId: string }) | SheetServerMove;
@@ -359,6 +396,9 @@ export function sheetLineEditOfServerMove(move: ServerMove): FollowedServerMove;
 export function sheetLineEditOfServerMove(move: ServerMove): FollowedServerMove {
   const id = `server-${move.revision}`;
   if ("kind" in move) {
+    if (move.kind === "shift") {
+      return { kind: "shift", id, sheetId: move.sheet, r1: move.r1, r2: move.r2, at: move.at, c2: move.c2, delta: move.delta };
+    }
     return move.kind === "sort"
       ? { kind: "sort", id, sheetId: move.sheet, r1: move.r1, c1: move.c1, c2: move.c2, rows: move.rows, order: move.order }
       : { kind: "restore", id, sheetId: "" };
@@ -392,14 +432,67 @@ function rowOfSortedRecord(
   return { key: `${to}:${col}`, rows: to - row };
 }
 
+/**
+ * A formula typed before `shift` (a table's column deleted through the API:
+ * the cells right of it in the table's rows moved left), rewritten as the
+ * server rewrote every stored one (`cell_shift_formulas`, the same
+ * `adjustFormulaForCellShift`): a reference to a moved cell follows it, one
+ * to a deleted cell reads #REF!, a range only partly across them stays (Excel:
+ * deleting column C makes =SUM(B2,C2,D2) read =SUM(B2,#REF!,C2); Microsoft
+ * Support, "How to correct a #REF! error"). The shift put back (`delta` > 0,
+ * a refused part) moves them right again, as Insert Cells does. `elsewhere`:
+ * the formula lives on another sheet, so only references naming `sheetName`
+ * move. One it cannot read stays as typed.
+ */
+function remapCellThroughCellShift<C extends StructuralCell>(
+  cell: C,
+  shift: Extract<SheetServerMove, { kind: "shift" }>,
+  sheetName: string | undefined,
+  elsewhere: boolean,
+): C {
+  if (typeof cell.formula !== "string" || !cell.formula) return cell;
+  const lines = Math.abs(shift.delta);
+  const result = adjustFormulaForCellShift(cell.formula, {
+    range: { r1: shift.r1, c1: shift.at, r2: shift.r2, c2: shift.at + lines - 1 },
+    direction: shift.delta < 0 ? "left" : "right",
+    sheetName,
+    qualifiedOnly: elsewhere,
+  });
+  // The entry text is the formula's (a formula cell's value is its text, as
+  // rewriteFormula keeps it): left as typed, the save wrote the rewritten
+  // formula while the window showed and computed the old one.
+  return result.supported && result.formula !== cell.formula ? { ...cell, formula: result.formula, value: result.formula } : cell;
+}
+
+/** Where the cell at `key` is after `shift`; null when its column was
+ * deleted from its row (handed back). Outside the shifted rows and columns
+ * it stays. */
+export function keyThroughCellShift(shift: Extract<SheetServerMove, { kind: "shift" }>, key: string): string | null {
+  const [row, col] = key.split(":").map(Number);
+  if (!(row >= shift.r1 && row <= shift.r2 && col >= shift.at && col <= shift.c2)) return key;
+  if (shift.delta < 0) {
+    const gone = -shift.delta;
+    return col < shift.at + gone ? null : `${row}:${col - gone}`;
+  }
+  return col > shift.c2 - shift.delta ? null : `${row}:${col + shift.delta}`;
+}
+
 /** Where the cell at `row`/`col` stands after another member's `sort`: a
  * cell of the sorted range goes with its record (the active cell, the
  * selection's anchor and an open entry follow it, as a typed cell does);
- * one outside it stays. Unchanged when the sort's order is not listed. */
+ * one outside it stays. Unchanged when the sort's order is not listed. A
+ * shift of cells along their rows: the cell goes with its column (one whose
+ * column was deleted stays where it was). */
 export function cellThroughServerSort(
-  sort: Extract<SheetServerMove, { kind: "sort" }>,
+  sort: Extract<SheetServerMove, { kind: "sort" | "shift" }>,
   cell: { row: number; col: number },
 ): { row: number; col: number } {
+  if (sort.kind === "shift") {
+    const shifted = keyThroughCellShift(sort, `${cell.row}:${cell.col}`);
+    if (shifted === null) return cell;
+    const [row, col] = shifted.split(":").map(Number);
+    return { row, col };
+  }
   const moved = rowOfSortedRecord(sort, `${cell.row}:${cell.col}`);
   if (!moved || moved.rows === 0) return cell;
   return { row: cell.row + moved.rows, col: cell.col };

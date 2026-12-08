@@ -152,6 +152,19 @@ export interface PdfWorkingSessionOptions {
 
   readonly relocateTextSelection?: (input: { sourceBytes: Uint8Array; sourceSha256: string;
     selection: PdfNativeListTextSelectionEvidence }) => Promise<PdfNativeListTextSelectionEvidence | null>;
+  
+
+
+
+
+
+
+
+
+
+  readonly mergeTextOnPeer?: (input: { id: string; sourceBytes: Uint8Array; sourceSha256: string;
+    selection: PdfNativeListTextSelectionEvidence; replacementText: string }) =>
+    Promise<Readonly<{ selection: PdfNativeListTextSelectionEvidence; replacementText: string }> | null>;
   readonly prepareEngineRecipe?: (input: { recipe: PdfWorkingEngineRecipe; id: string; sourceBytes: Uint8Array;
     sourceSha256: string; savedSource: PdfEngineSourceIdentity;
     /** `sourceBytes` hold exactly the content the edit was first planned on,
@@ -366,13 +379,24 @@ async function createWorkingSession(options: PdfWorkingSessionOptions, initialRe
         if (!selection) return null;
         if (verdict) verdict.reached = true;
         // (On another window's version the line is found again by its words.)
-        const found = onPeerVersion && options.relocateTextSelection
+        let found = onPeerVersion && options.relocateTextSelection
           ? await options.relocateTextSelection({ sourceBytes: Uint8Array.from(saved),
               sourceSha256: savedSource.sourceSha256, selection }).catch(() => null)
           : null;
+        let replacementText = data.plan.evidence.replacementDisplayText;
+        // (Not there by its words: the other window changed them too. Both
+        // windows' words, when they changed different ones.)
+        if (!found && onPeerVersion && options.mergeTextOnPeer) {
+          const merged = await options.mergeTextOnPeer({ id: operation.id, sourceBytes: Uint8Array.from(saved),
+            sourceSha256: savedSource.sourceSha256, selection, replacementText }).catch((error) => {
+            if (error instanceof PdfWorkingUnplannableError) throw error;
+            return null;
+          });
+          if (merged) { found = merged.selection; replacementText = merged.replacementText; }
+        }
         const compiled = await compilePdfNativeTextOffThread({ sourceBytes: Uint8Array.from(saved),
           selection: found ?? { ...selection, sourceSha256: savedSource.sourceSha256 },
-          replacementText: data.plan.evidence.replacementDisplayText, signal: new AbortController().signal,
+          replacementText, signal: new AbortController().signal,
           engineSource: { pageId: options.pageId, resourceId: savedSource.resourceId,
             resourceVersionId: savedSource.resourceVersionId } });
         candidate = compiled.prepared.candidateBytes; sha256 = compiled.prepared.candidateSha256;
@@ -862,7 +886,7 @@ async function createWorkingSession(options: PdfWorkingSessionOptions, initialRe
               const detail = "PDF typed text queued behind a rewritten save must be typed again.";
               // The line was looked for on the saved version's own bytes and
               // is not there as it was typed on.
-              const named = verdict.reached && !plannedAgain ? unplannable(detail) : new Error(detail);
+              const named = verdict.reached && !plannedAgain ? unplannable(verdict.turnedAway?.message ?? detail) : new Error(detail);
               if (!named) continue;
               throw named;
             }

@@ -36,6 +36,7 @@ import { lineStyleAt, sameLineProtection, type LineStyleMap } from "@mrnote/core
 import { matchAllBehind } from "@mrnote/core/web/lib/regexp-behind.ts";
 import { progressiveImportOf, tileSetIdOf, type ProgressiveImport } from "./progressive-import";
 import { serverLineMovesOf, type ServerMove } from "./tiled-line-edit";
+import { chartValueCacheBound, chartValueCacheSource } from "@mrnote/core/web/lib/spreadsheet/chart-value-cache.ts";
 
 /** The tile manifest's sheet entry as a structured workbook uses it. */
 export interface TiledSheetEntry {
@@ -198,6 +199,26 @@ interface QueuedRowSort {
   previousBodyKeys: Set<string>;
 }
 
+/** Each sheet's stored tiles as a manifest lists them (`storedTiles`: runs
+ * `[first, last]` of consecutive indexes, every sheet of the set named; the
+ * server's `stored_tile_runs`); null when it lists none (an older server, a
+ * workbook still being imported). */
+export function storedTilesOf(manifest: unknown): Map<string, [number, number][]> | null {
+  const listed = manifest && typeof manifest === "object" ? (manifest as { storedTiles?: unknown }).storedTiles : null;
+  if (!listed || typeof listed !== "object" || Array.isArray(listed)) return null;
+  const out = new Map<string, [number, number][]>();
+  for (const [sheetId, runs] of Object.entries(listed as Record<string, unknown>)) {
+    if (!Array.isArray(runs)) return null;
+    const list: [number, number][] = [];
+    for (const run of runs) {
+      if (!Array.isArray(run) || run.length !== 2 || !Number.isInteger(run[0]) || !Number.isInteger(run[1])) return null;
+      list.push([run[0], run[1]]);
+    }
+    out.set(sheetId, list);
+  }
+  return out;
+}
+
 export interface EditorTilesAnswer {
   revision: number;
   sheet: string;
@@ -242,6 +263,8 @@ interface ChangesAnswer {
   reload?: boolean;
   /** Line edits after the revision asked about (another member's). */
   line_edits?: unknown;
+  /** The page body's version (the table definitions and header cells are the body's). */
+  content_version?: number;
 }
 
 function base(pageId: string): string {
@@ -440,6 +463,8 @@ export class TiledSheets {
    * positions from before them, so nothing more is sent or read until the
    * window has moved them (`takeLinesMoved`, `takePendingOf`). */
   private movedLines: ServerMove[] | null = null;
+  /** The body's version by the last poll that said it (tiled-body-follow). */
+  private bodyVersionPolled: number | null = null;
   /** This window's cells name positions after the moves up to this revision:
    * its own sort, written over another member's save it has not read yet (its
    * revision stays behind until it has, and a save from there was refused for
@@ -467,12 +492,17 @@ export class TiledSheets {
   progressive: ProgressiveImport | null;
   /** The tile set the revisions count in (the manifest's `tileSetId`). */
   tileSetId: string | null;
+  /** The tiles stored when the manifest was read (`storedTilesOf`), with the
+   * set and revision it was read at: while nothing has been written since, a
+   * tile it does not list is empty, and is taken as one rather than read. */
+  private storedTiles: { set: string | null; revision: number; sheets: Map<string, [number, number][]> } | null = null;
 
   constructor(opening: StructuredTiledOpening) {
     this.pageId = opening.page_id;
     this.revision = opening.manifest.revision ?? 0;
     this.progressive = progressiveImportOf(opening.manifest);
     this.tileSetId = tileSetIdOf(opening.manifest);
+    this.noteStoredTiles(opening.manifest);
     for (const entry of opening.manifest.sheets as unknown as TiledSheetEntry[]) {
       this.sheets.set(entry.id, { entry, tiles: new Map(), bodyKeys: new Set(), loose: new Map() });
     }
@@ -551,6 +581,11 @@ export class TiledSheets {
     return this.inFlight !== null;
   }
 
+  /** The page body's version as the last poll had it (null: not said). */
+  get serverBodyVersion(): number | null {
+    return this.bodyVersionPolled;
+  }
+
   /** Another member's line edits waiting to be followed (null: none). */
   get linesMoved(): readonly ServerMove[] | null {
     return this.movedLines;
@@ -561,6 +596,23 @@ export class TiledSheets {
     const moved = this.movedLines ?? [];
     this.movedLines = null;
     return moved;
+  }
+
+  /**
+   * Asks the server which line edits it took since this window's revision,
+   * whatever is waiting to be saved (`poll` does not ask while cells wait):
+   * a body that moved cells under the tiles arrived, and the window must know
+   * whether lines moved before it reads the tiles again -- read without them,
+   * the revision would pass over the move, and a cell typed before it would
+   * be saved where its column no longer is, never refused. The moves found
+   * are noted (`linesMoved`); nothing else changes. True when there are any.
+   */
+  async learnLinesMoved(signal?: AbortSignal): Promise<boolean> {
+    const answer = await apiGet<ChangesAnswer>(`${base(this.pageId)}/changes?since=${this.revision}`, { signal });
+    if (typeof answer.content_version === "number") this.bodyVersionPolled = answer.content_version;
+    const moved = serverLineMovesOf(answer.line_edits).filter((move) => move.revision > this.revision && !this.ownRevisions.has(move.revision));
+    if (moved.length) this.noteLinesMoved(moved);
+    return moved.length > 0 || this.movedLines !== null;
   }
 
   private noteLinesMoved(moves: readonly ServerMove[]): void {
@@ -955,8 +1007,18 @@ export class TiledSheets {
       const resident = state.tiles.get(tile);
       if (resident) resident.usedAt = now;
     }
-    const missing = tiles.filter((tile) => !state.tiles.has(tile) && !this.reading.has(`${sheetId}:${tile}`));
+    let missing = tiles.filter((tile) => !state.tiles.has(tile) && !this.reading.has(`${sheetId}:${tile}`));
     const waits = tiles.map((tile) => this.reading.get(`${sheetId}:${tile}`)).filter(Boolean) as Promise<void>[];
+    // The tiles nothing is stored in are taken as a read answers them (no
+    // cells, revision 0), unread: xlsx-3-large's sheet of 113 cells over
+    // 1,048,576 styled rows, read whole, was 2,048 tiles in 64 reads, which
+    
+    const empty = missing.filter((tile) => this.knownEmpty(sheetId, tile));
+    if (empty.length) {
+      this.accept(sheetId, { revision: this.revision, sheet: sheetId, styles: [], tiles: empty.map((tile) => ({ tile, revision: 0, cells: {} })) });
+      const taken = new Set(empty);
+      missing = missing.filter((tile) => !taken.has(tile));
+    }
     for (let start = 0; start < missing.length; start += TILES_PER_READ) {
       const batch = missing.slice(start, start + TILES_PER_READ);
       const read = this.read(sheetId, batch, signal);
@@ -964,6 +1026,34 @@ export class TiledSheets {
       waits.push(read);
     }
     await Promise.all(waits);
+  }
+
+  private noteStoredTiles(manifest: unknown): void {
+    const sheets = storedTilesOf(manifest);
+    this.storedTiles = sheets ? { set: this.tileSetId, revision: this.revision, sheets } : null;
+  }
+
+  /** Whether nothing is stored in this tile: the manifest's list says so and
+   * nothing has been written to the set since it was read (its revision is
+   * still this adapter's). A tile written meanwhile by another member is
+   * listed by the next poll, read again then as any resident tile is. */
+  private knownEmpty(sheetId: string, tile: number): boolean {
+    const known = this.storedTiles;
+    // A/B switch for measurement: every tile read, as before the list.
+    if ((globalThis as { __tilesStoredListOff?: boolean }).__tilesStoredListOff) return false;
+    if (!known || this.progressive || known.revision !== this.revision || known.set !== this.tileSetId) return false;
+    const runs = known.sheets.get(sheetId);
+    if (!runs) return false;
+    let low = 0;
+    let high = runs.length - 1;
+    while (low <= high) {
+      const middle = (low + high) >> 1;
+      const [first, last] = runs[middle];
+      if (tile < first) high = middle - 1;
+      else if (tile > last) low = middle + 1;
+      else return false;
+    }
+    return true;
   }
 
   /** The first tiles of a link's page, read ahead of the page's own read
@@ -1074,6 +1164,7 @@ export class TiledSheets {
     this.revision = opening.manifest.revision ?? this.revision;
     this.progressive = progressiveImportOf(opening.manifest);
     this.tileSetId = tileSetIdOf(opening.manifest) ?? this.tileSetId;
+    this.noteStoredTiles(opening.manifest);
     for (const sheetId of [...this.sheets.keys()]) {
       if (!next.has(sheetId)) this.sheets.delete(sheetId);
     }
@@ -1997,7 +2088,7 @@ export class TiledSheets {
   private noteFormula(sheetId: string, key: string, cell: SpreadsheetCell): void {
     const formula = typeof cell.formula === "string" && cell.formula.trim().startsWith("=") ? cell.value : null;
     const cache = cell.chartValueCache as { source?: unknown } | undefined;
-    if (!formula || (cache && cache.source === formula)) return;
+    if (!formula || (cache && chartValueCacheBound(cache.source, formula))) return;
     if (!this.unanswered.has(sheetId)) this.unanswered.set(sheetId, new Map());
     this.unanswered.get(sheetId)!.set(key, formula);
   }
@@ -2076,12 +2167,12 @@ export class TiledSheets {
         // The value it holds already: no new model, so nothing is drawn or
         // saved again (twice over, 8 s each, after sorting a large sheet).
         if (typeof value === "number" && cell.chartValueCache?.kind === "number" &&
-            cell.chartValueCache.value === value && cell.chartValueCache.source === formula) continue;
+            cell.chartValueCache.value === value && chartValueCacheBound(cell.chartValueCache.source, formula)) continue;
         const stamped: SpreadsheetCell = { ...cell };
         delete stamped.chartValueCache;
         delete stamped.display;
         if (typeof value === "number") {
-          stamped.chartValueCache = { kind: "number", source: formula, value };
+          stamped.chartValueCache = { kind: "number", source: chartValueCacheSource(formula), value };
         } else if (typeof value === "boolean") {
           stamped.display = value ? "TRUE" : "FALSE";
         } else if (value && typeof value === "object" && typeof (value as { error?: unknown }).error === "string") {
@@ -2427,6 +2518,10 @@ export class TiledSheets {
     // records now at their old rows, written back there by the sort's merge).
     const sorts = this.sortsTaken;
     const answer = await apiGet<ChangesAnswer>(`${base(this.pageId)}/changes?since=${this.revision}`, { signal });
+    if (typeof answer.content_version === "number") this.bodyVersionPolled = answer.content_version;
+    // Written since: the manifest's list of stored tiles no longer says which
+    // are empty (a tile written now may not be resident to be read again).
+    if (answer.revision !== this.revision) this.storedTiles = null;
     // Another member moved lines: the tiles are read again with the page, by
     // the window that moves what it holds with them (read here, its unsaved
     // cells and its view stayed at the positions from before the edit).

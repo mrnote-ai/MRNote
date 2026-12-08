@@ -46,6 +46,7 @@ import {
   wordTableTextOutdentPx,
 } from "./wordTableLayout";
 import { tabMeasureMutation } from "./paged/tabMeasureMark";
+import { WORD_ROWSPAN_ID_ATTR } from "./wordRowspanHeights";
 
 /**
  * Word's AutoFit to contents, as a view projection.
@@ -529,6 +530,15 @@ interface CellContent {
   readonly vertical?: boolean;
 }
 
+/** Where a reading of a table's blocks takes and keeps their widths. */
+interface BlockWidthsMemory {
+  readonly under: string;
+  /** Every block is taken from memory (blocksRemembered held). */
+  readonly read: boolean;
+  /** A block remembered under `under` is taken from memory, the others read. */
+  readonly partial?: boolean;
+}
+
 /** A cell block's narrowest and widest, and what they were read under. */
 interface BlockWidths {
   readonly under: string;
@@ -576,6 +586,27 @@ function forEachTableBlock(table: LogicalTable, visit: (block: ProseMirrorNode) 
   }
 }
 
+/**
+ * `window.__docsAutofitPartialOff = true` (A/B): a table with any block not
+ * remembered is read again whole, every block of every piece, as before.
+ */
+function autofitPartialOff(): boolean {
+  return typeof window !== "undefined" && (window as Window & { __docsAutofitPartialOff?: boolean }).__docsAutofitPartialOff === true;
+}
+
+/** Each block of the piece has both widths remembered under `under`. */
+function fragmentRemembered(fragment: LogicalTable["fragments"][number], under: string): boolean {
+  let all = true;
+  fragment.node.forEach((row) => {
+    if (!all || row.attrs[TABLE_REPEATED_HEADER_ATTR] === true) return;
+    row.forEach((cell) => cell.forEach((block) => {
+      const known = blockWidths.get(block);
+      if (known?.under !== under || known.min === undefined || known.max === undefined) all = false;
+    }));
+  });
+  return all;
+}
+
 function blocksRemembered(table: LogicalTable, under: string): boolean {
   let all = true;
   forEachTableBlock(table, (block) => {
@@ -595,8 +626,10 @@ function readCellContent(
   table: LogicalTable,
   mode: "min" | "max",
   cells: Map<string, CellContent>,
-  /** The key of the widths to take from memory, or to keep there. */
-  memory?: { readonly under: string; readonly read: boolean },
+  /** The key of the widths to take from memory, or to keep there. With
+   * `partial`, a block remembered under that key is taken from memory and only
+   * the others are read (from the engine or the page) and kept. */
+  memory?: BlockWidthsMemory,
   /** A block's width with no measurement mode drawn (the text engine), or
    * null: the table is then read from the page. */
   widthOf?: (block: ProseMirrorNode, dom: HTMLElement) => number | null,
@@ -640,16 +673,17 @@ function readCellContent(
         }
         let blockPos = fragment.pos + 1 + cellStart + 1;
         cell.forEach((block) => {
-          const dom = memory?.read ? null : view.nodeDOM(blockPos);
+          const held = memory?.read || memory?.partial ? blockWidths.get(block) : undefined;
+          const known = memory?.read ? held?.[mode] : held?.under === memory?.under ? held?.[mode] : undefined;
+          const dom = memory?.read || known !== undefined ? null : view.nodeDOM(blockPos);
           blockPos += block.nodeSize;
-          if (!memory?.read && !(dom instanceof HTMLElement)) return;
-          const known = memory?.read ? blockWidths.get(block)?.[mode] : undefined;
+          if (!memory?.read && known === undefined && !(dom instanceof HTMLElement)) return;
           const engine = known === undefined && widthOf ? widthOf(block, dom as HTMLElement) : undefined;
           if (engine === null) read = false;
           const width = known ?? engine ?? (mode === "min" ? minContentWithFormulaPieces(dom as HTMLElement) : marginBoxWidth(dom as HTMLElement));
           // A block the engine could not say is not kept: its table is read
           // from the page, which keeps what it reads.
-          if (memory && !memory.read && engine !== null) {
+          if (memory && !memory.read && known === undefined && engine !== null) {
             const held = blockWidths.get(block);
             const record = held?.under === memory.under ? held : { under: memory.under };
             record[mode] = width;
@@ -806,7 +840,7 @@ function engineCellContent(
   /** Where the widths are kept for a later pass (blockWidths), as the page's
    * readings are: the engine read every paragraph of every such table again
    * on every pass (R286-D01: 668 tables measured, none remembered). */
-  memory?: { readonly under: string; readonly read: false },
+  memory?: BlockWidthsMemory,
 ): Map<string, CellContent> | null {
   const widths = new Map<ProseMirrorNode, { min: number; max: number } | null>();
   const widthsOf = (block: ProseMirrorNode, dom: HTMLElement) => {
@@ -846,11 +880,21 @@ function measureCellContent(
   // read once a sheet.
   const checking = nestedShareTablesCheck(view);
   if (checking) shareTablesSaid = [];
+  // A table whose pieces the page ledger cut anew keeps most of its blocks
+  // (a row moved to another page is the same node): those are taken from
+  // memory and only the blocks not remembered are read, from the engine or
+  // the page, on the pieces that hold them. Reading every block of a table
+  // with one new block in it was the most of each pass's projection of a long
+  
+  // both modes over every piece). Off: `window.__docsAutofitPartialOff`.
+  const partial = keyOf !== undefined && !autofitPartialOff();
+  const memoryOf = (table: LogicalTable): BlockWidthsMemory | undefined =>
+    keyOf ? { under: keyOf(table), read: false, ...(partial ? { partial: true } : {}) } : undefined;
   let pageTables: readonly LogicalTable[];
   try {
     pageTables = textEngineEnabled("docs-layout")
       ? withPaginationScaleReuse(() => tables.filter((table) => {
-        const engine = engineCellContent(view, table, keyOf ? { under: keyOf(table), read: false } : undefined);
+        const engine = engineCellContent(view, table, memoryOf(table));
         if (engine) contents.set(table, engine);
         return !engine;
       }))
@@ -863,7 +907,13 @@ function measureCellContent(
   autofitStats(view, "byEngine", tables.length - pageTables.length);
   autofitStats(view, "byPage", pageTables.length);
   if (pageTables.length === 0) return contents;
-  const elements = pageTables.flatMap((table) => table.fragments.map((fragment) => fragment.table));
+  const elements = pageTables.flatMap((table) => {
+    const under = partial ? keyOf!(table) : null;
+    return table.fragments
+      .filter((fragment) => under === null || !fragmentRemembered(fragment, under))
+      .map((fragment) => fragment.table);
+  });
+  autofitStats(view, "pagePieces", elements.length);
   try {
     // Every block's width is divided by its sheet's zoom, which no
     // measurement mode changes: read once per sheet and pass, not once per
@@ -871,7 +921,7 @@ function measureCellContent(
     // read it thousands of times a pass).
     withPaginationScaleReuse(() => {
       for (const element of elements) element.setAttribute(WORD_AUTOFIT_MEASURE_ATTR, "max");
-      const memory = (table: LogicalTable) => (keyOf ? { under: keyOf(table), read: false } : undefined);
+      const memory = memoryOf;
       for (const table of pageTables) readCellContent(view, table, "max", contents.get(table)!, memory(table));
       for (const element of elements) element.setAttribute(WORD_AUTOFIT_MEASURE_ATTR, "min");
       for (const table of pageTables) readCellContent(view, table, "min", contents.get(table)!, memory(table));
@@ -1430,6 +1480,12 @@ interface MeasurementState {
 
 const measurementByView = new WeakMap<EditorView, MeasurementState>();
 
+/** `window.__docsRowspanIdDirtiesAutofit = true` (A/B): the merged rows'
+ * id given to a table marks it changed for the AutoFit widths, as before. */
+function rowspanIdDirtiesOn(): boolean {
+  return typeof window !== "undefined" && (window as Window & { __docsRowspanIdDirtiesAutofit?: boolean }).__docsRowspanIdDirtiesAutofit === true;
+}
+
 const OBSERVED_TABLE_CHANGES: MutationObserverInit = {
   attributes: true,
   characterData: true,
@@ -1440,6 +1496,9 @@ const OBSERVED_TABLE_CHANGES: MutationObserverInit = {
 function markDirty(dirty: Set<Element>, records: readonly MutationRecord[]): void {
   for (const record of records) {
     if (tabMeasureMutation(record)) continue;
+    // The merged rows' runtime id on a table draws nothing: a table it was
+    // given was measured again on the next pass for it (layout 50).
+    if (record.type === "attributes" && record.attributeName === WORD_ROWSPAN_ID_ATTR && !rowspanIdDirtiesOn()) continue;
     const target = record.target;
     const element = target instanceof Element ? target : target.parentElement;
     // A nested table's content is its outer tables' content too.

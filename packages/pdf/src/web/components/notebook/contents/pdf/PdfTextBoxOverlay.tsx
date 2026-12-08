@@ -222,6 +222,15 @@ export interface PdfTextBoxEdit extends PdfTextBoxTypographyFields {
   sourceText?: import("../../../../lib/pdf/source-text-box").PdfSourceTextBoxBinding;
   id: string;
   page: number;
+  /**
+   * A box on a page inserted in MR Office (Page › Insert blank page): that
+   * page's id, `page` then holding the page before it, as an ink stroke or a
+   * comment there is kept (lib/pdf/inserted-page-identity). Its row carries
+   * the id and the writer puts its /FreeText on that page wherever the
+   * page's structure has put it in the file. The reader shows it under the
+   * inserted page's reader number.
+   */
+  insertedPageId?: string;
   x: number;
   y: number;
   width: number;

@@ -43,7 +43,7 @@ import { publishState, publishWithToast, unpublishWithToast } from "@/lib/worksp
 import { publishPageChildren } from "@/lib/mrnote-workspace/workspace/page-children";
 import { DisclosureChevron, SectionDisclosure } from "./SectionDisclosure";
 import { WorkspaceTree, noteDraggedPage, type WorkspaceTreeHost } from "./WorkspaceTree";
-import type { RenderCreateMenu, WorkspaceSidebarPage } from "./WorkspaceSidebar";
+import type { RenderCreateMenu, WorkspaceSidebarGuest, WorkspaceSidebarPage } from "./WorkspaceSidebar";
 import styles from "./WorkspaceSidebar.module.css";
 import { SidebarGlyph } from "./SidebarGlyph";
 import { SidebarRow } from "./SidebarRow";
@@ -97,16 +97,22 @@ export interface WorkspaceSectionsProps<P extends WorkspaceSidebarPage> {
   readonly editors: Readonly<Record<string, PageEditor>>;
   /** The utility before Trash (Import). */
   readonly beforeTrash?: ReactNode;
+  
+
+  readonly extraSections?: readonly { readonly id: string; readonly label: string; readonly content: ReactNode }[];
    
   readonly renderCreateMenu?: RenderCreateMenu;
   /** The first screen is in: the parts that ask the server (Recents) may ask. */
   readonly late?: boolean;
    
   readonly onViewAllRecents?: () => void;
+  /** A visitor's sidebar (WorkspaceSidebarGuest): the same sections, the visitor's files under Private, and what
+   * needs an account (a page's menu, a page inside a page, sharing, Trash) asking for one. */
+  readonly guest?: WorkspaceSidebarGuest;
 }
 
 export function WorkspaceSections<P extends WorkspaceSidebarPage>(props: WorkspaceSectionsProps<P>) {
-  const { notebookId, prefs, pages, allPages, sharedPageIds, treeClosed, setTreeClosed, onOpenPage, onMovePages, onRenamePage } = props;
+  const { notebookId, prefs, pages, allPages, sharedPageIds, treeClosed, setTreeClosed, onOpenPage, onMovePages, onRenamePage, guest } = props;
   const t = useTranslations("console-notebooks");
   const { openWindow, closeWindow } = useWindowManagerActions();
   const windows = useWindows();
@@ -152,8 +158,9 @@ export function WorkspaceSections<P extends WorkspaceSidebarPage>(props: Workspa
   const [automationsFor, setAutomationsFor] = useState<string | null>(null);
   const [analyticsFor, setAnalyticsFor] = useState<{ id: string; title: string } | null>(null);
   
-  const canPublish = usePublishingAvailable();
+  const canPublish = usePublishingAvailable(!guest);
   // the + buttons' choice of what to make: one New menu, opened at the + pressed
+  const [closedExtras, setClosedExtras] = useState<ReadonlySet<string>>(() => new Set());
   const [picker, setPicker] = useState<{ anchor: DOMRect; parentId: string | null; section?: "shared" | "private" } | null>(null);
   const [shareFor, setShareFor] = useState<P | null>(null);
   // a page row is being dragged: the sections' headings take drops (Favorites shows while empty)
@@ -193,16 +200,17 @@ export function WorkspaceSections<P extends WorkspaceSidebarPage>(props: Workspa
       return next;
     });
 
-  // the page in front (the top window not minimized)
+  // the page in front (the top window not minimized); a visitor's file is its window's guestPageId
   const currentPageId = useMemo(() => {
     let best: { z: number; id: string } | null = null;
     for (const windowState of windows) {
-      const pageId = (windowState.meta as Record<string, unknown> | undefined)?.pageId;
+      const meta = windowState.meta as Record<string, unknown> | undefined;
+      const pageId = meta?.pageId ?? (guest ? meta?.guestPageId : undefined);
       if (windowState.minimized || typeof pageId !== "string") continue;
       if (!best || windowState.zIndex > best.z) best = { z: windowState.zIndex, id: pageId };
     }
     return best?.id ?? null;
-  }, [windows]);
+  }, [guest, windows]);
 
   const offerUndo = useCallback(
     (label: string, undo: () => Promise<void> | void) => {
@@ -275,6 +283,11 @@ export function WorkspaceSections<P extends WorkspaceSidebarPage>(props: Workspa
     currentPageId,
     open: onOpenPage,
     openAt: (page, at) => {
+      // a visitor's file opens as its host opens it
+      if (guest) {
+        onOpenPage(page);
+        return;
+      }
       // over the canvas's free desk: a new window there (dedupe still brings an open one forward,
       // in its own frame); anywhere else (the tabs, a bar) the ordinary open
       const hit = document.elementFromPoint(at.x, at.y);
@@ -302,13 +315,22 @@ export function WorkspaceSections<P extends WorkspaceSidebarPage>(props: Workspa
     rename: (page, title) => void onRenamePage(page, title),
     move,
     createInside: (parent, at) => {
+      // a visitor's files hold no pages inside them
+      if (guest) {
+        guest.askAccount("newPage");
+        return;
+      }
       host.toggle(parent.id, true);
       
       if (props.renderCreateMenu && at) setPicker({ anchor: at, parentId: parent.id });
       else void createPageInside(notebookId, parent.id).then(openNew, () => toast({ title: t("mrnoteWorkspace.workspace.trash.failed") }));
     },
-    menu: (page, at) => setMenu({ page, at }),
-    canEdit: (page) => !page.pending,
+    // a visitor's file: its menu (favourite, duplicate, link, move, Trash...) keeps files, which needs an account;
+    // it is neither renamed nor dragged here, and its paper thumbnail is not asked of the server
+    menu: (page, at) => (guest ? guest.askAccount("save") : setMenu({ page, at })),
+    canEdit: (page) => !guest && !page.pending,
+    canAdd: guest ? (page) => !page.pending : undefined,
+    thumbnails: !guest,
     // the store's look (a change made in a window shows here at once), the sidebar answer's until the page's own read
     iconOf: (page) => pageAppearanceNow(page.id)?.icon ?? props.icons[page.id],
     activePageId: menu?.page.id ?? picker?.parentId ?? null,
@@ -343,7 +365,7 @@ export function WorkspaceSections<P extends WorkspaceSidebarPage>(props: Workspa
     .filter((page): page is P => Boolean(page));
   
   const recentsPref = prefs.sections.find((entry) => entry.id === "recents");
-  const recentIds = useRecentPageIds(notebookId, recentsPref?.limit ?? 5, Boolean(props.late) && Boolean(recentsPref && !recentsPref.hidden));
+  const recentIds = useRecentPageIds(notebookId, recentsPref?.limit ?? 5, !guest && Boolean(props.late) && Boolean(recentsPref && !recentsPref.hidden));
   const recentPages = (recentIds ?? [])
     .map((id) => allPages.find((page) => page.id === id))
     .filter((page): page is P => Boolean(page));
@@ -411,6 +433,11 @@ export function WorkspaceSections<P extends WorkspaceSidebarPage>(props: Workspa
       aria-label={t("mrnoteWorkspace.workspace.section.add", { section: label })}
       title={t("mrnoteWorkspace.workspace.section.add", { section: label })}
       onClick={(event) => {
+        // a visitor shares nothing: Shared's + asks for an account (Private's makes the visitor's own files)
+        if (guest && section === "shared") {
+          guest.askAccount("shared");
+          return;
+        }
         
         if (props.renderCreateMenu) setPicker({ anchor: event.currentTarget.getBoundingClientRect(), parentId: null, section });
         else void createPageInside(notebookId, null, section).then(openNew, () => toast({ title: t("mrnoteWorkspace.workspace.trash.failed") }));
@@ -520,6 +547,34 @@ export function WorkspaceSections<P extends WorkspaceSidebarPage>(props: Workspa
       { }
       <div className={styles.sectionsScroll} data-sidebar-scroller="" data-testid="workspace-sidebar-sections-scroll">
         {prefs.sections.map((entry) => section(entry.id))}
+        {(props.extraSections ?? []).map((extra) => {
+          const open = !closedExtras.has(extra.id);
+          return (
+            <section key={extra.id} className={styles.section} data-testid={`workspace-sidebar-section-${extra.id}`}>
+              <div className={styles.sectionHead} data-snap="h">
+                <button
+                  type="button"
+                  className={styles.sectionToggle}
+                  aria-expanded={open}
+                  aria-controls={`workspace-sidebar-section-${extra.id}`}
+                  onClick={() => setClosedExtras((current) => {
+                    const next = new Set(current);
+                    if (next.has(extra.id)) next.delete(extra.id);
+                    else next.add(extra.id);
+                    return next;
+                  })}
+                  data-testid={`workspace-sidebar-section-${extra.id}-toggle`}
+                >
+                  <span data-snap-text="">{extra.label}</span>
+                  <DisclosureChevron open={open} />
+                </button>
+              </div>
+              <SectionDisclosure id={`workspace-sidebar-section-${extra.id}`} open={open} className={styles.sectionBody}>
+                {extra.content}
+              </SectionDisclosure>
+            </section>
+          );
+        })}
       </div>
       {props.renderCreateMenu
         ? props.renderCreateMenu({
@@ -538,7 +593,7 @@ export function WorkspaceSections<P extends WorkspaceSidebarPage>(props: Workspa
         data-testid="workspace-sidebar-trash"
         icon={<SidebarGlyph kind="trash" />}
         label={t("mrnoteWorkspace.workspace.trash.title")}
-        onClick={() => setTrashOpen(true)}
+        onClick={() => (guest ? guest.askAccount("trash") : setTrashOpen(true))}
         onDragOver={(event) => {
           if (!Array.from(event.dataTransfer.types).includes(PAGE_TREE_DRAG_MIME)) return;
           event.preventDefault();

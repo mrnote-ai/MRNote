@@ -13,12 +13,12 @@
  * Licensed under the GNU AGPL v3 with the additional terms in NOTICE.md.
  */
 import dynamic from "next/dynamic";
-import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+import { useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { useTranslations } from "next-intl";
 
 import { EyeOff, ImageIcon, Move, Trash2 } from "@/components/office-ribbon/icons/houseIcons";
 import { toast } from "@/hooks/use-toast";
-import { pagePictureUrl, setCoverHidden, setPageCover, usePageAppearance, type PageCover } from "@/lib/mrnote-workspace/workspace/page-appearance";
+import { setCoverHidden, setPageCover, usePageAppearance, usePagePictureUrl } from "@/lib/mrnote-workspace/workspace/page-appearance";
 import { galleryCover } from "@/lib/mrnote-workspace/workspace/page-covers";
 
 import { PageIconSlot } from "./PageIconSlot";
@@ -35,20 +35,6 @@ export function coverBandHeight(windowBody: number): number {
   return Math.round(Math.min(MAX_BAND, Math.max(MIN_BAND, windowBody * 0.2)));
 }
 
-function usePictureUrl(cover: PageCover | null): string | null {
-  const [read, setRead] = useState<{ id: string; url: string } | null>(null);
-  const id = cover?.kind === "attachment" ? cover.id : null;
-  useEffect(() => {
-    if (!id) return undefined;
-    let live = true;
-    pagePictureUrl(id).then((url) => live && setRead({ id, url }), () => undefined);
-    return () => {
-      live = false;
-    };
-  }, [id]);
-  return id && read?.id === id ? read.url : null;
-}
-
 export function PageCoverBand({ pageId, canEdit }: { readonly pageId: string; readonly canEdit: boolean }) {
   const t = useTranslations("console-notebooks");
   const look = usePageAppearance(pageId);
@@ -59,7 +45,7 @@ export function PageCoverBand({ pageId, canEdit }: { readonly pageId: string; re
   // Reposition: the focus being dragged (null when not repositioning)
   const [moving, setMoving] = useState<number | null>(null);
   const drag = useRef<{ y: number; from: number } | null>(null);
-  const url = usePictureUrl(cover);
+  const url = usePagePictureUrl(cover);
 
   // a fifth of the window body (the band's host, PageReadOnlyShield's frame)
   useLayoutEffect(() => {

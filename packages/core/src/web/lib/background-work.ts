@@ -132,6 +132,13 @@ let lastHeldTurnEndAt = Number.NEGATIVE_INFINITY;
 let current: { lane: LaneState; start: number; budget: number; shared: boolean } | null = null;
 let pumpQueued = false;
 let frameQueued = false;
+/** When a frame was last drawn as far as this scheduler saw (a frame request it
+ * made came back, or a turn granted right after a paint). */
+let lastFrameAt = Number.NEGATIVE_INFINITY;
+let frameWatched = false;
+/** A frame asked for did not come within FRAME_WAIT_MAX_MS: turns go on back
+ * to back, as with no frames at all, until a frame is seen again. */
+let framesStalled = false;
 let timer: ReturnType<typeof setTimeout> | null = null;
 let channel: MessageChannel | null = null;
 const channelCallbacks: Array<() => void> = [];
@@ -290,15 +297,71 @@ function schedulePump(): void {
   });
 }
 
+/** The longest a turn waits for a frame it asked for (scheduleFrame). An
+ * offscreen or hidden print frame, an occluded window or a throttled
+ * background window may draw no frame for long, or none: the turn is given
+ * then all the same, and the turns after it go on back to back until a frame
+ * is seen again (watchFrames), so such a window waits once, not each 50 ms.
+ * A sheet's web print waits for its automatic row heights. */
+export const FRAME_WAIT_MAX_MS = 100;
+
 function scheduleFrame(): void {
   if (frameQueued) return;
   frameQueued = true;
-  const afterPaint = () => postTask(() => {
-    frameQueued = false;
-    pump(true);
+  let given = false;
+  let fallback: ReturnType<typeof setTimeout> | null = null;
+  const give = (painted: boolean) => {
+    if (given) return;
+    given = true;
+    if (fallback !== null) clearTimeout(fallback);
+    framesStalled = !painted;
+    postTask(() => {
+      frameQueued = false;
+      pump(painted);
+    });
+  };
+  if (typeof requestAnimationFrame === "function" && !hidden()) {
+    requestAnimationFrame(() => give(true));
+    fallback = setTimeout(() => give(false), FRAME_WAIT_MAX_MS);
+  } else setTimeout(() => give(true), 16);
+}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+export const FRAME_EVERY_MS = 50;
+
+function laneFrameYieldOff(): boolean {
+  return (g as { __docsLaneFrameYieldOff?: boolean }).__docsLaneFrameYieldOff === true;
+}
+
+function frameDue(now: number): boolean {
+  if (laneFrameYieldOff() || framesStalled || typeof requestAnimationFrame !== "function" || hidden()) return false;
+  if (!Number.isFinite(lastFrameAt)) {
+    lastFrameAt = now;
+    return false;
+  }
+  return now - lastFrameAt >= FRAME_EVERY_MS;
+}
+
+function watchFrames(): void {
+  if (frameWatched || typeof requestAnimationFrame !== "function" || hidden()) return;
+  frameWatched = true;
+  requestAnimationFrame(() => {
+    frameWatched = false;
+    framesStalled = false;
+    lastFrameAt = clock();
   });
-  if (typeof requestAnimationFrame === "function" && !hidden()) requestAnimationFrame(afterPaint);
-  else setTimeout(afterPaint, 16);
 }
 
 function scheduleTimer(at: number): void {
@@ -313,6 +376,7 @@ function pump(afterPaint: boolean): void {
   // The previous turn's step ran in the task that granted it; this is a new task.
   endTurn();
   const now = clock();
+  if (afterPaint) lastFrameAt = now;
   accrue(now);
   let best: LaneState | null = null;
   let bestVerdict: Verdict = "hold";
@@ -332,7 +396,13 @@ function pump(afterPaint: boolean): void {
     }
   }
   if (best) {
+    // A frame first, when the turns have held the thread since the last one.
+    if (!afterPaint && frameDue(now)) {
+      scheduleFrame();
+      return;
+    }
     grant(best, bestVerdict, now);
+    watchFrames();
     schedulePump();
     return;
   }
@@ -574,6 +644,9 @@ export function resetBackgroundWorkForTests(): void {
   current = null;
   pumpQueued = false;
   frameQueued = false;
+  lastFrameAt = Number.NEGATIVE_INFINITY;
+  frameWatched = false;
+  framesStalled = false;
   if (timer !== null) clearTimeout(timer);
   timer = null;
   channelCallbacks.length = 0;

@@ -355,6 +355,66 @@ export function splitCellShiftRange(
   return pieces;
 }
 
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+function insertCellsGrowth(
+  area: ShiftCellRange,
+  target: ShiftCellRange,
+  direction: ShiftDirection,
+): { grown: ShiftCellRange } | { block: ShiftCellRange } | null {
+  if (direction !== "down" && direction !== "right") return null;
+  if ((globalThis as { __xlsxInsertCellsGrowRulesOff?: unknown }).__xlsxInsertCellsGrowRulesOff === true) {
+    return null;
+  }
+  const value = normalize(area);
+  const shift = normalize(target);
+  if (direction === "down") {
+    if (value.r2 !== shift.r1 - 1) return null;
+    const c1 = Math.max(value.c1, shift.c1);
+    const c2 = Math.min(value.c2, shift.c2);
+    if (c1 > c2) return null;
+    if (c1 === value.c1 && c2 === value.c2) return { grown: { ...value, r2: shift.r2 } };
+    return { block: { r1: shift.r1, c1, r2: shift.r2, c2 } };
+  }
+  if (value.c2 !== shift.c1 - 1) return null;
+  const r1 = Math.max(value.r1, shift.r1);
+  const r2 = Math.min(value.r2, shift.r2);
+  if (r1 > r2) return null;
+  if (r1 === value.r1 && r2 === value.r2) return { grown: { ...value, c2: shift.c2 } };
+  return { block: { r1, c1: shift.c1, r2, c2: shift.c2 } };
+}
+
+/** An area's pieces after the shift, grown in place over an inserted band
+ * it borders; a bordered part of the band narrower than it goes to `blocks`. */
+function splitCellShiftRangeGrown(
+  area: ShiftCellRange,
+  target: ShiftCellRange,
+  direction: ShiftDirection,
+  blocks: ShiftCellRange[],
+): CellShiftRangePiece[] {
+  const pieces = splitCellShiftRange(area, target, direction);
+  const growth = insertCellsGrowth(area, target, direction);
+  if (!growth) return pieces;
+  if ("block" in growth) {
+    blocks.push(growth.block);
+    return pieces;
+  }
+  // A bordering area lies before the band, so the shift left it whole.
+  return pieces.length === 1 ? [{ ...pieces[0]!, range: growth.grown }] : pieces;
+}
+
 /** A formula relative to `from` restated for the cell `to` (fill semantics). */
 function rebaseRelativeFormula(
   formula: string,
@@ -447,7 +507,10 @@ export function remapCellShiftValidations<T extends ShiftValidationMetadataRange
     // for its own top-left, since a custom/list formula is relative to the
     // rule's first cell (XLS-A009). A rule over several areas stays one rule
     
-    const pieces = (ruleAreas ?? [rule.range]).flatMap((area) => splitCellShiftRange(area, target, direction));
+    const blocks: ShiftCellRange[] = [];
+    const pieces = (ruleAreas ?? [rule.range]).flatMap((area) =>
+      splitCellShiftRangeGrown(area, target, direction, blocks),
+    );
     // A per-row cascade reads its own row's control cell; a split would need
     // per-piece control columns this model does not have.
     if (pieces.length > 1 && rule.source && rule.sourceMode === "perRow") {
@@ -499,7 +562,10 @@ export function remapCellShiftValidations<T extends ShiftValidationMetadataRange
       moved.push(next);
     }
     const head = moved[0];
-    if (ruleAreas && head && moved.length > 1) {
+    // A per-row cascade reads its own row's control cell: a further
+    
+    const grownBlocks = rule.source && rule.sourceMode === "perRow" ? [] : blocks;
+    if ((ruleAreas || grownBlocks.length > 0) && head && moved.length + grownBlocks.length > 1) {
       const settings = (candidate: ShiftValidationMetadataRange) => {
         const { range: _range, ...rest } = candidate;
         void _range;
@@ -507,7 +573,10 @@ export function remapCellShiftValidations<T extends ShiftValidationMetadataRange
       };
       const key = settings(head);
       if (moved.every((candidate) => settings(candidate) === key)) {
-        items.push({ ...head, areas: moved.map((candidate) => candidate.range) } as T);
+        items.push({
+          ...head,
+          areas: [...moved.map((candidate) => candidate.range), ...grownBlocks],
+        } as T);
         continue;
       }
     }
@@ -543,8 +612,9 @@ export function remapCellShiftConditionalFormats<
       row: Math.min(rule.range.r1, rule.range.r2),
       col: Math.min(rule.range.c1, rule.range.c2),
     };
+    const blocks: ShiftCellRange[] = [];
     const pieces = sourceAreas.flatMap((area) =>
-      splitCellShiftRange(area, target, direction),
+      splitCellShiftRangeGrown(area, target, direction, blocks),
     );
     if (pieces.length === 0) continue;
     const anchorMoved =
@@ -584,7 +654,10 @@ export function remapCellShiftConditionalFormats<
       }
       continue;
     }
-    if (pieces.length > MAX_CONDITIONAL_AREAS) {
+    
+    // split into one rule per piece above keeps the insert's result.
+    const ranges = [...pieces.map((piece) => piece.range), ...blocks];
+    if (ranges.length > MAX_CONDITIONAL_AREAS) {
       return { items: rules, supported: false };
     }
     let next: ShiftConditionalMetadataRange = {
@@ -593,7 +666,7 @@ export function remapCellShiftConditionalFormats<
     };
     // `areas` lists every rectangle, the first being the rule's own range; a
     // rule left with one rectangle is a plain rule again.
-    if (pieces.length > 1) next.areas = pieces.map((piece) => piece.range);
+    if (ranges.length > 1) next.areas = ranges;
     else delete next.areas;
     const restated = restate(next, pieces[0]!.origin);
     if (!restated) return { items: rules, supported: false };

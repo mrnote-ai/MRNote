@@ -10,7 +10,7 @@ import { Decoration, DecorationSet } from "@tiptap/pm/view";
 
 import { sourceHardBreakTailKey } from "@mrnote/core/web/components/console/editor/native-document/sourceHardBreakTail.ts";
 import { PAGE_BLOCK_NODE, PAGE_EDGE_FIRST_ATTR, PAGE_EDGE_LAST_ATTR } from "@mrnote/core/web/components/console/editor/native-document/paged/paginationProjectionKeys.ts";
-import { decorationsBySheet } from "./sheetDecorationSet";
+import { decorationsBySheet } from "@mrnote/core/web/components/console/editor/native-document/paged/sheetDecorationSet.ts";
 
 export function buildPageEdgeDecorations(doc: PmNode, tails: ReadonlySet<number>): DecorationSet {
   // Nearly always none of Word's source-break tails: a sheet's marks are then
