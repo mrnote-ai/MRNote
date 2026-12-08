@@ -63,6 +63,14 @@ export function onUpdateStatus(_listener: (status: UpdateStatus) => void): () =>
 
 export function setSettleBeforeInstall(_settle: () => Promise<void>): void {}
 
+/** No installer is ever started from here: the app never quits for one. */
+export function quittingToInstall(): boolean {
+  return false;
+}
+
+/** Nothing reopens the app after an update here. */
+export function setReopenInBackground(_note: () => void): void {}
+
 export function setBetaUpdates(_on: boolean): void {}
 
 /** No updater here: nothing to hold back while an AI app works. */

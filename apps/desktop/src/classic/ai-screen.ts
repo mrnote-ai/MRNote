@@ -25,6 +25,10 @@ export interface AiScreenContext {
   readonly writeFileAtomically: (target: string, bytes: Uint8Array) => Promise<void>;
   readonly enabled: () => boolean;
   readonly setEnabled: (on: boolean) => void;
+  /** The launch's services, for an editor host that opens files through them (none here: there is no endpoint to ask). */
+  readonly editorHostLaunch?: () => { readonly apiOrigin: string; readonly webOrigin: string; readonly launchToken: string } | null;
+  readonly used?: () => void;
+  readonly editorHostPresence?: (open: number) => void;
 }
 
 export function registerAiScreen(_context: AiScreenContext): { start(): Promise<void>; stop(): void } {
