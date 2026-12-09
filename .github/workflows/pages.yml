@@ -1,5 +1,8 @@
 # Build the editors and publish them as the live demo (https://demo.mroffice.ai)
-# on every push to main.
+# on every push to main. The demo is one site, served from the Pages of one
+# repository: wherever else this file is carried (another home of the same
+# source, a fork) there is no Pages site to publish to, and the jobs are skipped
+# rather than failing at their last step on every push.
 name: Live demo
 
 on:
@@ -18,6 +21,7 @@ concurrency:
 
 jobs:
   build:
+    if: github.repository == 'XinaTian/MROffice'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
@@ -41,6 +45,7 @@ jobs:
           path: apps/playground/dist
 
   deploy:
+    if: github.repository == 'XinaTian/MROffice'
     needs: build
     runs-on: ubuntu-24.04
     environment:
